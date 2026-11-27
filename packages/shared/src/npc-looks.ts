@@ -101,15 +101,14 @@ export const SKIPPER_EQUIPPED: Equipped = {
   color: "poseidons-gift",
 };
 
-/** Madas's look: grown up (stage 3), gold from the feet up and still
- * grubby at the crown (MADAS_RAMP), under Plutus' Crown (or one just like
- * it: he swears it's his), with Ludvig's Lariat round his neck and a
- * monocle for counting it all. */
+/** Madas's look: stage 2, gold from the bottom up and still grubby at the
+ * crown (MADAS_RAMP), under Plutus' Crown (or one just like it: he swears
+ * it's his), with a monocle for counting it all. (No Lariat: neckwear
+ * needs a body to hang on, and stage 2 hasn't grown one.) */
 export const MADAS_SEED = "npc:madas";
-export const MADAS_STAGE = 3;
+export const MADAS_STAGE = 2;
 export const MADAS_EQUIPPED: Equipped = {
   head: "plutus-crown",
   face: "fyllings-monocle",
-  body: "gold-chain",
   color: MADAS_SCHEME_ID,
 };
