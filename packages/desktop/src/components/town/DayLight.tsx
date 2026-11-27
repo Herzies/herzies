@@ -323,11 +323,15 @@ export function DayLight({
     last.current = { at: t, hour: h, day: d };
     const look = dayLook(h);
     const year = seasonLook(d);
-    // No snow lies indoors.
-    if (room === "tower") {
+    // No weather indoors (the boss's cave, the Tower's hall): no snow lying
+    // or falling, no ice, and no rain or wet left over from outside (the
+    // rain's own clock, Weather, isn't running in a room to dry it).
+    if (room) {
       year.snow = 0;
       year.ice = 0;
       year.snowfall = 0;
+      ambient.uRain.value = 0;
+      ambient.uWet.value = 0;
     }
     applySeason(year);
     look.sun.multiply(year.light);
