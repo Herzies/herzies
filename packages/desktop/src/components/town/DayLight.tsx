@@ -64,7 +64,8 @@ function applyRoomLook(
   }
   if (hemi) {
     hemi.color.set("#6f5f96");
-    hemi.groundColor.set("#1a1426");
+    // From below, the chasm's red glow (see Room).
+    hemi.groundColor.set("#2e1418");
     hemi.intensity = 0.7;
   }
   if (sun) {

@@ -10,6 +10,7 @@ import type { EventCard } from "./components/TownScene";
 import { benchFacing } from "./components/town/Benches";
 import { BOARD, boardFacing } from "./components/town/Boards";
 import { showChristmasTreesAlways } from "./components/town/ChristmasTree";
+import { showBossAlways } from "./components/town/combat/Boss";
 import { showCrystalAlways } from "./components/town/crystalState";
 import { localHours } from "./components/town/DayCycle";
 import {
@@ -66,10 +67,12 @@ import {
 } from "./components/town/wilds/craftingSpot";
 import { HUNT_CRYSTAL } from "./components/town/wilds/huntCrystalSpot";
 
-// The Crystal is drawn here even while the server has it off, and the
-// Christmas trees all year, so both can be placed and seen.
+// The Crystal is drawn here even while the server has it off, the
+// Christmas trees all year, and the boss in its cave without a fight, so
+// all can be placed and seen.
 showCrystalAlways();
 showChristmasTreesAlways();
+showBossAlways();
 
 type Layer = "terrain" | "objects" | "heights";
 type Paint = { layer: Layer; ch: string; name: string; color: string };
