@@ -88,8 +88,12 @@ export const OBJECTS = {
   // The Wilds' meter for its next cache: listening fills it (see
   // wilds/HuntCrystal.tsx).
   G: { name: "Hunt crystal", color: "#ffc61a" },
+  // A big decorated tree for the middle of town, up only at Christmas
+  // (see ChristmasTree.tsx): out of season, its cell is empty ground.
+  Y: { name: "Christmas tree", color: "#1f6b45" },
 } as const;
 export type ObjectChar = keyof typeof OBJECTS;
+export const CHRISTMAS_TREE = "Y";
 
 export type Point = [x: number, z: number];
 
@@ -799,6 +803,27 @@ export function objectPlace(map: TownMap, col: number, row: number) {
     y: groundY(map, place.x, place.z),
     yaw: facingAt(map, col, row) ?? place.yaw,
   };
+}
+
+/** Every Christmas tree on the map: square in its cell, all the same size,
+ * turned the way it was turned in the editor (else its own way). */
+export function christmasTreesOf(map: TownMap) {
+  const out: { x: number; y: number; z: number; scale: number; yaw: number }[] =
+    [];
+  for (let row = 0; row < map.size; row++) {
+    for (let col = 0; col < map.size; col++) {
+      if (objectAt(map, col, row) !== CHRISTMAS_TREE) continue;
+      const [x, z] = cellCenter(map, col, row);
+      out.push({
+        x,
+        y: groundY(map, x, z),
+        z,
+        scale: 1,
+        yaw: facingAt(map, col, row) ?? objectJitter(map, col, row).yaw,
+      });
+    }
+  }
+  return out;
 }
 
 /** A rectangle of cells. */

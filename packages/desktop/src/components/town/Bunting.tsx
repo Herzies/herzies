@@ -2,8 +2,16 @@ import { mulberry32 } from "@herzies/shared";
 import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { ambient } from "./ambient";
+import {
+  type Bulb,
+  bulbGeometry,
+  FairyLights,
+  ROPE_SWAY_GLSL,
+  useChristmas,
+} from "./fairyLights";
 import { LANTERN_Y } from "./Lamps";
 import {
+  CHRISTMAS_TREE,
   cellAt,
   groundY,
   isBuildingChar,
@@ -18,6 +26,8 @@ import {
 // swinging in the same gusts as the trees and grass (see ambient.ts) and
 // the pennants fluttering. Two draw calls for the whole island: the ropes
 // as one set of line segments, the pennants as one mesh, moved on the GPU.
+// At Christmas the pennants come down, and the same ropes carry fairy
+// lights (see fairyLights.tsx) on a dark green wire.
 
 /** Lamps closer than this are strung together; further, the rope would
  * sag to the ground. Never closer than MIN: that's two lamps on one
@@ -39,6 +49,14 @@ const PENNANT_COLORS = ["#e04a4a", "#f2c94c", "#4a8fe0", "#5cb85c", "#f4f1ea"];
 const ROPE_COLOR = "#5a4632";
 /** Points along each rope: enough that the sag reads as a curve. */
 const ROPE_STEPS = 10;
+/** At Christmas: the wire the fairy lights are on, and how far apart
+ * they are along it (about a dozen to a short span), hanging just under
+ * it. */
+const WIRE_COLOR = "#26392c";
+const BULB_EVERY = 0.3;
+const BULB_DROP = 0.03;
+const BULB_SIZE = 0.85;
+const BULB_HALO = 0.75;
 
 export type BuntingLine = {
   from: [number, number, number];
@@ -105,7 +123,14 @@ function clearBetween(
     seen.add(key);
     if (!onIsland(map, col, row)) return false;
     const o = objectAt(map, col, row);
-    if (isBuildingChar(o) || o === "T" || o === "@" || o === "O") return false;
+    if (
+      isBuildingChar(o) ||
+      o === "T" ||
+      o === "@" ||
+      o === "O" ||
+      o === CHRISTMAS_TREE
+    )
+      return false;
   }
   return true;
 }
@@ -137,8 +162,7 @@ function hanging<M extends THREE.Material>(material: M): M {
       .replace(
         "#include <common>",
         /* glsl */ `#include <common>
-uniform float uTime;
-uniform vec2 uWindDir;
+${ROPE_SWAY_GLSL}
 attribute float hang;
 attribute float flap;`,
       )
@@ -146,12 +170,8 @@ attribute float flap;`,
         "#include <project_vertex>",
         /* glsl */ `vec4 mvPosition = vec4( transformed, 1.0 );
 vec4 worldPos = modelMatrix * mvPosition;
-float along = dot( worldPos.xz, uWindDir );
-float swell = 0.55 + 0.45 * sin( along * 0.07 - uTime * 0.45 );
-float wave = sin( along * 0.35 - uTime * 1.7 ) + 0.35 * sin( along * 0.9 + worldPos.x * 0.3 - uTime * 2.9 );
-// The rope swings downwind as a whole, lifting a little as it does.
-worldPos.xz += uWindDir * wave * swell * hang * 0.22;
-worldPos.y += abs( wave ) * swell * hang * 0.04;
+float swell = ropeSwell( worldPos.xyz );
+worldPos.xyz += ropeSwing( worldPos.xyz, hang );
 // The pennants flutter, each corner its own way.
 if ( flap > 0.0 ) {
   float phase = dot( worldPos.xyz, vec3( 2.1, 3.3, 1.7 ) );
@@ -171,6 +191,9 @@ gl_Position = projectionMatrix * mvPosition;`,
 
 const ropeMaterial = hanging(
   new THREE.LineBasicMaterial({ color: ROPE_COLOR }),
+);
+const wireMaterial = hanging(
+  new THREE.LineBasicMaterial({ color: WIRE_COLOR }),
 );
 const pennantMaterial = hanging(
   new THREE.MeshLambertMaterial({
@@ -255,12 +278,46 @@ export function buntingGeometry(lines: BuntingLine[]): {
   return { rope, pennants };
 }
 
-/** Bunting along the island's lamp-lit streets. */
+/** The fairy lights along every string, at Christmas: evenly along the
+ * rope, hanging as freely as the rope where they are. */
+export function buntingBulbs(lines: BuntingLine[]): Bulb[] {
+  const p = new THREE.Vector3();
+  const out: Bulb[] = [];
+  for (const line of lines) {
+    const span = Math.hypot(
+      line.to[0] - line.from[0],
+      line.to[2] - line.from[2],
+    );
+    const n = Math.max(1, Math.round(span / BULB_EVERY));
+    for (let k = 1; k < n; k++) {
+      const t = k / n;
+      ropePoint(line, t, p);
+      out.push({
+        x: p.x,
+        y: p.y - BULB_DROP,
+        z: p.z,
+        hang: 4 * t * (1 - t),
+        size: BULB_SIZE,
+        halo: BULB_HALO,
+      });
+    }
+  }
+  return out;
+}
+
+/** Bunting along the island's lamp-lit streets; fairy lights at
+ * Christmas. */
 export function Bunting({ map }: { map: TownMap }) {
   const lines = useMemo(() => buntingOf(map), [map]);
+  const christmas = useChristmas();
   const built = useMemo(
     () => (lines.length > 0 ? buntingGeometry(lines) : null),
     [lines],
+  );
+  const bulbs = useMemo(
+    () =>
+      christmas && lines.length > 0 ? bulbGeometry(buntingBulbs(lines)) : null,
+    [christmas, lines],
   );
   useLayoutEffect(
     () => () => {
@@ -269,20 +326,25 @@ export function Bunting({ map }: { map: TownMap }) {
     },
     [built],
   );
+  useLayoutEffect(() => () => bulbs?.dispose(), [bulbs]);
   if (!built) return null;
   return (
     <>
       <lineSegments
         geometry={built.rope}
-        material={ropeMaterial}
+        material={christmas ? wireMaterial : ropeMaterial}
         frustumCulled={false}
       />
-      <mesh
-        geometry={built.pennants}
-        material={pennantMaterial}
-        frustumCulled={false}
-        castShadow
-      />
+      {bulbs ? (
+        <FairyLights geometry={bulbs} />
+      ) : (
+        <mesh
+          geometry={built.pennants}
+          material={pennantMaterial}
+          frustumCulled={false}
+          castShadow
+        />
+      )}
     </>
   );
 }

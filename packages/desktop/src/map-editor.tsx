@@ -13,6 +13,7 @@ import { showCrystalAlways } from "./components/town/crystalState";
 import { localHours } from "./components/town/DayCycle";
 import {
   buildingsOf,
+  CHRISTMAS_TREE,
   cellCenter,
   EIGHTH,
   emptyMap,
@@ -115,6 +116,7 @@ const PALETTE: Paint[] = [
       "X",
       "W",
       "G",
+      "Y",
     ] as const
   ).map((ch) => ({
     layer: "objects" as const,
@@ -128,8 +130,10 @@ const PALETTE: Paint[] = [
  * (market stand), I (bulletin board, "info"), Y (training dummy), O
  * (portal), Q (Crystal), Z (barrel), / (pots), ; (the Tower), ' (the
  * Sky dock: it faces out of the island, the ship moored past its pier),
- * \ (a Crafting station, "workbench") and ` (a Hunt crystal). Clear of
- * the 3D preview's keys (WASD, arrows, E) and the tools' (B, R, F, M, P). */
+ * \ (a Crafting station, "workbench"), ` (a Hunt crystal) and shift-Y (a
+ * Christmas tree, "Yule": up only at Christmas — scrub the season to
+ * December to see it). Clear of the 3D preview's keys (WASD, arrows, E)
+ * and the tools' (B, R, F, M, P). */
 const KEYS = [
   ..."1234567890-",
   "k",
@@ -150,6 +154,7 @@ const KEYS = [
   "'",
   "\\",
   "`",
+  "Y",
   "x",
 ];
 type Tool = "brush" | "rect" | "fill" | "move";
@@ -447,6 +452,18 @@ function drawMap(
             0,
             Math.PI * 2,
           );
+        } else if (o === CHRISTMAS_TREE) {
+          // A fir from above: a star of a crown, with a gold dot on top.
+          for (let k = 0; k < 10; k++) {
+            const r = zoom * (k % 2 === 0 ? 0.48 : 0.26);
+            const a = -Math.PI / 2 + (k * Math.PI) / 5;
+            ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.beginPath();
+          ctx.fillStyle = "#f2c14e";
+          ctx.arc(cx, cy, zoom * 0.12, 0, Math.PI * 2);
         } else if (o === "@") {
           ctx.rect(cx - zoom * 0.4, cy - zoom * 0.4, zoom * 0.8, zoom * 0.8);
           ctx.fill();

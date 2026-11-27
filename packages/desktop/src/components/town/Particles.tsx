@@ -51,8 +51,9 @@ export function Particles({ map }: { map: TownMap }) {
 
 // --- Point sprites ---------------------------------------------------------
 
-/** Every pool's point size scale (see Particles). */
-const uPixels = { value: 1 };
+/** Every pool's point size scale (see Particles), and the fairy lights'
+ * (see fairyLights.tsx). */
+export const uPixels = { value: 1 };
 const POINT_ATTRIBUTES = ["position", "size", "alpha", "color"] as const;
 
 /** A pool of square point sprites, each with its own size (world units),
