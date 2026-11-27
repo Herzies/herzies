@@ -2,6 +2,7 @@ import { mulberry32 } from "@herzies/shared";
 import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { ambient } from "./ambient";
+import { roofLightsOf } from "./Buildings";
 import {
   type Bulb,
   bulbGeometry,
@@ -27,7 +28,8 @@ import {
 // the pennants fluttering. Two draw calls for the whole island: the ropes
 // as one set of line segments, the pennants as one mesh, moved on the GPU.
 // At Christmas the pennants come down, and the same ropes carry fairy
-// lights (see fairyLights.tsx) on a dark green wire.
+// lights (see fairyLights.tsx) on a dark green wire; more go up along the
+// houses' and shops' roofs (see roofLightsOf), all one string of bulbs.
 
 /** Lamps closer than this are strung together; further, the rope would
  * sag to the ground. Never closer than MIN: that's two lamps on one
@@ -51,12 +53,13 @@ const ROPE_COLOR = "#5a4632";
 const ROPE_STEPS = 10;
 /** At Christmas: the wire the fairy lights are on, and how far apart
  * they are along it (about a dozen to a short span), hanging just under
- * it. */
+ * it; and how big they are, and their glow, times a bulb's (see
+ * fairyLights.tsx): big, old-fashioned ones, to read from the street. */
 const WIRE_COLOR = "#26392c";
-const BULB_EVERY = 0.3;
-const BULB_DROP = 0.03;
-const BULB_SIZE = 0.85;
-const BULB_HALO = 0.75;
+const BULB_EVERY = 0.32;
+const BULB_DROP = 0.05;
+const BULB_SIZE = 1.6;
+const BULB_HALO = 1.4;
 
 export type BuntingLine = {
   from: [number, number, number];
@@ -306,7 +309,7 @@ export function buntingBulbs(lines: BuntingLine[]): Bulb[] {
 }
 
 /** Bunting along the island's lamp-lit streets; fairy lights at
- * Christmas. */
+ * Christmas, on the bunting's ropes and along the roofs. */
 export function Bunting({ map }: { map: TownMap }) {
   const lines = useMemo(() => buntingOf(map), [map]);
   const christmas = useChristmas();
@@ -314,11 +317,11 @@ export function Bunting({ map }: { map: TownMap }) {
     () => (lines.length > 0 ? buntingGeometry(lines) : null),
     [lines],
   );
-  const bulbs = useMemo(
-    () =>
-      christmas && lines.length > 0 ? bulbGeometry(buntingBulbs(lines)) : null,
-    [christmas, lines],
-  );
+  const bulbs = useMemo(() => {
+    if (!christmas) return null;
+    const all = [...buntingBulbs(lines), ...roofLightsOf(map)];
+    return all.length > 0 ? bulbGeometry(all) : null;
+  }, [christmas, lines, map]);
   useLayoutEffect(
     () => () => {
       built?.rope.dispose();
@@ -327,24 +330,24 @@ export function Bunting({ map }: { map: TownMap }) {
     [built],
   );
   useLayoutEffect(() => () => bulbs?.dispose(), [bulbs]);
-  if (!built) return null;
   return (
     <>
-      <lineSegments
-        geometry={built.rope}
-        material={christmas ? wireMaterial : ropeMaterial}
-        frustumCulled={false}
-      />
-      {bulbs ? (
-        <FairyLights geometry={bulbs} />
-      ) : (
+      {built ? (
+        <lineSegments
+          geometry={built.rope}
+          material={christmas ? wireMaterial : ropeMaterial}
+          frustumCulled={false}
+        />
+      ) : null}
+      {built && !christmas ? (
         <mesh
           geometry={built.pennants}
           material={pennantMaterial}
           frustumCulled={false}
           castShadow
         />
-      )}
+      ) : null}
+      {bulbs ? <FairyLights geometry={bulbs} /> : null}
     </>
   );
 }

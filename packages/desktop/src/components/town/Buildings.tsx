@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ambient, inSeason, seeThrough } from "./ambient";
+import type { Bulb } from "./fairyLights";
 import {
   type Building,
   type BuildingRect,
@@ -440,6 +441,98 @@ export function ridgePerchesOf(map: TownMap): Perch[] {
         yaw: along + b.turn + (k < 0.5 ? Math.PI : 0),
       };
     });
+  });
+}
+
+/** At Christmas, fairy lights along the roofs (see Bunting): a home's
+ * outlined, along both eaves and up the gables to the ridge; a shop's
+ * round under its cornice. Each string loops a little between the hooks
+ * it hangs from, and stops where one part of a building meets another.
+ * Bulbs a little smaller than the street's: they're seen closer to. */
+const ROOF_BULB_EVERY = 0.3;
+const ROOF_HOOKS = 1.1;
+const ROOF_SAG = 0.12;
+const ROOF_BULB = 1.3;
+const ROOF_HALO = 1.15;
+
+export function roofLightsOf(map: TownMap): Bulb[] {
+  return buildingsOf(map).flatMap((b) => {
+    if (b.kind !== "home" && b.kind !== "shop") return [];
+    // Each string: from, to, whether its first bulb is already another's
+    // last (a gable's, starting at the eave's corner; a shop's sides, end
+    // to end), and which part of the building it's on.
+    const strings: [number[], number[], boolean, number][] = [];
+    b.rects.forEach((r, i) => {
+      const e = bounds(r);
+      if (b.kind === "home") {
+        const s = roofShape(e);
+        const o = OVERHANG + 0.04;
+        const eave = s.heightAt(s.half + OVERHANG) - 0.06;
+        for (const edge of [s.b0 - o, s.b1 + o]) {
+          strings.push([
+            s.p(s.a0 - o, eave, edge),
+            s.p(s.a1 + o, eave, edge),
+            false,
+            i,
+          ]);
+          for (const a of [s.a0 - o, s.a1 + o]) {
+            strings.push([
+              s.p(a, eave, edge),
+              s.p(a, s.top + 0.02, s.bc),
+              true,
+              i,
+            ]);
+          }
+        }
+      } else {
+        const y = SHOP_WALL_HEIGHT - 0.08;
+        const m = 0.27;
+        const c = [
+          [e.x0 - m, y, e.z0 - m],
+          [e.x1 + m, y, e.z0 - m],
+          [e.x1 + m, y, e.z1 + m],
+          [e.x0 - m, y, e.z1 + m],
+        ];
+        c.forEach((p, k) => {
+          strings.push([p, c[(k + 1) % 4], true, i]);
+        });
+      }
+    });
+    // Not under another part of the building's roof.
+    const inside = (x: number, z: number, own: number) =>
+      b.rects.some((r, i) => {
+        if (i === own) return false;
+        const e = bounds(r);
+        const o = OVERHANG;
+        return x > e.x0 - o && x < e.x1 + o && z > e.z0 - o && z < e.z1 + o;
+      });
+    const out: Bulb[] = [];
+    for (const [from, to, joined, own] of strings) {
+      const length = Math.hypot(
+        to[0] - from[0],
+        to[1] - from[1],
+        to[2] - from[2],
+      );
+      const n = Math.max(1, Math.round(length / ROOF_BULB_EVERY));
+      const hooks = Math.max(1, Math.round(length / ROOF_HOOKS));
+      for (let k = joined ? 1 : 0; k <= n; k++) {
+        const t = k / n;
+        const [x, y, z] = lerp3(from, to, t);
+        if (inside(x, z, own)) continue;
+        const u = (t * hooks) % 1;
+        const loop = 4 * u * (1 - u);
+        const [wx, wz] = turned(b, x, z);
+        out.push({
+          x: wx,
+          y: b.y + y - ROOF_SAG * loop,
+          z: wz,
+          hang: 0.25 * loop,
+          size: ROOF_BULB,
+          halo: ROOF_HALO,
+        });
+      }
+    }
+    return out;
   });
 }
 

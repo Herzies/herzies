@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import type { EventCard } from "./components/TownScene";
 import { benchFacing } from "./components/town/Benches";
 import { BOARD, boardFacing } from "./components/town/Boards";
+import { showChristmasTreesAlways } from "./components/town/ChristmasTree";
 import { showCrystalAlways } from "./components/town/crystalState";
 import { localHours } from "./components/town/DayCycle";
 import {
@@ -65,8 +66,10 @@ import {
 } from "./components/town/wilds/craftingSpot";
 import { HUNT_CRYSTAL } from "./components/town/wilds/huntCrystalSpot";
 
-// The Crystal is drawn here even while the server has it off.
+// The Crystal is drawn here even while the server has it off, and the
+// Christmas trees all year, so both can be placed and seen.
 showCrystalAlways();
+showChristmasTreesAlways();
 
 type Layer = "terrain" | "objects" | "heights";
 type Paint = { layer: Layer; ch: string; name: string; color: string };
@@ -131,9 +134,9 @@ const PALETTE: Paint[] = [
  * (portal), Q (Crystal), Z (barrel), / (pots), ; (the Tower), ' (the
  * Sky dock: it faces out of the island, the ship moored past its pier),
  * \ (a Crafting station, "workbench"), ` (a Hunt crystal) and shift-Y (a
- * Christmas tree, "Yule": up only at Christmas — scrub the season to
- * December to see it). Clear of the 3D preview's keys (WASD, arrows, E)
- * and the tools' (B, R, F, M, P). */
+ * Christmas tree, "Yule": in the game only at Christmas, here all year).
+ * Clear of the 3D preview's keys (WASD, arrows, E) and the tools' (B, R,
+ * F, M, P). */
 const KEYS = [
   ..."1234567890-",
   "k",

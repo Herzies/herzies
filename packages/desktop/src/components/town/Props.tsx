@@ -18,6 +18,7 @@ import {
   ChristmasTreeColliders,
   ChristmasTrees,
   TREE_HEIGHT,
+  treesUp,
 } from "./ChristmasTree";
 import { CrystalColliders, Crystals } from "./Crystal";
 import { barrelGeometry, potsGeometry } from "./clutter";
@@ -446,7 +447,7 @@ function InSeason({
 const inFall = (l: SeasonLook) => l.fall * (1 - l.snow) * 1.5 - 0.25;
 const inSnow = (l: SeasonLook) => l.snow * 1.4 - 0.4;
 const noSnow = (l: SeasonLook) => 1 - l.snow * 1.5;
-const atChristmas = (l: SeasonLook) => l.christmas;
+const atChristmas = (l: SeasonLook) => treesUp(l);
 
 function SeasonalProps({ map, oaks }: { map: TownMap; oaks: Placed[] }) {
   const { pumpkins, snowmen, leafPiles } = useMemo(

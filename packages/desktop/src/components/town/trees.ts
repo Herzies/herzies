@@ -18,9 +18,11 @@ import { isBuildingChar, objectAt, type TownMap, terrainAt } from "./map";
 export const SPECIES = ["pine", "oak"] as const;
 export type Species = (typeof SPECIES)[number];
 
-/** A few shapes of each kind, so neighbours differ. */
+/** A few shapes of each kind, so neighbours differ. The pines' seeds are
+ * exported: the Christmas tree is one of them, branched to the ground. */
+export const PINE_SEEDS = [11, 23, 37];
 export const TREE_VARIANTS: Record<Species, THREE.BufferGeometry[]> = {
-  pine: [11, 23, 37].map(pineGeometry),
+  pine: PINE_SEEDS.map((seed) => pineGeometry(seed)),
   oak: [3, 19].map(oakGeometry),
 };
 

@@ -11,6 +11,7 @@ import {
   windowLit,
   windowPhase,
 } from "./Buildings";
+import { treesUp } from "./ChristmasTree";
 import {
   christmasTreesOf,
   groundY,
@@ -130,7 +131,7 @@ type Glow = {
  * a window in its own turn through dusk, a lamp post flickering. */
 function glowLevel(g: Glow, level: number, t: number): number {
   if (g.phase !== undefined) return windowLit(g.phase, level);
-  if (g.festive) return level * seasonNow.look.christmas;
+  if (g.festive) return level * treesUp(seasonNow.look);
   return level * lampFlicker(t, g.seed);
 }
 

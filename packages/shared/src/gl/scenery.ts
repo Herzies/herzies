@@ -121,8 +121,10 @@ export function clump(
 
 /** A pine: a stack of tiers, each a cone with a ragged hem hanging off
  * it, dark at the rim and lit higher up — lit softly, as one cone (its
- * normals out and up from the trunk), not facet by facet. */
-export function pineGeometry(seed: number): THREE.BufferGeometry {
+ * normals out and up from the trunk), not facet by facet. `lowest`: how
+ * high its lowest tier starts (a forest pine's at about 2.3, clear of
+ * whoever walks under it; a Christmas tree's near the ground). */
+export function pineGeometry(seed: number, lowest = 2.3): THREE.BufferGeometry {
   const rand = mulberry32(seed);
   const parts = [
     shaded(
@@ -132,7 +134,7 @@ export function pineGeometry(seed: number): THREE.BufferGeometry {
   ];
   const palette = { deep: "#163a22", mid: "#2f6338", lit: "#4f8a50" };
   const tiers = 4;
-  let base = 2.3 + rand() * 0.3;
+  let base = lowest + rand() * 0.3;
   for (let i = 0; i < tiers; i++) {
     const t = i / (tiers - 1);
     const radius = (2.1 - t * 1.25) * (0.92 + rand() * 0.16);
