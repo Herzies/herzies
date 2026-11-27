@@ -6,18 +6,24 @@ import { createRoot } from "react-dom/client";
 import * as THREE from "three";
 
 /**
- * Dev only (`vite dev`, /cat-lab.html): Sleptwell, the cat spirit, up close,
- * to tune how it moves (gl/cat.ts, gl/catModel.ts). A herzie runs a script
- * of walks, turns and stops while the camera keeps the cat in frame.
+ * Dev only (`vite dev`, /cat-lab.html): a walking spirit up close —
+ * Sleptwell, the cat, or Megabyte, the robot dog — to tune how it moves
+ * (gl/cat.ts, gl/catModel.ts; gl/robodog.ts, gl/robodogModel.ts). A herzie
+ * runs a script of walks, turns and stops while the camera keeps it in
+ * frame.
+ *  ?spirit=megabyte          which (default sleptwell)
  *  ?cam=side|front|top|back  where the camera looks from (default side)
  *  ?dist=3                   how far off it is
  *  ?afk=40                   seconds in when the herzie goes away (sleep)
  *  ?fetch=20                 seconds in when it's sent to fetch something
  *  ?hills=1                  rolling ground
  *  ?water=1                  a pond across its way (x 4..8)
- * `lab.t` is the script's time.
+ *  ?rate=4                   the script this many times as fast
+ * `lab.t` is the script's time, `lab.rate` its speed (set it live);
+ * `lab.herzie` the herzie, to look into.
  */
 const params = new URLSearchParams(location.search);
+const spirit = params.get("spirit") ?? "sleptwell";
 const cam = params.get("cam") ?? "side";
 const dist = Number(params.get("dist") ?? 3);
 const afkAt = Number(params.get("afk") ?? 1e9);
@@ -44,7 +50,10 @@ const SCRIPT: [number, number, number][] = [
   [1e9, 0, 0],
 ];
 
-const lab = { t: 0 };
+const lab: { t: number; rate: number; herzie?: HerzieModel } = {
+  t: 0,
+  rate: Number(params.get("rate") ?? 1),
+};
 Object.assign(window, { lab });
 
 function Lab() {
@@ -53,34 +62,41 @@ function Lab() {
       new HerzieModel({
         seed: "cat-lab",
         stage: 3,
-        equipped: { spirit: "sleptwell" },
+        equipped: { spirit },
       }),
     [],
   );
   useEffect(() => {
     herzie.groundAt = groundAt;
     herzie.walkable = walkable;
+    lab.herzie = herzie;
     return () => herzie.dispose();
   }, [herzie]);
   const camera = useThree((s) => s.camera);
   const mouth = useMemo(() => new THREE.Vector3(), []);
   const at = useMemo(() => new THREE.Vector3(), []);
   useFrame((_, frameDt) => {
+    // Fast-forwarded in steps no longer than a frame's, as the Town's.
+    let left = Math.min(frameDt, 1 / 20) * lab.rate;
+    while (left > 1e-6) {
+      const dt = Math.min(left, 1 / 30);
+      left -= dt;
+      lab.t += dt;
+      const step = SCRIPT.find(([until]) => lab.t < until) ?? SCRIPT[0];
+      const speed = step[1] * WALK_SPEED;
+      herzie.heading += step[2] * dt;
+      const p = herzie.root.position;
+      p.x += Math.sin(herzie.heading) * speed * dt;
+      p.z += Math.cos(herzie.heading) * speed * dt;
+      p.y = groundAt(p.x, p.z);
+      herzie.afk = lab.t > afkAt;
+      if (lab.t > fetchAt && lab.t < fetchAt + 6)
+        herzie.fetch(new THREE.Vector3(p.x - 5, 0, p.z + 3));
+      else if (lab.t >= fetchAt + 6) herzie.fetch(null);
+      herzie.update(dt, speed);
+    }
     const dt = Math.min(frameDt, 1 / 20);
-    lab.t += dt;
-    const step = SCRIPT.find(([until]) => lab.t < until) ?? SCRIPT[0];
-    const speed = step[1] * WALK_SPEED;
-    herzie.heading += step[2] * dt;
-    const p = herzie.root.position;
-    p.x += Math.sin(herzie.heading) * speed * dt;
-    p.z += Math.cos(herzie.heading) * speed * dt;
-    p.y = groundAt(p.x, p.z);
-    herzie.afk = lab.t > afkAt;
-    if (lab.t > fetchAt && lab.t < fetchAt + 6)
-      herzie.fetch(new THREE.Vector3(p.x - 5, 0, p.z + 3));
-    else if (lab.t >= fetchAt + 6) herzie.fetch(null);
-    herzie.update(dt, speed);
-    // The camera keeps the cat in frame, from the side asked.
+    // The camera keeps it in frame, from the side asked.
     herzie.companionPosition(mouth);
     at.lerp(mouth, at.lengthSq() === 0 ? 1 : 1 - Math.exp(-4 * dt));
     const o =

@@ -37,6 +37,7 @@ const WEARABLE_OPTIONS = [
   "pumpkin-spice",
   "ghost",
   "sleptwell",
+  "megabyte",
   "blood-moon",
   // Class gear (stage 2 and up: it's held in the hands).
   "lute",
@@ -537,7 +538,12 @@ function toEquipped(ids: string[]): Equipped {
       id === "latte"
     )
       out.color = id;
-    else if (id === "ghost" || id === "spirit-orb" || id === "sleptwell")
+    else if (
+      id === "ghost" ||
+      id === "spirit-orb" ||
+      id === "sleptwell" ||
+      id === "megabyte"
+    )
       out.spirit = id;
     else if (id === "old-cymbal" || id === "storm-cymbal") out.off_hand = id;
     else if (

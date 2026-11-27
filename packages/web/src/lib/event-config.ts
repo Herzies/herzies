@@ -159,6 +159,7 @@ const UNSELLABLE_ITEM_IDS = new Set([
   "ghost",
   "spirit-orb",
   "sleptwell",
+  "megabyte",
   TREAT_ITEM_ID,
 ]);
 

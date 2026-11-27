@@ -613,6 +613,11 @@ void main() {
   } else {
     color = uShades[shade];
   }
+  #ifdef LED
+  // A light of its own (a robot's LEDs): its colour as set, the same by day
+  // and by night. Carved, it's stone like the rest.
+  color = uShades[2];
+  #endif
   #ifdef PATCH
   vec3 coatShade = shade == 2 ? uPatch[2] : shade == 1 ? uPatch[1] : uPatch[0];
   color = mix(color, coatShade, smoothstep(0.4, 0.6, vPatch));
@@ -636,7 +641,9 @@ void main() {
   color = vec3(${STONE.r.toFixed(4)}, ${STONE.g.toFixed(4)}, ${STONE.b.toFixed(4)})
     * (0.4 + 0.75 * sqrt(dot(color, vec3(0.2126, 0.7152, 0.0722))));
   #endif
+  #if !defined(LED) || defined(STONE)
   color *= uLight + uLampColor * lamps;
+  #endif
   color = mix(color, vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), uGrey);
   color = mix(color, uFlash.rgb, uFlash.w);
   #ifdef GLASS
@@ -757,6 +764,32 @@ export function herzieMaterial(
       }),
     },
   });
+  return material;
+}
+
+/** Unlit, one colour: see ledMaterial. */
+const LED_SHADING: PrimitiveShading = {
+  gain: 0,
+  floor: 1,
+  textured: false,
+  lo: 0,
+  hi: 1,
+  shades: ["#000000", "#000000", "#000000"],
+  schemePainted: false,
+};
+
+/**
+ * A light of its own (a robot's LEDs): one colour, unlit, so it glows the
+ * same by day and by night. Its colour is its bright shade (uShades[2]),
+ * set as it changes. It fades, greys and flashes with its herzie, and is
+ * carved to stone with it, as any of its parts.
+ */
+export function ledMaterial(
+  scheme: SchemeUniforms,
+  lighting?: HerzieLighting,
+): THREE.ShaderMaterial {
+  const material = herzieMaterial(LED_SHADING, 0, null, scheme, lighting);
+  material.defines.LED = "";
   return material;
 }
 

@@ -148,7 +148,7 @@ describe("HerzieModel", () => {
   it("has its cat hop up on the boombox at Home, whichever way it faces", () => {
     // As the Town's Home sets it up: the boombox in the corner of Home's
     // frame, fading in once there; the herzie standing still.
-    type Cat = {
+    type Walker = {
       state: { perched: boolean; position: THREE.Vector3; heading: number };
     };
     for (const heading of [0, 0.6, -0.6, 2, Math.PI]) {
@@ -161,7 +161,7 @@ describe("HerzieModel", () => {
         { anchorGround: true, layoutCols: 126, layoutRows: 40 },
       );
       h.heading = heading;
-      const { cat } = h as unknown as { cat: Cat };
+      const { walker: cat } = h as unknown as { walker: Walker };
       let up = -1;
       for (let f = 0; f < 60 * 10; f++) {
         const t = f / 60;
@@ -1175,6 +1175,36 @@ describe("HerzieModel with Sleptwell, the cat", () => {
     expect(h.hasCompanion).toBe(false);
     for (let i = 0; i < 120; i++) h.update(1 / 60, 0);
     expect(h.companionPosition(new THREE.Vector3())).toBeNull();
+  });
+});
+
+describe("HerzieModel with Megabyte, the robot dog", () => {
+  const DOG = { seed: "dog-test", stage: 3, equipped: { spirit: "megabyte" } };
+
+  it("walks after it on the ground, keeping up", () => {
+    const h = new HerzieModel(DOG);
+    expect(h.companionKind).toBe("walker");
+    for (let i = 0; i < 300; i++) {
+      h.root.position.z += WALK_SPEED / 60;
+      h.update(1 / 60, WALK_SPEED);
+    }
+    const at = h.companionPosition(new THREE.Vector3()) as THREE.Vector3;
+    expect(Math.hypot(at.x, at.z - h.root.position.z)).toBeLessThan(4);
+    expect(at.y).toBeGreaterThan(0.1);
+    expect(at.y).toBeLessThan(1.2);
+  });
+
+  it("is carved to stone whole, its lights too", () => {
+    const h = new HerzieModel(DOG);
+    h.petrify();
+    let lights = 0;
+    h.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (!(o as THREE.Mesh).isMesh || !m?.uniforms?.uShades) return;
+      if ("LED" in m.defines) lights++;
+      expect(m.defines).toHaveProperty("STONE");
+    });
+    expect(lights).toBeGreaterThan(0);
   });
 });
 

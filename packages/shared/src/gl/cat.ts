@@ -329,6 +329,11 @@ export type CatState = {
   /** Getting nowhere: for how long, and the closest it's got. */
   stuckFor: number;
   stuckBest: number;
+  /** Kept on its feet where it stands: going nowhere, turning to nothing,
+   * starting nothing (a hop, a pounce, a move up beside). Its body's busy
+   * with something of its own — the robot dog's tricks (robodog.ts), which
+   * set it before each step. */
+  held: boolean;
   started: boolean;
   random: () => number;
 };
@@ -460,6 +465,7 @@ export function newCatState(seed = 0): CatState {
     hopUp: false,
     stuckFor: 0,
     stuckBest: Number.POSITIVE_INFINITY,
+    held: false,
     started: false,
     random,
   };
@@ -1243,7 +1249,8 @@ export function stepCat(
     !state.following &&
     state.fetch === "none" &&
     state.still > SIDE_AFTER &&
-    state.rest < 0.5
+    state.rest < 0.5 &&
+    !state.held
   ) {
     state.sideTried = true;
     state.propPlan = "none";
@@ -1370,7 +1377,8 @@ export function stepCat(
     state.following &&
     state.fetch === "none" &&
     state.rest < 0.35 &&
-    !onIce
+    !onIce &&
+    !state.held
   ) {
     if (away < state.stuckBest - STUCK_PROGRESS * k) {
       state.stuckBest = away;
@@ -1398,7 +1406,7 @@ export function stepCat(
 
   // Resting: eased up and down between levels.
   state.restTarget =
-    state.following || state.react >= 0 || state.stretch >= 0
+    state.following || state.react >= 0 || state.stretch >= 0 || state.held
       ? REST_STAND
       : restFor(state, host);
   {
@@ -1429,7 +1437,9 @@ export function stepCat(
   // Not until it's up (and done stretching); in a hurry, it's off while
   // still scrambling up.
   const up =
-    state.rest < MathUtils.lerp(0.35, 0.75, urgency) && state.stretch < 0;
+    state.rest < MathUtils.lerp(0.35, 0.75, urgency) &&
+    state.stretch < 0 &&
+    !state.held;
   let desired = 0;
   if (state.fetch === "pounce" || state.fetch === "holding") desired = 0;
   else if (state.following && up) {
@@ -1473,7 +1483,9 @@ export function stepCat(
   // Turning: arcs at speed, pivots when still.
   const before = state.heading;
   let face = state.heading;
-  if (state.perched && host.prop?.facing !== undefined && state.hop < 0)
+  if (state.held) {
+    // Busy where it stands: as it is.
+  } else if (state.perched && host.prop?.facing !== undefined && state.hop < 0)
     // Up on it: facing the camera.
     face = host.prop.facing;
   else if (
@@ -1540,7 +1552,8 @@ export function stepCat(
     state.sideOn &&
     host.prop &&
     !state.following &&
-    state.fetch === "none"
+    state.fetch === "none" &&
+    !state.held
   ) {
     startHop(state, host, true, host.prop.x, host.prop.z);
     state.sideGoal.set(host.prop.x, host.position.y, host.prop.z);
@@ -1702,7 +1715,12 @@ export function stepCat(
   }
 
   // Close enough to pounce.
-  if (state.fetch === "going" && state.target && state.rest < 0.35) {
+  if (
+    state.fetch === "going" &&
+    state.target &&
+    state.rest < 0.35 &&
+    !state.held
+  ) {
     const dx = state.target.x - state.position.x;
     const dz = state.target.z - state.position.z;
     const d = Math.hypot(dx, dz);
