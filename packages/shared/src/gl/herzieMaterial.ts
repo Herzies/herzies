@@ -21,9 +21,10 @@ export const MAX_LAMPS = 24;
 /** How far a little light reaches. */
 export const LAMP_REACH = 7;
 
-/** A set of little lights, all off. */
+/** A set of little lights, all off: strength (w) 0. A bare Vector4 is
+ * (0, 0, 0, 1): a lamp at full strength in the middle of the world. */
 export function noLamps(): THREE.Vector4[] {
-  return Array.from({ length: MAX_LAMPS }, () => new THREE.Vector4());
+  return Array.from({ length: MAX_LAMPS }, () => new THREE.Vector4(0, 0, 0, 0));
 }
 
 /** A herzie on its own (Home, a profile): lit like the ray caster lit it,
@@ -323,11 +324,12 @@ float lampLight(vec3 n, out float facing) {
   return sum;
 }
 
-// Spots (texture 1) aren't drawn in the Town: laid out on the body rather
-// than the view, they read as stains.
+// The ray caster's textures, as they shift where the bands fall. Neither
+// spots (texture 1) nor stripes (2) are drawn: laid out on the body rather
+// than the view, spots read as stains; and stripes can't lift a body into
+// its bright band, so all they drew was the dim band's edge, stepped at
+// every stripe — a jagged shadow line, broken into dots near the outline.
 float pattern(vec3 n) {
-  float phi = asin(clamp(n.y, -1.0, 1.0));
-  if (uTexture == 2) return sin(phi * 10.0) > 0.2 ? 0.1 : 0.0;
   if (uTexture == 3) return (n.y * 0.5 + 0.5) * 0.12 - 0.06;
   return 0.0;
 }
@@ -738,7 +740,7 @@ export function herzieMaterial(
       uFloor: { value: shading.floor },
       uLo: { value: shading.lo },
       uHi: { value: Math.min(shading.hi, 1e6) },
-      // Glass is clear: no stripes or shading pattern painted on it.
+      // Glass is clear: no shading pattern on it.
       uTexture: { value: shading.textured && !glass ? textureType : 0 },
       uShades: { value: shading.shades.map((hex) => new THREE.Color(hex)) },
       uScheme: { value: painted },
