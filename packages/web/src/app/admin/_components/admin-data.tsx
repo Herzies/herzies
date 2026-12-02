@@ -127,3 +127,37 @@ export function AdminDataProvider({ children }: { children: React.ReactNode }) {
     </AdminDataContext.Provider>
   );
 }
+
+/**
+ * One control-panel endpoint, read once requests can go out (and again if
+ * the secret changes). For the overview's slow-moving cards, which don't
+ * follow its 30-second refresh.
+ */
+export function useAdminResource<T>(path: string): {
+  data: T | null;
+  error: string | null;
+} {
+  const { secret, ready, needsSecret } = useAdminData();
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!ready || needsSecret) return;
+    let cancelled = false;
+    adminFetch<T>(path, secret)
+      .then((d) => {
+        if (cancelled) return;
+        setData(d);
+        setError(null);
+      })
+      .catch((e) => {
+        if (cancelled || e instanceof AdminAuthError) return;
+        setError(e instanceof Error ? e.message : `Failed to load ${path}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, secret, ready, needsSecret]);
+
+  return { data, error };
+}

@@ -24,6 +24,8 @@ export type AdminStats = {
     /** One entry per day, oldest first, the last 30 days (UTC). */
     daily: { date: string; count: number }[];
   };
+  /** The newest herzies, newest first. */
+  recentSignups: { name: string; level: number; createdAt: string }[];
   liveNow: {
     name: string;
     level: number;
@@ -85,9 +87,15 @@ export async function GET(request: Request) {
     .select("created_at")
     .gte("created_at", new Date(seriesStart).toISOString())
     .limit(10_000);
+  let recentQuery = db
+    .from("herzies")
+    .select("name, level, created_at")
+    .order("created_at", { ascending: false })
+    .limit(10);
   if (excluded.length) {
     liveQuery = liveQuery.not("user_id", "in", notOwner);
     signupQuery = signupQuery.not("user_id", "in", notOwner);
+    recentQuery = recentQuery.not("user_id", "in", notOwner);
   }
 
   const [
@@ -98,6 +106,7 @@ export async function GET(request: Request) {
     active7d,
     live,
     signupRows,
+    recent,
     running,
     upcoming,
     completed7d,
@@ -115,6 +124,7 @@ export async function GET(request: Request) {
     countHerzies({ column: "last_synced_at", after: ago(7 * DAY) }),
     liveQuery,
     signupQuery,
+    recentQuery,
     db
       .from("events")
       .select("id, type, title, ends_at")
@@ -151,9 +161,15 @@ export async function GET(request: Request) {
       .limit(6),
   ]);
 
-  const failed = [total, online, listening, live, signupRows, running].find(
-    (r) => r.error,
-  );
+  const failed = [
+    total,
+    online,
+    listening,
+    live,
+    signupRows,
+    recent,
+    running,
+  ].find((r) => r.error);
   if (failed?.error) {
     return NextResponse.json({ error: failed.error.message }, { status: 500 });
   }
@@ -185,6 +201,11 @@ export async function GET(request: Request) {
         .reduce((sum, d) => sum + d.count, 0),
       daily,
     },
+    recentSignups: (recent.data ?? []).map((h) => ({
+      name: h.name,
+      level: h.level,
+      createdAt: h.created_at,
+    })),
     liveNow: (live.data ?? []).map((h) => {
       const playing = h.now_playing as {
         title?: string;
