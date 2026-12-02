@@ -35,8 +35,8 @@ export type SeasonLook = {
   fireflies: number;
   /** How thick the chimney smoke is (fires lit in the cold), 0–1. */
   smoke: number;
-  /** How much it's Christmas, 0–1: the tree up and the fairy lights strung,
-   * from the 1st of December to Twelfth Night (see christmasOf). */
+  /** How much it's Christmas, 0–1: the tree up and the roofs' fairy lights
+   * strung, from the 1st of December to Twelfth Night (see christmasOf). */
   christmas: number;
 };
 
