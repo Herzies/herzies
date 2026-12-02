@@ -41,7 +41,10 @@ describe("pipe smoke", () => {
       most = Math.max(most, alive);
     }
     // A draw (the ember all aglow) and the puff after it, not just wisps.
-    expect(brightest).toBeGreaterThan(0.8);
+    // The glow shows through a 0.7–1 flicker that's out of step with when
+    // draws happen: smouldering never shows past 0.35, a draw's peak never
+    // under ~0.69, whatever the flicker.
+    expect(brightest).toBeGreaterThan(0.6);
     expect(most).toBeGreaterThanOrEqual(6);
     expect(rose).toBe(true);
 
