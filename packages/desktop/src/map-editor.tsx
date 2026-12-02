@@ -9,10 +9,13 @@ import { createRoot } from "react-dom/client";
 import type { EventCard } from "./components/TownScene";
 import { benchFacing } from "./components/town/Benches";
 import { BOARD, boardFacing } from "./components/town/Boards";
+import { showChristmasTreesAlways } from "./components/town/ChristmasTree";
+import { showBossAlways } from "./components/town/combat/Boss";
 import { showCrystalAlways } from "./components/town/crystalState";
 import { localHours } from "./components/town/DayCycle";
 import {
   buildingsOf,
+  CHRISTMAS_TREE,
   cellCenter,
   EIGHTH,
   emptyMap,
@@ -64,8 +67,12 @@ import {
 } from "./components/town/wilds/craftingSpot";
 import { HUNT_CRYSTAL } from "./components/town/wilds/huntCrystalSpot";
 
-// The Crystal is drawn here even while the server has it off.
+// The Crystal is drawn here even while the server has it off, the
+// Christmas trees all year, and the boss in its cave without a fight, so
+// all can be placed and seen.
 showCrystalAlways();
+showChristmasTreesAlways();
+showBossAlways();
 
 type Layer = "terrain" | "objects" | "heights";
 type Paint = { layer: Layer; ch: string; name: string; color: string };
@@ -115,6 +122,7 @@ const PALETTE: Paint[] = [
       "X",
       "W",
       "G",
+      "Y",
     ] as const
   ).map((ch) => ({
     layer: "objects" as const,
@@ -128,8 +136,10 @@ const PALETTE: Paint[] = [
  * (market stand), I (bulletin board, "info"), Y (training dummy), O
  * (portal), Q (Crystal), Z (barrel), / (pots), ; (the Tower), ' (the
  * Sky dock: it faces out of the island, the ship moored past its pier),
- * \ (a Crafting station, "workbench") and ` (a Hunt crystal). Clear of
- * the 3D preview's keys (WASD, arrows, E) and the tools' (B, R, F, M, P). */
+ * \ (a Crafting station, "workbench"), ` (a Hunt crystal) and shift-Y (a
+ * Christmas tree, "Yule": in the game only at Christmas, here all year).
+ * Clear of the 3D preview's keys (WASD, arrows, E) and the tools' (B, R,
+ * F, M, P). */
 const KEYS = [
   ..."1234567890-",
   "k",
@@ -150,6 +160,7 @@ const KEYS = [
   "'",
   "\\",
   "`",
+  "Y",
   "x",
 ];
 type Tool = "brush" | "rect" | "fill" | "move";
@@ -447,6 +458,18 @@ function drawMap(
             0,
             Math.PI * 2,
           );
+        } else if (o === CHRISTMAS_TREE) {
+          // A fir from above: a star of a crown, with a gold dot on top.
+          for (let k = 0; k < 10; k++) {
+            const r = zoom * (k % 2 === 0 ? 0.48 : 0.26);
+            const a = -Math.PI / 2 + (k * Math.PI) / 5;
+            ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.beginPath();
+          ctx.fillStyle = "#f2c14e";
+          ctx.arc(cx, cy, zoom * 0.12, 0, Math.PI * 2);
         } else if (o === "@") {
           ctx.rect(cx - zoom * 0.4, cy - zoom * 0.4, zoom * 0.8, zoom * 0.8);
           ctx.fill();

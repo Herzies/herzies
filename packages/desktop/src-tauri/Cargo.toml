@@ -1,6 +1,6 @@
 [package]
 name = "herzies-desktop"
-version = "0.1.0-beta.77"
+version = "0.1.0-beta.78"
 edition = "2021"
 
 [dependencies]
@@ -46,9 +46,10 @@ codegen-units = 1
 strip = true
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
-tauri-plugin-updater = "2.10.1"
+tauri-plugin-updater = "2.14.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 mac-notification-sys = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSWindow", "NSView", "NSControl", "NSButton"] }
 

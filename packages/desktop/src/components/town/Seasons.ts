@@ -35,6 +35,9 @@ export type SeasonLook = {
   fireflies: number;
   /** How thick the chimney smoke is (fires lit in the cold), 0–1. */
   smoke: number;
+  /** How much it's Christmas, 0–1: the tree up and the fairy lights strung,
+   * from the 1st of December to Twelfth Night (see christmasOf). */
+  christmas: number;
 };
 
 type RGB = [number, number, number];
@@ -152,6 +155,19 @@ const KEYS: Key[] = [
   { day: 335, ...WINTER }, // 1 December: settled in
 ];
 
+/** Christmas, by the day: coming on through the 30th of November, all of
+ * December, and going through the 7th of January, the day after Twelfth
+ * Night. Not keyframed with the rest: it's a few weeks, not a season. */
+const CHRISTMAS_FROM = 333;
+const CHRISTMAS_TO = 7;
+function christmasOf(d: number): number {
+  const raw =
+    d >= CHRISTMAS_FROM
+      ? Math.min(1, d - CHRISTMAS_FROM)
+      : Math.max(0, Math.min(1, CHRISTMAS_TO - d));
+  return raw * raw * (3 - 2 * raw);
+}
+
 const YEAR = 365;
 
 const rgb = (a: RGB, b: RGB, t: number) =>
@@ -187,6 +203,7 @@ export function seasonLook(days: number): SeasonLook {
     butterflies: mix(a.butterflies, b.butterflies, t),
     fireflies: mix(a.fireflies, b.fireflies, t),
     smoke: mix(a.smoke, b.smoke, t),
+    christmas: christmasOf(d),
   };
 }
 

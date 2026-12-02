@@ -42,7 +42,7 @@ import { emotePlayed, emoteRequest } from "./emotes";
 import { HeadBubble } from "./HeadBubble";
 import { keepAtHome } from "./HomeLayer";
 import { HomeShadow } from "./HomeShadow";
-import { homeMode } from "./homeMode";
+import { homeMode, useHomeMode } from "./homeMode";
 import type { TownInput } from "./input";
 import { groundY, type TownMap } from "./map";
 import {
@@ -764,6 +764,9 @@ export function Player({
   const wornTitle = titleName(title);
   // Aiming, they'd sit right where you're looking: off till you're done.
   const aimed = useCombat();
+  // At Home it's just you and your herzie: no name over it.
+  const { home } = useHomeMode();
+  const labelled = !aimed && !home;
 
   // Aboard, what's drawn rides on the ship: kept where the body is, in the
   // deck's frame (the body is at the scene's origin, in the deck's own
@@ -786,12 +789,12 @@ export function Player({
       <HomeShadow radius={Math.max(0.5, herzie.height * 0.42)} />
       {/* Your own name and the title you wear under it, as everyone
           else's reads (RemotePlayers) — always full: you're never far from
-          yourself, and gone while you aim. What you just said stacks over
-          them. */}
+          yourself, and gone while you aim and at Home. What you just said
+          stacks over them. */}
       <Html position={[0, herzie.height + 0.3, 0]} zIndexRange={[19, 0]}>
         <div className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center">
           {bubble ? <HeadBubble key={bubble.key} bubble={bubble} /> : null}
-          {name && !aimed ? (
+          {name && labelled ? (
             <div
               className="whitespace-nowrap text-[11px] font-medium leading-tight text-white"
               style={{ textShadow: NAME_SHADOW }}
@@ -799,7 +802,7 @@ export function Player({
               {name}
             </div>
           ) : null}
-          {wornTitle && !aimed ? (
+          {wornTitle && labelled ? (
             <div
               className="whitespace-nowrap text-[9px] font-medium leading-tight text-white"
               style={{ textShadow: NAME_SHADOW }}

@@ -120,6 +120,39 @@ fn get_state(state: tauri::State<SharedState>) -> AppState {
     s.to_app_state(env!("CARGO_PKG_VERSION"))
 }
 
+/// True when the running .app bundle sits on a read-only mount: launched
+/// straight from the DMG, or App Translocated by Gatekeeper because it was
+/// opened from Downloads without being moved. The updater swaps the bundle in
+/// place, so installing an update there is bound to fail.
+#[tauri::command]
+fn app_on_read_only_volume() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+
+        let Ok(exe) = tauri::utils::platform::current_exe() else {
+            return false;
+        };
+        // <name>.app/Contents/MacOS/<binary>
+        let Some(bundle) = exe.ancestors().nth(3) else {
+            return false;
+        };
+        let Ok(path) = std::ffi::CString::new(bundle.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: `path` is a valid NUL-terminated string and `fs` is only read
+        // after statfs reports that it filled it in.
+        if unsafe { libc::statfs(path.as_ptr(), fs.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        let flags = unsafe { fs.assume_init() }.f_flags;
+        flags & libc::MNT_RDONLY as u32 != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 #[tauri::command]
 async fn login(app: AppHandle, attempt: tauri::State<'_, LoginAttempt>) -> Result<(), String> {
     // Replacing the sender drops (and so cancels) any attempt still in flight.
@@ -3210,6 +3243,7 @@ pub fn run() {
         .manage(LoginAttempt(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             get_state,
+            app_on_read_only_volume,
             set_ui_active,
             login,
             cancel_login,

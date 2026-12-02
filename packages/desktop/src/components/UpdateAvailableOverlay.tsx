@@ -1,11 +1,17 @@
 import { PromptOverlay } from "./PromptOverlay";
 
+export const MOVE_TO_APPLICATIONS_HINT =
+  "Herzies can't update itself while it runs from the installer or your Downloads folder. Quit Herzies, drag it into Applications, and open it from there.";
+
 /**
  * In-app prompt when a new app version is available. "Update now" downloads,
- * installs, and relaunches directly — no extra trip through Settings.
+ * installs, and relaunches directly — no extra trip through Settings. When
+ * `blocked`, installing can't succeed where the app lives, so the prompt asks
+ * the user to move it instead.
  */
 export function UpdateAvailableOverlay({
   version,
+  blocked = false,
   onUpdate,
   onLater,
   installing,
@@ -13,6 +19,7 @@ export function UpdateAvailableOverlay({
   error,
 }: {
   version: string;
+  blocked?: boolean;
   onUpdate: () => void;
   onLater: () => void;
   installing: boolean;
@@ -23,6 +30,20 @@ export function UpdateAvailableOverlay({
     progress?.total && progress.total > 0
       ? Math.round((progress.downloaded / progress.total) * 100)
       : null;
+
+  if (blocked) {
+    return (
+      <PromptOverlay
+        title="Update available"
+        titleId="update-available-title"
+        onEscape={onLater}
+        actions={[{ label: "OK", colour: "text-purple", onClick: onLater }]}
+      >
+        Version <span className="font-bold text-text">{version}</span> is out.{" "}
+        {MOVE_TO_APPLICATIONS_HINT}
+      </PromptOverlay>
+    );
+  }
 
   return (
     <PromptOverlay

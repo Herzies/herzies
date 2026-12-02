@@ -46,6 +46,16 @@ describe("seasons", () => {
     expect(seasonLook(-165)).toEqual(seasonLook(200));
   });
 
+  it("is Christmas from December to Twelfth Night, and not otherwise", () => {
+    expect(seasonLook(on(12, 1)).christmas).toBe(1);
+    expect(seasonLook(on(12, 24)).christmas).toBe(1);
+    expect(seasonLook(on(1, 1)).christmas).toBe(1);
+    expect(seasonLook(on(1, 6)).christmas).toBe(1);
+    expect(seasonLook(on(11, 20)).christmas).toBe(0);
+    expect(seasonLook(on(1, 20)).christmas).toBe(0);
+    expect(seasonLook(on(7, 15)).christmas).toBe(0);
+  });
+
   it("leaves summer looking as the Town always has", () => {
     const summer = seasonLook(on(7, 15));
     expect(summer.grass.getHex()).toBe(0xffffff);

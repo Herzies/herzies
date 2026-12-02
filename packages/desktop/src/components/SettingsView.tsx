@@ -34,6 +34,7 @@ import {
 } from "./town/pixelSize";
 import { goToMap, useTownMap } from "./town/runtime";
 import { setSfxMuted, sfxMuted } from "./town/sfx";
+import { MOVE_TO_APPLICATIONS_HINT } from "./UpdateAvailableOverlay";
 import { View } from "./View";
 
 /** Debug > Teleport: straight to a map's spawn, no portal needed. */
@@ -78,6 +79,7 @@ export function SettingsView({
   onTestWhatsNew,
   availableUpdate,
   installStatus,
+  updateBlocked,
   onInstallUpdate,
   hasActiveEventOverride,
   debugBossOverride,
@@ -103,6 +105,8 @@ export function SettingsView({
   onTestWhatsNew: () => void;
   availableUpdate: Update | null;
   installStatus: UpdateInstallStatus;
+  /** See isUpdateInstallBlocked: the app must be moved before it can update. */
+  updateBlocked: boolean;
   onInstallUpdate: () => void;
   hasActiveEventOverride: boolean;
   debugBossOverride: boolean;
@@ -669,7 +673,12 @@ export function SettingsView({
           <div className="mb-1 text-ui text-green">
             Version {availableUpdate.version} available
           </div>
-          {installStatus.kind !== "installing" && (
+          {updateBlocked && (
+            <div className="text-[10px] text-text-dim">
+              {MOVE_TO_APPLICATIONS_HINT}
+            </div>
+          )}
+          {!updateBlocked && installStatus.kind !== "installing" && (
             <button
               type="button"
               className="btn text-green"

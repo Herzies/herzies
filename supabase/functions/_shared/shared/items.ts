@@ -1409,6 +1409,7 @@ export const NON_DROPPABLE_ITEM_IDS = [
   "spirit-orb",
   "ghost",
   "sleptwell",
+  "megabyte",
   // The Halloween set is sold by Nandor for Treats, and the Treat drops from
   // its own roll (SEASONAL_BONUS_DROPS) rather than the weighted pool.
   "witch-hat",
@@ -4257,6 +4258,40 @@ function renderSleptwellFrame(yAngle: number): string[] {
   );
 }
 
+/** Megabyte's card: a robot dog's head, black visor with cyan LED eyes. */
+function megabyteCardIcon(u: number, v: number): TexSample | null {
+  const [ix, iy] = iconUV(u, v);
+  const head = Math.abs(ix) < 0.15 && Math.abs(iy) < 0.12;
+  const muzzle = Math.abs(ix) < 0.07 && iy >= 0.12 && iy < 0.19;
+  // Flat gunmetal ear panels hanging out to the sides.
+  const ear =
+    Math.abs(ix) >= 0.15 && Math.abs(ix) < 0.22 && Math.abs(iy + 0.02) < 0.06;
+  const antenna = Math.abs(ix) < 0.012 && iy < -0.12 && iy > -0.2;
+  if (ix * ix + (iy + 0.22) ** 2 < 0.025 ** 2)
+    return { bright: 0.9, color: "#FF3B3B" };
+  if (antenna || ear) return { bright: 0.5, color: "#3A3D44" };
+  if (!head && !muzzle) return null;
+  if (head && Math.abs(iy + 0.02) < 0.04) {
+    const eyeX = Math.abs(Math.abs(ix) - 0.07);
+    if (eyeX ** 2 + (iy + 0.02) ** 2 < 0.025 ** 2)
+      return { bright: 1, color: "#3CF0FF" };
+    return { bright: 0.3, color: "#0B0D12" };
+  }
+  if (muzzle && Math.abs(ix) < 0.025 && iy < 0.15)
+    return { bright: 0.3, color: "#0B0D12" };
+  return { bright: 0.9, color: "#CFC3A6" };
+}
+
+function renderMegabyteFrame(yAngle: number): string[] {
+  return renderIconCard(
+    yAngle,
+    "#CFC3A6",
+    "#8F8268",
+    "#3A3D44",
+    megabyteCardIcon,
+  );
+}
+
 function bloodMoonCardIcon(u: number, v: number): TexSample | null {
   const [ix, iy] = iconUV(u, v);
   const bat = Math.abs(iy + 0.2) < 0.025 && Math.abs(ix + 0.14) < 0.07;
@@ -4443,6 +4478,7 @@ const sailorsStarterPackFrames = generateFrames(renderSailorsStarterPackFrame);
 const pumpkinSpiceFrames = generateFrames(renderPumpkinSpiceFrame);
 const ghostFrames = generateFrames(renderGhostFrame);
 const sleptwellFrames = generateFrames(renderSleptwellFrame);
+const megabyteFrames = generateFrames(renderMegabyteFrame);
 const bloodMoonFrames = generateFrames(renderBloodMoonFrame);
 const trickOrTreatFrames = generateFrames(renderTrickOrTreatFrame);
 const starCandyFrames = generateFrames(renderStarCandyFrame);
@@ -4969,6 +5005,20 @@ export const ITEMS: ItemDef[] = [
     // Sold for money only, as a Stripe product whose metadata.item_id is
     // "sleptwell", and given as a song hunt reward (rewardItemId). Kept out
     // of the drop pool by NON_DROPPABLE_ITEM_IDS, and out of George's stock.
+    sellPrice: 500,
+  },
+  {
+    id: "megabyte",
+    name: "Megabyte",
+    description: "Good boy. Batteries not included.",
+    rarity: "legendary",
+    frames: megabyteFrames,
+    equipable: true,
+    equipSlot: "spirit",
+    // A late-90s robot dog that walks after its herzie (gl/robodog.ts)
+    // instead of floating. Sold for money only, as a Stripe product whose
+    // metadata.item_id is "megabyte". Kept out of the drop pool by
+    // NON_DROPPABLE_ITEM_IDS, and out of George's stock.
     sellPrice: 500,
   },
   {

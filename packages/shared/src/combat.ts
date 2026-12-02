@@ -627,15 +627,17 @@ export function waveReaches(
 /** The boss in its cave: where it rests (and stands in the lobby) and how
  * big it is, for the Town server's hit test and the desktop's drawing and
  * collider alike. In a fight it walks (see BOSS_WANDER in boss-fight.ts), so
- * where it is comes from the server; these are its home and its size. */
+ * where it is comes from the server; these are its home and its size: its
+ * body as the cave draws it (Boss.tsx's SCALE). */
 export const BOSS_STAND = {
   x: 0,
   z: -4,
   /** Its body's radius on the ground, the height of its middle, and of
-   * its top. */
+   * its top. The radius is the fight's spacing (and its balance), kept as
+   * it was when the boss grew; its height grew with it. */
   radius: 2.2,
-  chest: 2.4,
-  top: 4.8,
+  chest: 3.2,
+  top: 6.3,
 } as const;
 
 /**

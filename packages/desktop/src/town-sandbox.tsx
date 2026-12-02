@@ -817,6 +817,7 @@ const SANDBOX_DROPS = [
   "blood-moon",
   "spirit-orb",
   "sleptwell",
+  "megabyte",
   "rainbow-headband",
 ];
 let dropSeq = 0;
@@ -924,6 +925,7 @@ if (crystalParam !== null) {
     "blood-moon",
     "rainbow-headband",
     "sleptwell",
+    "megabyte",
   ];
   herzies.attuneCrystal = async (attunes: number) => {
     const items = Array.from({ length: finds }, (_, i) => {

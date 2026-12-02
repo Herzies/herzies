@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.0-beta.78",
+    "highlights": [
+      "meet Megabyte, a legendary 90s robot dog spirit! servo joints, LED eyes, and leave him standing long enough and he'll do a backflip or give you his paw",
+      "Christmas has come to town: a big pine tree with baubles and presents, and fairy lights on the homes, shops and lamp posts",
+      "Nohoot Henry has grown, and his cave opened up into a vast cavern over a glowing chasm",
+      "fixed macOS updates failing to install; if you run Herzies straight from the DMG, you'll now be asked to move it to Applications",
+      "bug fixes, UI improvements++"
+    ]
+  },
+  {
     "version": "0.1.0-beta.77",
     "highlights": [
       "boss raids now hand out three awards instead of one ranking: Big Hitter, Soundproof and Lifesaver, each with its own title",

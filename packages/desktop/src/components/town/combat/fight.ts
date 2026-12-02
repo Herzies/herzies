@@ -469,8 +469,8 @@ export type Clock = {
   you: () => number | null;
 };
 
-/** How high over the boss's feet a damage number pops. */
-const BOSS_NUMBER_Y = 3.4;
+/** How high over the boss's feet a damage number pops: about its face. */
+const BOSS_NUMBER_Y = BOSS_STAND.top * 0.7;
 
 /** How far from the boss's middle a herzie's middle is kept: its body and
  * a herzie's (Player's capsule). */

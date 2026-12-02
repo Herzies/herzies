@@ -22,6 +22,7 @@ import ItemInspectOverlay, {
   inspectOrigin,
 } from "./ItemInspectOverlay";
 import { List } from "./List";
+import { TabButton } from "./TabButton";
 import { boonParts } from "./town/towerBoonText";
 
 /** What he says to anyone: nobody lasts up there, least of all you. */
@@ -44,9 +45,11 @@ const OWED_LINES = [
 ];
 
 /**
- * The Tower Guard, by the Tower: this month's three best climbers and where
- * you stand, last month's winner, and — for that winner — the reward
- * (claimed here, once). `guard` is null while it loads.
+ * The Tower Guard, by the Tower, in two tabs: the leaderboard (this
+ * month's three best climbers and where you stand, last month's winner,
+ * and — for that winner — the reward, claimed here, once) and your climb
+ * (its floor, its boons, and starting it over). `guard` is null while it
+ * loads.
  */
 export function TowerGuardPanel({
   guard,
@@ -63,6 +66,7 @@ export function TowerGuardPanel({
   onLog?: (msg: string) => void;
   paused: boolean;
 }) {
+  const [tab, setTab] = useState<"leaderboard" | "climb">("leaderboard");
   const [claiming, setClaiming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
@@ -161,149 +165,176 @@ export function TowerGuardPanel({
         <SpeechBubble line={line} typed={typed} />
       </div>
 
-      <div className="mt-2 min-h-0 shrink-0">
-        {!guard ? (
-          <div className="text-[10px] text-text-dim">...</div>
-        ) : !current ? (
-          <div className="text-[10px] text-text-dim">
-            The Tower's shut. Lucky you.
-          </div>
-        ) : top.length === 0 ? (
-          <div className="text-[10px] text-text-dim">
-            Nobody's even tried. Can't blame them.
-          </div>
-        ) : (
-          // As the Orphiez finders list: a line under each row but the last.
-          <List>
-            {[
-              ...top.map((p) => ({ ...p, mine: you?.rank === p.rank })),
-              ...(you && !youShown
-                ? [
-                    {
-                      rank: you.rank,
-                      name: "you",
-                      floor: you.floor,
-                      mine: true,
-                    },
-                  ]
-                : []),
-            ].map((p) => (
-              <div
-                key={`${p.rank}-${p.name}`}
-                className="mb-1 flex justify-between border-b border-white/15 py-1 text-ui last:mb-0 last:border-b-0"
-              >
-                <span
-                  className={
-                    p.mine
-                      ? "text-cyan"
-                      : p.rank === 1
-                        ? "text-yellow"
-                        : "text-text"
-                  }
-                >
-                  {p.rank}. {p.name}
-                </span>
-                <span className="text-text-dim">Floor {p.floor}</span>
-              </div>
-            ))}
-          </List>
-        )}
+      <div className="mt-2 flex shrink-0 gap-1 border-b border-white/15 text-ui">
+        <TabButton
+          active={tab === "leaderboard"}
+          onClick={() => setTab("leaderboard")}
+        >
+          Leaderboard
+        </TabButton>
+        <TabButton active={tab === "climb"} onClick={() => setTab("climb")}>
+          Current climb
+        </TabButton>
       </div>
 
-      {climb ? (
-        <div className="flex flex-col gap-1 text-ui">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-text">Climb: floor {climb.floor}</span>
-            {!confirmReset ? (
-              <button
-                type="button"
-                className="btn"
-                disabled={resetting}
-                onClick={() => setConfirmReset(true)}
-              >
-                Start the climb over
-              </button>
-            ) : null}
-          </div>
-          {boonLine ? (
-            <div className="text-[10px] text-text-dim">{boonLine}</div>
-          ) : null}
-          {confirmReset ? (
-            <div className="flex flex-col gap-1">
-              <div className="text-[10px] text-text-dim">
-                Back to floor 1, your buffs are gone; your best floor this month
-                stays on the leaderboard
+      {/* The tab's own: scrolls rather than running off the bottom. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+        {tab === "leaderboard" ? (
+          <>
+            <div className="min-h-0 shrink-0">
+              {!guard ? (
+                <div className="text-[10px] text-text-dim">...</div>
+              ) : !current ? (
+                <div className="text-[10px] text-text-dim">
+                  The Tower's shut. Lucky you.
+                </div>
+              ) : top.length === 0 ? (
+                <div className="text-[10px] text-text-dim">
+                  Nobody's even tried. Can't blame them.
+                </div>
+              ) : (
+                // As the Orphiez finders list: a line under each row but the last.
+                <List>
+                  {[
+                    ...top.map((p) => ({ ...p, mine: you?.rank === p.rank })),
+                    ...(you && !youShown
+                      ? [
+                          {
+                            rank: you.rank,
+                            name: "you",
+                            floor: you.floor,
+                            mine: true,
+                          },
+                        ]
+                      : []),
+                  ].map((p) => (
+                    <div
+                      key={`${p.rank}-${p.name}`}
+                      className="mb-1 flex justify-between border-b border-white/15 py-1 text-ui last:mb-0 last:border-b-0"
+                    >
+                      <span
+                        className={
+                          p.mine
+                            ? "text-cyan"
+                            : p.rank === 1
+                              ? "text-yellow"
+                              : "text-text"
+                        }
+                      >
+                        {p.rank}. {p.name}
+                      </span>
+                      <span className="text-text-dim">Floor {p.floor}</span>
+                    </div>
+                  ))}
+                </List>
+              )}
+            </div>
+
+            {/* At the bottom: last month's winner, then the reward. */}
+            {guard?.last || rewardItem ? (
+              <div className="mt-auto flex flex-col gap-1.5">
+                {guard?.last ? (
+                  <div className="text-[10px] text-text-dim">
+                    Last month:{" "}
+                    <span className="text-yellow">{guard.last.name}</span>,
+                    floor {guard.last.floor}.
+                  </div>
+                ) : null}
+                {rewardItem ? (
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-2 text-ui",
+                      guard?.last && "border-t border-white/15 pt-1.5",
+                    )}
+                  >
+                    {/* As reward lists are elsewhere: the card flies out of the icon. */}
+                    <button
+                      type="button"
+                      title="Inspect"
+                      onClick={() => setInspecting(true)}
+                      {...{ [INSPECT_ORIGIN_ATTR]: "tower-reward" }}
+                      className="group flex min-w-0 cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-left text-ui text-text-dim"
+                    >
+                      <span className="shrink-0">
+                        Highest climber's reward:
+                      </span>
+                      <ItemTypeIcon
+                        item={rewardItem}
+                        className="h-6 w-6 shrink-0"
+                      />
+                      <span
+                        className="truncate group-hover:underline"
+                        style={{ color: RARITY_COLORS[rewardItem.rarity] }}
+                      >
+                        {rewardItem.name}
+                      </span>
+                    </button>
+                    {owed ? (
+                      <button
+                        type="button"
+                        className="btn text-yellow"
+                        disabled={claiming}
+                        onClick={claim}
+                      >
+                        {claiming ? "Claiming..." : "Claim"}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
-              <div className="flex justify-end gap-2">
+            ) : null}
+          </>
+        ) : climb ? (
+          <div className="flex flex-col gap-1 text-ui">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-text">Floor {climb.floor}</span>
+              {!confirmReset ? (
                 <button
                   type="button"
                   className="btn"
                   disabled={resetting}
-                  onClick={() => setConfirmReset(false)}
+                  onClick={() => setConfirmReset(true)}
                 >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn text-red"
-                  disabled={resetting}
-                  onClick={resetClimb}
-                >
-                  {resetting ? "Starting over..." : "Start over"}
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* At the bottom: last month's winner, then the reward. */}
-      {guard?.last || rewardItem ? (
-        <div className="mt-auto flex flex-col gap-1.5">
-          {guard?.last ? (
-            <div className="text-[10px] text-text-dim">
-              Last month: <span className="text-yellow">{guard.last.name}</span>
-              , floor {guard.last.floor}.
-            </div>
-          ) : null}
-          {rewardItem ? (
-            <div
-              className={cn(
-                "flex items-center justify-between gap-2 text-ui",
-                guard?.last && "border-t border-white/15 pt-1.5",
-              )}
-            >
-              {/* As reward lists are elsewhere: the card flies out of the icon. */}
-              <button
-                type="button"
-                title="Inspect"
-                onClick={() => setInspecting(true)}
-                {...{ [INSPECT_ORIGIN_ATTR]: "tower-reward" }}
-                className="group flex min-w-0 cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-left text-ui text-text-dim"
-              >
-                <span className="shrink-0">Highest climber's reward:</span>
-                <ItemTypeIcon item={rewardItem} className="h-6 w-6 shrink-0" />
-                <span
-                  className="truncate group-hover:underline"
-                  style={{ color: RARITY_COLORS[rewardItem.rarity] }}
-                >
-                  {rewardItem.name}
-                </span>
-              </button>
-              {owed ? (
-                <button
-                  type="button"
-                  className="btn text-yellow"
-                  disabled={claiming}
-                  onClick={claim}
-                >
-                  {claiming ? "Claiming..." : "Claim"}
+                  Start the climb over
                 </button>
               ) : null}
             </div>
-          ) : null}
-        </div>
-      ) : null}
+            {boonLine ? (
+              <div className="text-[10px] text-text-dim">{boonLine}</div>
+            ) : null}
+            {confirmReset ? (
+              <div className="flex flex-col gap-1">
+                <div className="text-[10px] text-text-dim">
+                  Back to floor 1, your buffs are gone; your best floor this
+                  month stays on the leaderboard
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={resetting}
+                    onClick={() => setConfirmReset(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn text-red"
+                    disabled={resetting}
+                    onClick={resetClimb}
+                  >
+                    {resetting ? "Starting over..." : "Start over"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="text-[10px] text-text-dim">
+            {guard ? "You haven't even started. Typical." : "..."}
+          </div>
+        )}
+      </div>
 
       {error && (
         <div className="pt-1 text-center text-[10px] text-red">{error}</div>

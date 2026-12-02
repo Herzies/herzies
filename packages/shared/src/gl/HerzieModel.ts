@@ -140,6 +140,8 @@ import {
   propBodyBox,
   type TieRibbon,
 } from "./props.js";
+import { type DogState, newDogState, settleDog, stepDog } from "./robodog.js";
+import { DogModel, poseDog } from "./robodogModel.js";
 import { SetShimmer } from "./setShimmer.js";
 import { ShoeSparkles } from "./shoeSparkles.js";
 import {
@@ -474,8 +476,36 @@ export type ClothDetail = "full" | "half" | "frozen";
 /** A herzie with no arms (stage 1) grows a little hand to cast with: this
  * big, as a fraction of its head. */
 const POP_HAND = 0.3;
-/** The cat spirit's item id: it walks (cat.ts) rather than floats. */
+/** The walking spirits' item ids: they walk (cat.ts) rather than float.
+ * Sleptwell, the cat; Megabyte, the robot dog (robodog.ts). */
 export const SLEPTWELL_ID = "sleptwell";
+export const MEGABYTE_ID = "megabyte";
+
+/** A spirit that walks after its herzie rather than floating: the cat, or
+ * the robot dog, whose getting about is the cat's brain (its `walk`).
+ * `pinned`: sat still beside it (a herzie on its own stage). */
+type Walker = { host: CatHost; pinned: boolean } & (
+  | { kind: "cat"; model: CatModel; state: CatState }
+  | { kind: "dog"; model: DogModel; dog: DogState }
+);
+
+/** A walker's getting about: its brain, or (the dog) the cat's under it. */
+function walking(w: Walker): CatState {
+  return w.kind === "dog" ? w.dog.walk : w.state;
+}
+
+/** Moves a walker on by `dt` after its herzie, at `speed`. */
+function stepWalker(w: Walker, speed: number, dt: number): void {
+  if (w.kind === "dog") stepDog(w.dog, w.host, speed, dt);
+  else stepCat(w.state, w.host, speed, dt);
+}
+
+/** Poses a walker's body as its brain has it (at size 1: its host's space
+ * carries the herzie's scale). */
+function poseWalker(w: Walker): void {
+  if (w.kind === "dog") poseDog(w.model, w.dog, 1);
+  else poseCat(w.model, w.state, 1);
+}
 
 /** World units per creature unit: the renderer's whole frame (at the
  * herzie's centre) is 4.5 world units tall, the size the sprites were. */
@@ -1055,20 +1085,14 @@ export class HerzieModel {
   /** The floating companion, flying after the herzie; null when it has none,
    * or its scenery is anchored (then the companion stays put with it). */
   private readonly follower: Follower | null;
-  /** Sleptwell, the cat spirit, walking after it (cat.ts); null without.
-   * `pinned`: sat still beside it (a herzie on its own stage). */
-  private readonly cat: {
-    model: CatModel;
-    state: CatState;
-    host: CatHost;
-    pinned: boolean;
-  } | null = null;
-  /** Something nearby for its cat to look at (Nakata), or null. */
+  /** A spirit walking after it (the cat, the robot dog); null without. */
+  private readonly walker: Walker | null = null;
+  /** Something nearby for its walker to look at (Nakata), or null. */
   catGlanceAt: THREE.Vector3 | null = null;
-  /** At Home: the way to its camera (a heading), for its cat to come in
+  /** At Home: the way to its camera (a heading), for its walker to come in
    * from behind and face (see catToHome); null away from Home. */
   homeFacing: number | null = null;
-  /** Away from the keyboard: its cat curls up asleep. */
+  /** Away from the keyboard: its walker curls up asleep (powers down). */
   afk = false;
   /** The land under its cat: its height, and whether it can walk there
    * (the Town sets these from its map; flat and everywhere without). */
@@ -1273,7 +1297,8 @@ export class HerzieModel {
     this.follower = anchoring
       ? null
       : makeFollower(spheres, feet, companionSeed);
-    if (look.equipped?.spirit === SLEPTWELL_ID) {
+    const spirit = look.equipped?.spirit;
+    if (spirit === SLEPTWELL_ID || spirit === MEGABYTE_ID) {
       let reachOut = 0;
       for (const s of spheres) {
         if (floats(s) || s.part === "ground") continue;
@@ -1283,38 +1308,50 @@ export class HerzieModel {
         );
       }
       const clearance = reachOut * MODEL_SCALE;
-      const model = new CatModel(this.scheme, options.lighting);
-      for (const m of model.materials)
-        if (m instanceof THREE.ShaderMaterial) this.materials.push(m);
-      const state = newCatState(companionSeed);
-      if (anchoring) {
-        // Sat beside it, toward the viewer (the stage's camera is at +z):
-        // its spot is laid out from a herzie facing away, so it lands there,
-        // then turned to face out and a little in.
-        const host: CatHost = {
-          position: new THREE.Vector3(),
-          heading: Math.PI,
-          scale: 1,
-          clearance: Math.max(0.6, clearance - 0.25),
-        };
-        stepCat(state, host, 0, 0);
-        state.heading = -0.5;
-        state.rest = REST_SIT;
-        state.still = 5;
-        this.cat = { model, state, host, pinned: true };
-      } else {
-        this.cat = {
-          model,
-          state,
-          host: {
+      // Pinned, it sits beside it toward the viewer (the stage's camera is
+      // at +z): its spot is laid out from a herzie facing away, so it lands
+      // there, then turned to face out and a little in.
+      const host: CatHost = anchoring
+        ? {
+            position: new THREE.Vector3(),
+            heading: Math.PI,
+            scale: 1,
+            clearance: Math.max(0.6, clearance - 0.25),
+          }
+        : {
             position: new THREE.Vector3(),
             heading: 0,
             scale: 1,
             clearance: clearance + 0.1,
-          },
-          pinned: false,
-        };
+          };
+      const pinned = !!anchoring;
+      const walker: Walker =
+        spirit === MEGABYTE_ID
+          ? {
+              kind: "dog",
+              model: new DogModel(this.scheme, options.lighting),
+              dog: newDogState(companionSeed),
+              host,
+              pinned,
+            }
+          : {
+              kind: "cat",
+              model: new CatModel(this.scheme, options.lighting),
+              state: newCatState(companionSeed),
+              host,
+              pinned,
+            };
+      for (const m of walker.model.materials)
+        if (m instanceof THREE.ShaderMaterial) this.materials.push(m);
+      if (pinned) {
+        stepWalker(walker, 0, 0);
+        const state = walking(walker);
+        state.heading = -0.5;
+        state.rest = REST_SIT;
+        state.still = 5;
+        if (walker.kind === "dog") settleDog(walker.dog);
       }
+      this.walker = walker;
     }
     this.surgeCore = -1;
     for (let i = 0; i < spheres.length; i++) {
@@ -1716,12 +1753,12 @@ export class HerzieModel {
       facing.add(this.anchored);
       this.root.add(facing);
     }
-    if (this.cat) {
-      this.root.add(this.cat.model.group);
+    if (this.walker) {
+      this.root.add(this.walker.model.group);
       // Walking: unseen until the first step puts it by the herzie, where
       // the host has put it by then.
-      if (this.cat.pinned) poseCat(this.cat.model, this.cat.state, 1);
-      else this.cat.model.group.visible = false;
+      if (this.walker.pinned) poseWalker(this.walker);
+      else this.walker.model.group.visible = false;
     }
     this.pose();
     this.animateBody();
@@ -1913,22 +1950,23 @@ export class HerzieModel {
     this.animateBody();
     this.drawCloak();
     this.follow(dt, speed);
-    this.stepCatAlong(dt, speed);
+    this.stepWalkerAlong(dt, speed);
     this.sparkles?.update(dt);
     this.shimmer?.update(dt);
     this.smoke?.update(dt);
   }
 
-  /** Walks its cat on after it (or keeps it sat, pinned), and poses it. */
-  private stepCatAlong(dt: number, speed: number) {
-    const cat = this.cat;
-    if (!cat) return;
-    const { host, state, model } = cat;
-    if (cat.pinned) {
+  /** Walks its walker on after it (or keeps it sat, pinned), and poses it. */
+  private stepWalkerAlong(dt: number, speed: number) {
+    const walker = this.walker;
+    if (!walker) return;
+    const { host, model } = walker;
+    const state = walking(walker);
+    if (walker.pinned) {
       host.dancing = this.danceWeight > 0.5;
-      stepCat(state, host, 0, dt);
+      stepWalker(walker, 0, dt);
       // Pinned in its own stage's space: no root to move it through.
-      poseCat(model, state, 1);
+      poseWalker(walker);
       return;
     }
     this.inFrame(this.root, host.position);
@@ -1945,8 +1983,8 @@ export class HerzieModel {
     host.facing = this.homeFacing;
     state.glanceAt = this.catGlanceAt;
     if (dt <= 0 && !state.started) return;
-    stepCat(state, host, speed, dt);
-    // Its handle folds down flat while the cat's up there.
+    stepWalker(walker, speed, dt);
+    // Its handle folds down flat while the walker's up there.
     const on = catOnProp(state);
     for (const p of this.props) {
       if (!p.ground) continue;
@@ -1956,7 +1994,7 @@ export class HerzieModel {
     model.group.visible = true;
     // Posed in world terms, then brought into the root's space (which
     // carries the herzie's scale already).
-    poseCat(model, state, 1);
+    poseWalker(walker);
     this.frameToRoot(model.group.position);
   }
 
@@ -2444,8 +2482,12 @@ export class HerzieModel {
     if (this.follower && from.follower) {
       this.follower.state = from.follower.state;
     }
-    if (this.cat && from.cat && !this.cat.pinned && !from.cat.pinned) {
-      this.cat.state = from.cat.state;
+    // Its walker likewise, if it's the same kind.
+    const to = this.walker;
+    const was = from.walker;
+    if (to && was && !to.pinned && !was.pinned) {
+      if (to.kind === "cat" && was.kind === "cat") to.state = was.state;
+      else if (to.kind === "dog" && was.kind === "dog") to.dog = was.dog;
     }
   }
 
@@ -2489,7 +2531,7 @@ export class HerzieModel {
       f.heading += yaw;
       f.slotHeading += yaw;
     }
-    const c = this.cat && !this.cat.pinned ? this.cat.state : null;
+    const c = this.walker && !this.walker.pinned ? walking(this.walker) : null;
     if (c) {
       at(c.position);
       at(c.hostLast);
@@ -2519,30 +2561,33 @@ export class HerzieModel {
 
   /** Whether it has a floating companion of its own (a spirit) to send. */
   get hasCompanion(): boolean {
-    return this.follower !== null || (this.cat !== null && !this.cat.pinned);
+    return (
+      this.follower !== null || (this.walker !== null && !this.walker.pinned)
+    );
   }
 
-  /** How its companion gets about: flying (a spirit) or on foot (the
-   * cat); null with none. */
+  /** How its companion gets about: flying (a spirit) or on foot (the cat,
+   * the robot dog); null with none. */
   get companionKind(): "flyer" | "walker" | null {
-    if (this.cat && !this.cat.pinned) return "walker";
+    if (this.walker && !this.walker.pinned) return "walker";
     return this.follower ? "flyer" : null;
   }
 
   /** On foot, sent to fetch: whether it has pounced on it yet. */
   get companionCaught(): boolean {
-    return this.cat !== null && catHasCaught(this.cat.state);
+    return this.walker !== null && catHasCaught(walking(this.walker));
   }
 
   /** Sends the companion to `point` (world space) and keeps it there until
    * called again with null, when it flies back to its herzie. */
   fetch(point: THREE.Vector3 | null): void {
-    const cat = this.cat;
-    if (cat && !cat.pinned) {
-      if (!point) cat.state.target = null;
+    const walker = this.walker;
+    if (walker && !walker.pinned) {
+      const state = walking(walker);
+      if (!point) state.target = null;
       else {
-        cat.state.target ??= new THREE.Vector3();
-        cat.state.target.copy(point);
+        state.target ??= new THREE.Vector3();
+        state.target.copy(point);
       }
       return;
     }
@@ -2558,12 +2603,12 @@ export class HerzieModel {
 
   /** Where the companion is (world space, its core); null with none. */
   companionPosition(out: THREE.Vector3): THREE.Vector3 | null {
-    // The cat: the middle of it, halfway down from its head to the ground
+    // On foot: the middle of it, halfway down from its mouth to the ground
     // under it (what it fetches goes into it, as into a floating spirit).
-    const cat = this.cat;
-    if (cat && !cat.pinned) {
-      cat.model.mouthPosition(out);
-      const feet = cat.state.position;
+    const walker = this.walker;
+    if (walker && !walker.pinned) {
+      walker.model.mouthPosition(out);
+      const feet = walking(walker).position;
       out.set((out.x + feet.x) / 2, (out.y + feet.y) / 2, (out.z + feet.z) / 2);
       return out;
     }
@@ -3648,15 +3693,15 @@ export class HerzieModel {
   }
 
   /**
-   * It's gone Home: its cat (if it walks after it) runs round to its back,
-   * then gets up on its boombox, or lies down beside it without one. Set
-   * `homeFacing` first.
+   * It's gone Home: its walker (the cat, the robot dog) runs round to its
+   * back, then gets up on its boombox, or lies down beside it without one.
+   * Set `homeFacing` first.
    */
   catToHome(): void {
-    const cat = this.cat;
-    if (!cat || cat.pinned) return;
+    const walker = this.walker;
+    if (!walker || walker.pinned) return;
     catToHome(
-      cat.state,
+      walking(walker),
       this.props.some((p) => p.ground),
     );
   }
@@ -3733,8 +3778,8 @@ export class HerzieModel {
     this.sparkles?.dispose();
     this.shimmer?.dispose();
     this.smoke?.dispose();
-    // Its cat's own (not its shaded ones, already in materials).
-    this.cat?.model.dispose();
+    // Its walker's own (not its shaded ones, already in materials).
+    this.walker?.model.dispose();
     for (const m of this.materials) m.dispose();
     this.glassDepth?.dispose();
     this.glassShadow?.dispose();

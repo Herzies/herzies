@@ -20,9 +20,9 @@ import { entityAt } from "./skills";
 import { combat } from "./state";
 import { waveField } from "./waves";
 
-/** The boss looms: drawn this much bigger than it's built, like the one
- * in town. */
-const SCALE = 2.2;
+/** The boss looms: drawn this much bigger than it's built, a good head
+ * over the one in town. BOSS_STAND's height is its body at this size. */
+const SCALE = 2.9;
 const TURN_RATE = 4;
 const MAX_TURN_SPEED = 3;
 /** The boss rears this much while an attack fills, and drops on the slam. */
@@ -31,19 +31,29 @@ const SLAM_MS = 260;
 /** How long it takes to wake (rise out of the floor and roar), ms. */
 const WAKE_MS = 1_300;
 /** How far below the floor it starts its entrance. */
-const ENTRANCE_DEPTH = 3;
+const ENTRANCE_DEPTH = 4;
 /** Over its head, for what it says. */
 const SAY_HEIGHT = BOSS_STAND.top * 1.25;
 // The body's props, made once: rapier rebuilds a collider whenever its
 // `args` array is a new one, which a fresh literal every render would be.
 const BODY_AT: [number, number, number] = [BOSS_STAND.x, 0, BOSS_STAND.z];
-const COLLIDER_ARGS: [number, number] = [2.4, BOSS_STAND.radius * 0.92];
-const COLLIDER_AT: [number, number, number] = [0, 2.4, 0];
+const COLLIDER_ARGS: [number, number] = [
+  BOSS_STAND.top / 2,
+  BOSS_STAND.radius * 0.92,
+];
+const COLLIDER_AT: [number, number, number] = [0, BOSS_STAND.top / 2, 0];
 const SAY_AT: [number, number, number] = [
   BOSS_STAND.x,
   SAY_HEIGHT,
   BOSS_STAND.z,
 ];
+
+/** The map editor shows the boss at home in its cave with no fight on (see
+ * showBossAlways), as it looks for this event. */
+let previewEvent = "";
+export function showBossAlways(): void {
+  previewEvent = "editor";
+}
 
 /**
  * The boss in its cave: the same body as the one in town. Asleep in the
@@ -57,7 +67,7 @@ const SAY_AT: [number, number, number] = [
  */
 export function Boss() {
   useBossFight();
-  const event = bossFight.event;
+  const event = bossFight.event || previewEvent;
   const herzie = useMemo(() => {
     if (!event) return null;
     const m = new HerzieModel(

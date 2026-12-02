@@ -14,6 +14,12 @@ import { ambient, banded, inSeason, seasonNow, swayInWind } from "./ambient";
 import { BenchColliders, Benches } from "./Benches";
 import { BoardColliders, Boards } from "./Boards";
 import { BuildingColliders, Buildings, lanternMaterial } from "./Buildings";
+import {
+  ChristmasTreeColliders,
+  ChristmasTrees,
+  TREE_HEIGHT,
+  treesUp,
+} from "./ChristmasTree";
 import { CrystalColliders, Crystals } from "./Crystal";
 import { barrelGeometry, potsGeometry } from "./clutter";
 import { Dummies, DummyColliders } from "./combat/Dummies";
@@ -441,6 +447,7 @@ function InSeason({
 const inFall = (l: SeasonLook) => l.fall * (1 - l.snow) * 1.5 - 0.25;
 const inSnow = (l: SeasonLook) => l.snow * 1.4 - 0.4;
 const noSnow = (l: SeasonLook) => 1 - l.snow * 1.5;
+const atChristmas = (l: SeasonLook) => treesUp(l);
 
 function SeasonalProps({ map, oaks }: { map: TownMap; oaks: Placed[] }) {
   const { pumpkins, snowmen, leafPiles } = useMemo(
@@ -554,6 +561,9 @@ export function Props({
             }),
       )}
       {!backdrop && <SeasonalProps map={map} oaks={species.oak} />}
+      <InSeason weight={atChristmas} depth={TREE_HEIGHT + 1}>
+        <ChristmasTrees map={map} lights={!backdrop} />
+      </InSeason>
       <Buildings map={map} />
       <Tower map={map} />
       {!backdrop && <NightLights map={map} />}
@@ -647,6 +657,7 @@ export function MapColliders({ map }: { map: TownMap }) {
         <StatueColliders map={map} />
         <DummyColliders map={map} />
       </RigidBody>
+      <ChristmasTreeColliders map={map} />
     </>
   );
 }

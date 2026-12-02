@@ -100,6 +100,7 @@ import {
   downloadUpdate,
   herzies,
   installUpdate,
+  isUpdateInstallBlocked,
   refreshFullscreen,
   type UpdateInstallEvent,
   useFullscreen,
@@ -402,6 +403,9 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [previewLoading]);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  /** The app can't replace itself where it runs (DMG / translocated), so the
+   * update UI asks the user to move it to Applications instead. */
+  const [updateBlocked, setUpdateBlocked] = useState(false);
   /** Version the user dismissed the update overlay for; suppresses re-showing it. */
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<
     string | null
@@ -729,6 +733,12 @@ function App() {
       }
 
       setAvailableUpdate(update);
+      const blocked = await isUpdateInstallBlocked();
+      if (cancelled) return;
+      setUpdateBlocked(blocked);
+      // Installing can't succeed, so skip the download and the "ready to
+      // install" notification; the overlay explains how to fix it.
+      if (blocked) return;
       const version = update.version;
       const promise = downloadUpdate(update)
         .then(() => {
@@ -1920,6 +1930,7 @@ function App() {
           onSpawnDebugDrop={handleSpawnDebugDrop}
           availableUpdate={availableUpdate}
           installStatus={updateInstallStatus}
+          updateBlocked={updateBlocked}
           onInstallUpdate={handleInstallUpdate}
         />
       </OverlayWindow>
@@ -1973,6 +1984,7 @@ function App() {
         overlay !== "settings" && (
           <UpdateAvailableOverlay
             version={availableUpdate.version}
+            blocked={updateBlocked}
             onUpdate={handleInstallUpdate}
             onLater={() => setDismissedUpdateVersion(availableUpdate.version)}
             installing={updateInstallStatus.kind === "installing"}

@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { ambient } from "./ambient";
+import { ambient, seasonNow } from "./ambient";
 import {
   GLASS_OUT,
   lampFlicker,
@@ -11,7 +11,15 @@ import {
   windowLit,
   windowPhase,
 } from "./Buildings";
-import { groundY, hash01, objectAt, objectJitter, type TownMap } from "./map";
+import { treesUp } from "./ChristmasTree";
+import {
+  christmasTreesOf,
+  groundY,
+  hash01,
+  objectAt,
+  objectJitter,
+  type TownMap,
+} from "./map";
 import { TOWN_MAPS_LOCAL } from "./maps";
 
 // Old-school lamp posts — an iron pole, a lantern on top — and the light
@@ -92,6 +100,14 @@ const SHADOW_NEAR = 0.45;
 const SHADOW_FADE = 2;
 /** Below this, the lights (and their shadows) are off. */
 const DARK_ENOUGH = 0.05;
+/** A Christmas tree's glow on what's round it (see ChristmasTree.tsx): a
+ * warm light low in the tree, lighting the snow, the presents and whoever
+ * stands there — never casting, from inside the tree its own branches
+ * would shade everything. */
+const TREE_LIGHT_Y = 2.2;
+const TREE_INTENSITY = 14;
+const TREE_REACH = 12;
+const TREE_ON_HERZIES = 0.5;
 
 type Glow = {
   /** Where the light is. */
@@ -107,12 +123,15 @@ type Glow = {
   phase?: number;
   /** A lamp post's: sets its flicker apart (see lampFlicker). */
   seed: number;
+  /** A Christmas tree's: lit only at Christmas, and never casting. */
+  festive?: true;
 };
 
 /** How lit a light is right now, 0–1 (and a touch over, flickering):
  * a window in its own turn through dusk, a lamp post flickering. */
 function glowLevel(g: Glow, level: number, t: number): number {
   if (g.phase !== undefined) return windowLit(g.phase, level);
+  if (g.festive) return level * treesUp(seasonNow.look);
   return level * lampFlicker(t, g.seed);
 }
 
@@ -135,8 +154,9 @@ export function casterFades(
     );
 }
 
-/** Every little light on the map: the lamp posts first, then the windows
- * nearest the middle of town, up to MAX_LAMPS. */
+/** Every little light on the map: the lamp posts first, then the
+ * Christmas trees, then the windows nearest the middle of town, up to
+ * MAX_LAMPS. */
 export function glowsOf(map: TownMap): Glow[] {
   const lamps: Glow[] = [];
   for (let row = 0; row < map.size; row++) {
@@ -152,6 +172,16 @@ export function glowsOf(map: TownMap): Glow[] {
         seed: hash01(x, z) * 100,
       });
     }
+  }
+  for (const tree of christmasTreesOf(map)) {
+    lamps.push({
+      at: [tree.x, tree.y + TREE_LIGHT_Y, tree.z],
+      intensity: TREE_INTENSITY,
+      reach: TREE_REACH,
+      onHerzies: TREE_ON_HERZIES,
+      seed: 0,
+      festive: true,
+    });
   }
   const windows = windowLightsOf(map)
     .sort((a, b) => Math.hypot(a.at[0], a.at[2]) - Math.hypot(b.at[0], b.at[2]))
@@ -392,6 +422,7 @@ export function NightLights({ map }: { map: TownMap }) {
     nearest.length = nearestWindows.length = 0;
     near.lamps.length = near.windows.length = 0;
     for (const n of order) {
+      if (n.g.festive) continue;
       if (n.g.out) {
         near.windows.push(n.d);
         if (nearestWindows.length < WINDOW_SHADOWS) nearestWindows.push(n.i);
