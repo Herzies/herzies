@@ -22,7 +22,7 @@ export type LoaderState = "boot" | "hidden" | "pending" | "shown" | "leaving";
  * past GRACE_MS). In development nothing is prefetched and every page
  * compiles on first visit, so there every page gets the overlay at once.
  */
-const QUICK_ROUTES = new Set(["/terms", "/download", "/login"]);
+const QUICK_ROUTES = new Set(["/terms", "/login"]);
 
 /** How long a quick page may take before the overlay shows. */
 const GRACE_MS = 100;

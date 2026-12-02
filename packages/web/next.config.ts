@@ -27,9 +27,13 @@ const nextConfig: NextConfig = {
 			"../../supabase/**",
 		],
 	},
-	// The old dev-only game admin now lives in the control panel.
 	async redirects() {
-		return [{ source: "/dev/admin", destination: "/admin", permanent: false }];
+		return [
+			// The old dev-only game admin now lives in the control panel.
+			{ source: "/dev/admin", destination: "/admin", permanent: false },
+			// The download page is gone: the front page downloads directly.
+			{ source: "/download", destination: "/", permanent: true },
+		];
 	},
 	async headers() {
 		return [

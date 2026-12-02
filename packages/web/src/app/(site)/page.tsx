@@ -36,7 +36,7 @@ const jsonLd = {
     "A free desktop pet that grows while you listen to music. It picks up what's playing in Spotify, Apple Music, Tidal and other players, turns listening time into XP and item drops, and lets you trade, duel and raid bosses with other herzies in a live multiplayer Town.",
   url: "https://www.herzies.app",
   image: "https://www.herzies.app/og.png?v=3",
-  downloadUrl: "https://www.herzies.app/download",
+  downloadUrl: "https://www.herzies.app/api/download",
   installUrl: "https://github.com/Herzies/herzies/releases/latest",
   sameAs: [
     "https://github.com/Herzies/herzies",

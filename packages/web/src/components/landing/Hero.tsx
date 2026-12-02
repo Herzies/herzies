@@ -1,8 +1,10 @@
-import Link from "@/components/page-loader/Link";
+import Container from "@/components/container";
+import { DownloadPitch } from "./DownloadPitch";
+import { WorksWith } from "./WorksWith";
 
-/** The first screen, over the live Town (see TownBackdrop): the one-line
- * pitch and the download button, just under the statue the camera
- * circles.
+/** The first screen, over the live Town (see TownBackdrop): the logo, the
+ * one-line pitch and the download button in the middle, and the players it
+ * works with right above the footer.
  * `data-overlay-header` lays the site header over it and `data-town` the
  * footer (see globals.css): the page fits without scrolling. */
 export function Hero() {
@@ -16,31 +18,15 @@ export function Hero() {
         Herzies — Your digital pet that grows by listening to music
       </h1>
 
-      {/* Just under the statue the camera circles, straight on the Town. */}
-      <div className="translate-y-[14vh] text-center [text-shadow:0_1px_3px_rgb(0_0_0/0.55)]">
-        <p className="text-[15px] font-bold text-white">
-          Your digital pet <br /> that grows by listening to music.
-        </p>
+      {/* In the middle of the screen, over the Town. */}
+      <DownloadPitch className="text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.55)]" />
 
-        <Link href="/download" className="cta mt-5">
-          Download Herzies
-          <svg
-            className="cta-arrow"
-            width="14"
-            height="14"
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M7 1.5v7.5M3.75 5.75 7 9l3.25-3.25" />
-            <path d="M1.75 9.5v1.75c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1V9.5" />
-          </svg>
-        </Link>
-      </div>
+      {/* Right above the footer, which lies over the bottom of the Town: on
+       * wide screens in line with its left end (its text sits 1rem into its
+       * box, see .chrome), centred on phones. */}
+      <Container className="absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)]">
+        <WorksWith className="px-4 text-[11px] text-white/85 [text-shadow:0_1px_3px_rgb(0_0_0/0.55)] md:justify-start [&_svg]:drop-shadow-[0_1px_2px_rgb(0_0_0/0.45)]" />
+      </Container>
     </section>
   );
 }
