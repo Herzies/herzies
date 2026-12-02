@@ -4,7 +4,6 @@ import * as THREE from "three";
 import { ambient } from "./ambient";
 import { roofLightsOf } from "./Buildings";
 import {
-  type Bulb,
   bulbGeometry,
   FairyLights,
   ROPE_SWAY_GLSL,
@@ -27,9 +26,9 @@ import {
 // swinging in the same gusts as the trees and grass (see ambient.ts) and
 // the pennants fluttering. Two draw calls for the whole island: the ropes
 // as one set of line segments, the pennants as one mesh, moved on the GPU.
-// At Christmas the pennants come down, and the same ropes carry fairy
-// lights (see fairyLights.tsx) on a dark green wire; more go up along the
-// houses' and shops' roofs (see roofLightsOf), all one string of bulbs.
+// At Christmas the strings come down, and fairy lights (see
+// fairyLights.tsx) go up along the houses' and shops' roofs instead (see
+// roofLightsOf).
 
 /** Lamps closer than this are strung together; further, the rope would
  * sag to the ground. Never closer than MIN: that's two lamps on one
@@ -51,15 +50,6 @@ const PENNANT_COLORS = ["#e04a4a", "#f2c94c", "#4a8fe0", "#5cb85c", "#f4f1ea"];
 const ROPE_COLOR = "#5a4632";
 /** Points along each rope: enough that the sag reads as a curve. */
 const ROPE_STEPS = 10;
-/** At Christmas: the wire the fairy lights are on, and how far apart
- * they are along it (about a dozen to a short span), hanging just under
- * it; and how big they are, and their glow, times a bulb's (see
- * fairyLights.tsx): big, old-fashioned ones, to read from the street. */
-const WIRE_COLOR = "#26392c";
-const BULB_EVERY = 0.32;
-const BULB_DROP = 0.05;
-const BULB_SIZE = 1.6;
-const BULB_HALO = 1.4;
 
 export type BuntingLine = {
   from: [number, number, number];
@@ -195,9 +185,6 @@ gl_Position = projectionMatrix * mvPosition;`,
 const ropeMaterial = hanging(
   new THREE.LineBasicMaterial({ color: ROPE_COLOR }),
 );
-const wireMaterial = hanging(
-  new THREE.LineBasicMaterial({ color: WIRE_COLOR }),
-);
 const pennantMaterial = hanging(
   new THREE.MeshLambertMaterial({
     vertexColors: true,
@@ -281,35 +268,8 @@ export function buntingGeometry(lines: BuntingLine[]): {
   return { rope, pennants };
 }
 
-/** The fairy lights along every string, at Christmas: evenly along the
- * rope, hanging as freely as the rope where they are. */
-export function buntingBulbs(lines: BuntingLine[]): Bulb[] {
-  const p = new THREE.Vector3();
-  const out: Bulb[] = [];
-  for (const line of lines) {
-    const span = Math.hypot(
-      line.to[0] - line.from[0],
-      line.to[2] - line.from[2],
-    );
-    const n = Math.max(1, Math.round(span / BULB_EVERY));
-    for (let k = 1; k < n; k++) {
-      const t = k / n;
-      ropePoint(line, t, p);
-      out.push({
-        x: p.x,
-        y: p.y - BULB_DROP,
-        z: p.z,
-        hang: 4 * t * (1 - t),
-        size: BULB_SIZE,
-        halo: BULB_HALO,
-      });
-    }
-  }
-  return out;
-}
-
-/** Bunting along the island's lamp-lit streets; fairy lights at
- * Christmas, on the bunting's ropes and along the roofs. */
+/** Bunting along the island's lamp-lit streets; at Christmas, fairy
+ * lights along the roofs instead. */
 export function Bunting({ map }: { map: TownMap }) {
   const lines = useMemo(() => buntingOf(map), [map]);
   const christmas = useChristmas();
@@ -319,9 +279,9 @@ export function Bunting({ map }: { map: TownMap }) {
   );
   const bulbs = useMemo(() => {
     if (!christmas) return null;
-    const all = [...buntingBulbs(lines), ...roofLightsOf(map)];
+    const all = roofLightsOf(map);
     return all.length > 0 ? bulbGeometry(all) : null;
-  }, [christmas, lines, map]);
+  }, [christmas, map]);
   useLayoutEffect(
     () => () => {
       built?.rope.dispose();
@@ -332,20 +292,20 @@ export function Bunting({ map }: { map: TownMap }) {
   useLayoutEffect(() => () => bulbs?.dispose(), [bulbs]);
   return (
     <>
-      {built ? (
-        <lineSegments
-          geometry={built.rope}
-          material={christmas ? wireMaterial : ropeMaterial}
-          frustumCulled={false}
-        />
-      ) : null}
       {built && !christmas ? (
-        <mesh
-          geometry={built.pennants}
-          material={pennantMaterial}
-          frustumCulled={false}
-          castShadow
-        />
+        <>
+          <lineSegments
+            geometry={built.rope}
+            material={ropeMaterial}
+            frustumCulled={false}
+          />
+          <mesh
+            geometry={built.pennants}
+            material={pennantMaterial}
+            frustumCulled={false}
+            castShadow
+          />
+        </>
       ) : null}
       {bulbs ? <FairyLights geometry={bulbs} /> : null}
     </>

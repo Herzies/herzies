@@ -6,7 +6,7 @@ import { windowGlow } from "./Buildings";
 import { uPixels } from "./Particles";
 
 // Christmas lights: little warm-white bulbs, one colour and nothing else,
-// strung along the bunting's ropes and wound round the Christmas tree.
+// strung along the roofs and wound round the Christmas tree.
 // Each bulb is two point sprites: the bulb itself (a pale glass bead by
 // day, near white at night) and a soft 2700K halo round it, added over
 // whatever's behind — a glow without a bloom pass, so near bulbs run
@@ -35,7 +35,7 @@ const MIN_HALO_PX = 4;
  * at a point (0.1–1, as swayInWind's), `ropeSwing` how far a point on the
  * rope `hang` free (0 where it's tied, 1 mid-span) is blown downwind,
  * lifting a little as it goes. The bunting's ropes and pennants and the
- * bulbs strung on them all swing as one. */
+ * roofs' fairy lights all swing in the same gusts. */
 export const ROPE_SWAY_GLSL = /* glsl */ `
 uniform float uTime;
 uniform vec2 uWindDir;

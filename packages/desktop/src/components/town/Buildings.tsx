@@ -447,8 +447,7 @@ export function ridgePerchesOf(map: TownMap): Perch[] {
 /** At Christmas, fairy lights along the roofs (see Bunting): a home's
  * outlined, along both eaves and up the gables to the ridge; a shop's
  * round under its cornice. Each string loops a little between the hooks
- * it hangs from, and stops where one part of a building meets another.
- * Bulbs a little smaller than the street's: they're seen closer to. */
+ * it hangs from, and stops where one part of a building meets another. */
 const ROOF_BULB_EVERY = 0.3;
 const ROOF_HOOKS = 1.1;
 const ROOF_SAG = 0.12;
