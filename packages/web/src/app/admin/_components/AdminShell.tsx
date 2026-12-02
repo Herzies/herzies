@@ -113,11 +113,11 @@ export function AdminShell({
           </SidebarFooter>
           <SidebarRail />
         </Sidebar>
-        <SidebarInset>
+        <SidebarInset className="min-w-0">
           <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
             <SidebarTrigger className="-ml-1" />
             <Separator orientation="vertical" className="mr-2 h-4" />
-            <h1 className="text-sm font-medium">
+            <h1 className="truncate text-sm font-medium">
               {active?.title ?? "Control panel"}
             </h1>
             <div className="ml-auto">

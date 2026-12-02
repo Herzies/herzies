@@ -27,6 +27,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { useAdminData } from "./admin-data";
 import { AdminAuthError, adminFetch, EVENT_TYPE_LABELS } from "./admin-shared";
 
@@ -91,10 +92,19 @@ export function Overview() {
 
   const now = new Date(stats.generatedAt).getTime();
   const { herzies, signups, store } = stats;
+  const activeShare = herzies.total
+    ? Math.round((herzies.active7d / herzies.total) * 100)
+    : 0;
 
   return (
-    <div className="grid gap-4 md:gap-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-4 md:gap-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-5">
+        <Kpi
+          label="Total herzies"
+          value={herzies.total}
+          note="Admin accounts not counted"
+          className="col-span-2 sm:col-span-1"
+        />
         <Kpi
           label="Online now"
           value={herzies.online}
@@ -104,7 +114,7 @@ export function Overview() {
         <Kpi
           label="Active this week"
           value={herzies.active7d}
-          note={`of ${herzies.total.toLocaleString()} herzies`}
+          note={`${activeShare}% of all herzies`}
         />
         <Kpi
           label="Signups today"
@@ -118,63 +128,92 @@ export function Overview() {
         />
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Signups</CardTitle>
-          <CardDescription>
-            New herzies per day, last 30 days (UTC)
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ChartContainer config={signupsChart} className="h-56 w-full">
-            <BarChart data={signups.daily} margin={{ left: -20, right: 4 }}>
-              <CartesianGrid vertical={false} />
-              <XAxis
-                dataKey="date"
-                tickLine={false}
-                axisLine={false}
-                tickMargin={8}
-                minTickGap={24}
-                tickFormatter={(d: string) =>
-                  new Date(`${d}T00:00:00Z`).toLocaleDateString("en", {
-                    month: "short",
-                    day: "numeric",
-                    timeZone: "UTC",
-                  })
-                }
-              />
-              <YAxis
-                allowDecimals={false}
-                tickLine={false}
-                axisLine={false}
-                width={40}
-              />
-              <ChartTooltip
-                cursor={false}
-                content={
-                  <ChartTooltipContent
-                    labelFormatter={(d) =>
-                      new Date(`${d}T00:00:00Z`).toLocaleDateString("en", {
-                        weekday: "short",
-                        month: "short",
-                        day: "numeric",
-                        timeZone: "UTC",
-                      })
-                    }
-                  />
-                }
-              />
-              <Bar
-                dataKey="count"
-                fill="var(--color-count)"
-                radius={[4, 4, 0, 0]}
-              />
-            </BarChart>
-          </ChartContainer>
-        </CardContent>
-      </Card>
+      <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle>Signups</CardTitle>
+            <CardDescription>
+              New herzies per day, last 30 days (UTC)
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-1 flex-col">
+            <ChartContainer
+              config={signupsChart}
+              className="aspect-auto h-56 w-full lg:h-auto lg:min-h-56 lg:flex-1"
+            >
+              <BarChart data={signups.daily} margin={{ left: -20, right: 4 }}>
+                <CartesianGrid vertical={false} />
+                <XAxis
+                  dataKey="date"
+                  tickLine={false}
+                  axisLine={false}
+                  tickMargin={8}
+                  minTickGap={24}
+                  tickFormatter={(d: string) =>
+                    new Date(`${d}T00:00:00Z`).toLocaleDateString("en", {
+                      month: "short",
+                      day: "numeric",
+                      timeZone: "UTC",
+                    })
+                  }
+                />
+                <YAxis
+                  allowDecimals={false}
+                  tickLine={false}
+                  axisLine={false}
+                  width={40}
+                />
+                <ChartTooltip
+                  cursor={false}
+                  content={
+                    <ChartTooltipContent
+                      labelFormatter={(d) =>
+                        new Date(`${d}T00:00:00Z`).toLocaleDateString("en", {
+                          weekday: "short",
+                          month: "short",
+                          day: "numeric",
+                          timeZone: "UTC",
+                        })
+                      }
+                    />
+                  }
+                />
+                <Bar
+                  dataKey="count"
+                  fill="var(--color-count)"
+                  radius={[4, 4, 0, 0]}
+                />
+              </BarChart>
+            </ChartContainer>
+          </CardContent>
+        </Card>
 
-      <div className="grid gap-4 md:gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Latest signups</CardTitle>
+            <CardDescription>The newest herzies</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {stats.recentSignups.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No signups yet.</p>
+            ) : (
+              <ul className="divide-y">
+                {stats.recentSignups.map((h) => (
+                  <HerzieRow
+                    key={`${h.name}-${h.createdAt}`}
+                    name={h.name}
+                    level={h.level}
+                    at={h.createdAt}
+                    now={now}
+                  />
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Live now</CardTitle>
@@ -186,35 +225,22 @@ export function Overview() {
             {stats.liveNow.length === 0 ? (
               <p className="text-sm text-muted-foreground">Nobody is online.</p>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Herzie</TableHead>
-                    <TableHead>Playing</TableHead>
-                    <TableHead className="text-right">Seen</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {stats.liveNow.map((h) => (
-                    <TableRow key={`${h.name}-${h.lastSyncedAt}`}>
-                      <TableCell>
-                        <span className="font-medium">{h.name}</span>{" "}
-                        <span className="text-muted-foreground">
-                          lv {h.level}
-                        </span>
-                      </TableCell>
-                      <TableCell className="max-w-56 truncate text-muted-foreground">
-                        {h.title
-                          ? `${h.title}${h.artist ? ` by ${h.artist}` : ""}`
-                          : "Idle"}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                        {ago(h.lastSyncedAt, now)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ul className="divide-y">
+                {stats.liveNow.map((h) => (
+                  <HerzieRow
+                    key={`${h.name}-${h.lastSyncedAt}`}
+                    name={h.name}
+                    level={h.level}
+                    detail={
+                      h.title
+                        ? `${h.title}${h.artist ? ` by ${h.artist}` : ""}`
+                        : "Idle"
+                    }
+                    at={h.lastSyncedAt}
+                    now={now}
+                  />
+                ))}
+              </ul>
             )}
           </CardContent>
         </Card>
@@ -299,17 +325,19 @@ function Kpi({
   value,
   note,
   live,
+  className,
 }: {
   label: string;
   value: number;
   note: string;
   live?: boolean;
+  className?: string;
 }) {
   return (
-    <Card>
-      <CardHeader>
+    <Card className={cn("gap-3 py-4 sm:gap-6 sm:py-6", className)}>
+      <CardHeader className="px-4 sm:px-6">
         <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-3xl font-semibold tabular-nums">
+        <CardTitle className="text-2xl font-semibold tabular-nums sm:text-3xl">
           {value.toLocaleString()}
         </CardTitle>
         {live && (
@@ -321,10 +349,46 @@ function Kpi({
           </CardAction>
         )}
       </CardHeader>
-      <CardContent className="text-xs text-muted-foreground">
+      <CardContent className="px-4 text-xs text-muted-foreground sm:px-6">
         {note}
       </CardContent>
     </Card>
+  );
+}
+
+/** A herzie in a list: name and level, an optional second line, and when. */
+function HerzieRow({
+  name,
+  level,
+  detail,
+  at,
+  now,
+}: {
+  name: string;
+  level: number;
+  detail?: string;
+  at: string;
+  now: number;
+}) {
+  return (
+    <li className="flex items-center gap-3 py-2 text-sm first:pt-0 last:pb-0">
+      <div className="min-w-0 flex-1">
+        <div className="truncate">
+          <span className="font-medium">{name}</span>{" "}
+          <span className="text-muted-foreground">lv {level}</span>
+        </div>
+        {detail && (
+          <div className="truncate text-xs text-muted-foreground">{detail}</div>
+        )}
+      </div>
+      <time
+        dateTime={at}
+        title={new Date(at).toLocaleString()}
+        className="shrink-0 font-mono text-xs text-muted-foreground"
+      >
+        {ago(at, now)}
+      </time>
+    </li>
   );
 }
 
@@ -346,23 +410,32 @@ function EventLine({
         <div className="truncate font-medium">{title}</div>
         <div className="text-xs text-muted-foreground">
           {EVENT_TYPE_LABELS[type] ?? type}
+          <span className="sm:hidden"> · {when}</span>
         </div>
       </div>
-      <span className="shrink-0 text-xs text-muted-foreground">{when}</span>
+      <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+        {when}
+      </span>
     </div>
   );
 }
 
 function OverviewSkeleton() {
   return (
-    <div className="grid gap-4 md:gap-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {["a", "b", "c", "d"].map((k) => (
-          <Skeleton key={k} className="h-32 rounded-xl" />
+    <div className="grid grid-cols-1 gap-4 md:gap-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-5">
+        {["a", "b", "c", "d", "e"].map((k) => (
+          <Skeleton
+            key={k}
+            className="h-28 rounded-xl first:col-span-2 sm:h-32 sm:first:col-span-1"
+          />
         ))}
       </div>
-      <Skeleton className="h-80 rounded-xl" />
-      <div className="grid gap-4 md:gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-3">
+        <Skeleton className="h-80 rounded-xl lg:col-span-2" />
+        <Skeleton className="h-80 rounded-xl" />
+      </div>
+      <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
         <Skeleton className="h-64 rounded-xl" />
         <Skeleton className="h-64 rounded-xl" />
       </div>
