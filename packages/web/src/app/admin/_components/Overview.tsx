@@ -28,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { ActivityTrend } from "./ActivityTrend";
 import { useAdminData } from "./admin-data";
 import { AdminAuthError, adminFetch, EVENT_TYPE_LABELS } from "./admin-shared";
 
@@ -127,6 +128,8 @@ export function Overview() {
           note={`${store.completed30d} in 30 days, ${store.failed7d} failed or expired this week`}
         />
       </div>
+
+      <ActivityTrend />
 
       <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -431,6 +434,7 @@ function OverviewSkeleton() {
           />
         ))}
       </div>
+      <Skeleton className="h-96 rounded-xl" />
       <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-3">
         <Skeleton className="h-80 rounded-xl lg:col-span-2" />
         <Skeleton className="h-80 rounded-xl" />
