@@ -29,6 +29,7 @@ import {
 } from "../cloaks.js";
 import type { CreatureParams } from "../creature-params.js";
 import {
+  beatPhase,
   buildCreatureModel,
   CAST,
   CAST_ARM,
@@ -105,15 +106,11 @@ import {
 import {
   type CatHost,
   type CatProp,
-  type CatState,
   catHasCaught,
   catOnProp,
   catToHome,
-  newCatState,
   REST_SIT,
-  stepCat,
 } from "./cat.js";
-import { CatModel, poseCat } from "./catModel.js";
 import {
   type CompanionHost,
   type CompanionState,
@@ -140,8 +137,7 @@ import {
   propBodyBox,
   type TieRibbon,
 } from "./props.js";
-import { type DogState, newDogState, settleDog, stepDog } from "./robodog.js";
-import { DogModel, poseDog } from "./robodogModel.js";
+import { settleDog } from "./robodog.js";
 import { SetShimmer } from "./setShimmer.js";
 import { ShoeSparkles } from "./shoeSparkles.js";
 import {
@@ -152,6 +148,14 @@ import {
   type SurgeTuning,
   stepSurge,
 } from "./surge.js";
+import {
+  isWalkingSpirit,
+  newWalker,
+  poseWalker,
+  stepWalker,
+  type Walker,
+  walking,
+} from "./walker.js";
 import { WINGS_ITEM_ID, Wings } from "./wings.js";
 
 /** Which herzie, and dressed how. */
@@ -476,36 +480,6 @@ export type ClothDetail = "full" | "half" | "frozen";
 /** A herzie with no arms (stage 1) grows a little hand to cast with: this
  * big, as a fraction of its head. */
 const POP_HAND = 0.3;
-/** The walking spirits' item ids: they walk (cat.ts) rather than float.
- * Sleptwell, the cat; Megabyte, the robot dog (robodog.ts). */
-export const SLEPTWELL_ID = "sleptwell";
-export const MEGABYTE_ID = "megabyte";
-
-/** A spirit that walks after its herzie rather than floating: the cat, or
- * the robot dog, whose getting about is the cat's brain (its `walk`).
- * `pinned`: sat still beside it (a herzie on its own stage). */
-type Walker = { host: CatHost; pinned: boolean } & (
-  | { kind: "cat"; model: CatModel; state: CatState }
-  | { kind: "dog"; model: DogModel; dog: DogState }
-);
-
-/** A walker's getting about: its brain, or (the dog) the cat's under it. */
-function walking(w: Walker): CatState {
-  return w.kind === "dog" ? w.dog.walk : w.state;
-}
-
-/** Moves a walker on by `dt` after its herzie, at `speed`. */
-function stepWalker(w: Walker, speed: number, dt: number): void {
-  if (w.kind === "dog") stepDog(w.dog, w.host, speed, dt);
-  else stepCat(w.state, w.host, speed, dt);
-}
-
-/** Poses a walker's body as its brain has it (at size 1: its host's space
- * carries the herzie's scale). */
-function poseWalker(w: Walker): void {
-  if (w.kind === "dog") poseDog(w.model, w.dog, 1);
-  else poseCat(w.model, w.state, 1);
-}
 
 /** World units per creature unit: the renderer's whole frame (at the
  * herzie's centre) is 4.5 world units tall, the size the sprites were. */
@@ -1082,6 +1056,11 @@ export class HerzieModel {
   get glittering(): boolean {
     return this.shimmer !== null || this.smoke !== null;
   }
+  /** How far through its dance's beat it is, 0 to 1: each beat starts as
+   * it lands (see beatPhase). 0 while it isn't dancing. */
+  get danceBeat(): number {
+    return beatPhase(this.danceTime * DANCE_FPS);
+  }
   /** The floating companion, flying after the herzie; null when it has none,
    * or its scenery is anchored (then the companion stays put with it). */
   private readonly follower: Follower | null;
@@ -1298,7 +1277,7 @@ export class HerzieModel {
       ? null
       : makeFollower(spheres, feet, companionSeed);
     const spirit = look.equipped?.spirit;
-    if (spirit === SLEPTWELL_ID || spirit === MEGABYTE_ID) {
+    if (spirit && isWalkingSpirit(spirit)) {
       let reachOut = 0;
       for (const s of spheres) {
         if (floats(s) || s.part === "ground") continue;
@@ -1325,22 +1304,14 @@ export class HerzieModel {
             clearance: clearance + 0.1,
           };
       const pinned = !!anchoring;
-      const walker: Walker =
-        spirit === MEGABYTE_ID
-          ? {
-              kind: "dog",
-              model: new DogModel(this.scheme, options.lighting),
-              dog: newDogState(companionSeed),
-              host,
-              pinned,
-            }
-          : {
-              kind: "cat",
-              model: new CatModel(this.scheme, options.lighting),
-              state: newCatState(companionSeed),
-              host,
-              pinned,
-            };
+      const walker = newWalker(
+        spirit,
+        companionSeed,
+        host,
+        pinned,
+        this.scheme,
+        options.lighting,
+      );
       for (const m of walker.model.materials)
         if (m instanceof THREE.ShaderMaterial) this.materials.push(m);
       if (pinned) {

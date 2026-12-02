@@ -50,6 +50,18 @@ export type SchemeUniforms = {
   uFlash: THREE.IUniform<THREE.Vector4>;
 };
 
+/** Scheme uniforms at rest: nothing painted by a scheme, in full colour,
+ * solid (a spirit drawn on its own). */
+export function plainScheme(): SchemeUniforms {
+  return {
+    uTop: { value: 0 },
+    uSpan: { value: 1 },
+    uGrey: { value: 0 },
+    uOpacity: { value: 1 },
+    uFlash: { value: new THREE.Vector4(1, 1, 1, 0) },
+  };
+}
+
 /** How much a lamp's light counts toward a part's bands, against the
  * sun's (whose full face-on light is 1). */
 const LAMP_BANDS = 1.6;

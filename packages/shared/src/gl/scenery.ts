@@ -119,6 +119,13 @@ export function clump(
   return g;
 }
 
+/** A pine's needles. */
+const PINE_NEEDLES: Palette = {
+  deep: "#163a22",
+  mid: "#2f6338",
+  lit: "#4f8a50",
+};
+
 /** A pine: a stack of tiers, each a cone with a ragged hem hanging off
  * it, dark at the rim and lit higher up — lit softly, as one cone (its
  * normals out and up from the trunk), not facet by facet. `lowest`: how
@@ -132,7 +139,6 @@ export function pineGeometry(seed: number, lowest = 2.3): THREE.BufferGeometry {
       flat("#5a4030"),
     ),
   ];
-  const palette = { deep: "#163a22", mid: "#2f6338", lit: "#4f8a50" };
   const tiers = 4;
   let base = lowest + rand() * 0.3;
   for (let i = 0; i < tiers; i++) {
@@ -166,7 +172,7 @@ export function pineGeometry(seed: number, lowest = 2.3): THREE.BufferGeometry {
       }
       n.set(x, radius * 0.9, z).normalize();
       normals.push(n.x, n.y, n.z);
-      along(palette, 0.15 + f * 0.75 + n.dot(SUN) * 0.15, c);
+      along(PINE_NEEDLES, 0.15 + f * 0.75 + n.dot(SUN) * 0.15, c);
       colors.push(c.r, c.g, c.b);
     }
     cone.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
@@ -177,12 +183,15 @@ export function pineGeometry(seed: number, lowest = 2.3): THREE.BufferGeometry {
       .rotateX(Math.PI / 2)
       .rotateY(turn)
       .translate(0, base + 0.02, 0);
-    parts.push(shaded(under, flat("#163a22")));
+    parts.push(shaded(under, flat(PINE_NEEDLES.deep)));
     // The next tier starts a little over halfway up this one.
     base += height * (0.5 + rand() * 0.06);
   }
   return mergeGeometries(parts) as THREE.BufferGeometry;
 }
+
+/** An oak's leaves. */
+const OAK_LEAVES: Palette = { deep: "#1a3418", mid: "#3a6a2c", lit: "#7aa84a" };
 
 /** An oak: a thick, short trunk forking into heavy limbs that end in
  * twigs (bare, in winter, it's still a tree), under a crown of a few big
@@ -222,7 +231,6 @@ export function oakGeometry(seed: number): THREE.BufferGeometry {
       );
     }
   }
-  const palette = { deep: "#1a3418", mid: "#3a6a2c", lit: "#7aa84a" };
   const middle = new THREE.Vector3(0, 6, 0);
   const lumps: [number, number, number, number][] = [
     [0, 6.2, 0, 1.7],
@@ -244,7 +252,7 @@ export function oakGeometry(seed: number): THREE.BufferGeometry {
         clump(
           at,
           new THREE.Vector3(r * k, r * 0.85 * k, r * k),
-          palette,
+          OAK_LEAVES,
           middle,
           seed * 13 + i,
         ),
@@ -288,11 +296,17 @@ export function tuftGeometry(): THREE.BufferGeometry {
   return tuft;
 }
 
+/** A bush's leaves. */
+const BUSH_LEAVES: Palette = {
+  deep: "#20421f",
+  mid: "#3c7434",
+  lit: "#74a84e",
+};
+
 /** A bush: a few rounded leafy lumps huddled together — the same soft
  * clumps as an oak's crown, shaded as one mass, dark underneath and lit on
  * top. */
 export function bushGeometry(): THREE.BufferGeometry {
-  const palette = { deep: "#20421f", mid: "#3c7434", lit: "#74a84e" };
   const middle = new THREE.Vector3(0, 0.3, 0);
   const lumps = (
     [
@@ -306,7 +320,7 @@ export function bushGeometry(): THREE.BufferGeometry {
     clump(
       new THREE.Vector3(x, y, z),
       new THREE.Vector3(r, r * 0.85, r),
-      palette,
+      BUSH_LEAVES,
       middle,
       i + 5,
     ),
@@ -317,10 +331,47 @@ export function bushGeometry(): THREE.BufferGeometry {
 /** A rock: a rough dodecahedron, squashed by its mesh's scale. */
 export const rockGeometry = new THREE.DodecahedronGeometry(0.55, 0);
 
-const grassMaterial = new THREE.MeshLambertMaterial({
-  color: "#5b9a46",
-  flatShading: true,
-});
+/** The flowers strewn over an island's grass. */
+const FLOWERS = ["#ffffff", "#ffd84a", "#ff8fc0", "#b99cff"];
+
+/** Flowers on stems, strewn over an island's grass round the herzie in
+ * the middle. */
+function flowersGeometry(): THREE.BufferGeometry {
+  const rand = mulberry32(7);
+  const stem = flat("#3c7434");
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 16; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = 1.1 + rand() * 1.5;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    const color = flat(FLOWERS[Math.floor(rand() * FLOWERS.length)]);
+    const h = 0.18 + rand() * 0.14;
+    parts.push(
+      shaded(
+        new THREE.CylinderGeometry(0.015, 0.02, h, 4).translate(x, h / 2, z),
+        stem,
+      ),
+      shaded(new THREE.IcosahedronGeometry(0.075, 0).translate(x, h, z), color),
+    );
+  }
+  return mergeGeometries(parts) as THREE.BufferGeometry;
+}
+
+/** What stands on an island (see islandScenery). They're all one summer:
+ * green grass, green leaves; they differ only in what's on them. */
+export type IslandLayout = {
+  /** At the back: an oak, or a pair of pines. */
+  tree?: "oak" | "pines";
+  /** A bush by the right edge; with 2, another at the back left, where a
+   * tree would stand (so: an island without one). */
+  bushes?: 1 | 2;
+  /** Flowers on stems, strewn round the middle. */
+  flowers?: boolean;
+  /** Tufts of tall grass. */
+  tufts?: boolean;
+};
+
 /** Lit mostly from below (the sky light's ground colour), so it glows a
  * little of its own to read against a dark page. */
 const earthMaterial = new THREE.MeshLambertMaterial({
@@ -338,43 +389,39 @@ const plantMaterial = new THREE.MeshLambertMaterial({
 });
 /** Smooth: the bush's lumps carry their own normals (see `clump`). */
 const leafMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+const grassMaterial = new THREE.MeshLambertMaterial({
+  color: "#5b9a46",
+  flatShading: true,
+});
 
-let shapes: {
-  oak: THREE.BufferGeometry;
-  bush: THREE.BufferGeometry;
-  tuft: THREE.BufferGeometry;
-  top: THREE.BufferGeometry;
-  under: THREE.BufferGeometry;
-} | null = null;
-/** Built the first time an island is, and shared by every one after. */
-function islandShapes() {
-  if (shapes) return shapes;
-  const oak = oakGeometry(3);
-  const bush = bushGeometry();
-  shapes = {
-    oak,
-    bush,
-    tuft: tuftGeometry(),
-    top: new THREE.CylinderGeometry(2.9, 2.75, 0.35, 18).translate(
-      0,
-      -0.175,
-      0,
-    ),
-    under: new THREE.ConeGeometry(2.7, 3, 9)
-      .rotateX(Math.PI)
-      .translate(0, -1.85, 0),
+/** `build`'s shape, built the first time an island needs it and shared by
+ * every one after. */
+function shared<T>(build: () => T): () => T {
+  let built: T | undefined;
+  return () => {
+    built ??= build();
+    return built;
   };
-  return shapes;
 }
+const islandTop = shared(() =>
+  new THREE.CylinderGeometry(2.9, 2.75, 0.35, 18).translate(0, -0.175, 0),
+);
+const islandUnder = shared(() =>
+  new THREE.ConeGeometry(2.7, 3, 9).rotateX(Math.PI).translate(0, -1.85, 0),
+);
+const islandOak = shared(() => oakGeometry(3));
+const islandPines = shared(() => [pineGeometry(5, 0.9), pineGeometry(11, 0.9)]);
+const islandBush = shared(bushGeometry);
+const islandFlowers = shared(flowersGeometry);
+const islandTuft = shared(tuftGeometry);
 
 /**
  * A little floating island of the Town's to stand a herzie on (see
- * HerzieView's `scenery`): a grass top over a clod of earth, an oak behind,
- * a bush, a few rocks and tufts of grass, and the Town's daylight. Its own
- * object each call (an object has one parent); the shapes are shared.
+ * HerzieView's `scenery`): a grass top over a clod of earth, a few rocks,
+ * the Town's daylight, and whatever `layout` puts on it. Its own object
+ * each call (an object has one parent); the shapes are shared.
  */
-export function islandScenery(): THREE.Group {
-  const s = islandShapes();
+export function islandScenery(layout: IslandLayout): THREE.Group {
   const group = new THREE.Group();
   const mesh = (
     geometry: THREE.BufferGeometry,
@@ -392,22 +439,35 @@ export function islandScenery(): THREE.Group {
     group.add(m);
     return m;
   };
-  mesh(s.top, grassMaterial, [0, 0, 0]);
-  mesh(s.under, earthMaterial, [0, 0, 0]);
-  mesh(s.oak, plantMaterial, [-1.5, 0, -1.6], 0.42, 0.6);
-  mesh(s.bush, leafMaterial, [1.7, 0, -1.2], 0.75, 1.2);
+  mesh(islandTop(), grassMaterial, [0, 0, 0]);
+  mesh(islandUnder(), earthMaterial, [0, 0, 0]);
+  if (layout.tree === "oak") {
+    mesh(islandOak(), plantMaterial, [-1.5, 0, -1.6], 0.42, 0.6);
+  } else if (layout.tree === "pines") {
+    const [tall, short] = islandPines();
+    mesh(tall, plantMaterial, [-1.5, 0, -1.6], 0.44, 0.6);
+    mesh(short, plantMaterial, [-0.3, 0, -2.1], 0.3, 2.1);
+  }
+  if (layout.bushes) {
+    mesh(islandBush(), leafMaterial, [1.7, 0, -1.2], 0.75, 1.2);
+    if (layout.bushes === 2)
+      mesh(islandBush(), leafMaterial, [-1.5, 0, -1.5], 0.9, 2.6);
+  }
+  if (layout.flowers) mesh(islandFlowers(), plantMaterial, [0, 0, 0]);
   mesh(rockGeometry, rockMaterial, [1.9, 0.1, 0.4], [0.6, 0.4, 0.5], 0.4);
   mesh(rockGeometry, rockMaterial, [2.3, 0.06, -0.3], [0.35, 0.25, 0.3], 1.7);
   mesh(rockGeometry, rockMaterial, [-1.9, 0.07, 0.6], [0.4, 0.28, 0.35], 2.3);
-  for (const [x, z, k] of [
-    [-0.9, 1.3, 0.7],
-    [1.0, 1.5, 0.6],
-    [-2.2, -0.4, 0.7],
-    [0.5, -1.9, 0.8],
-    [2.4, 0.9, 0.5],
-    [-0.4, -2.2, 0.6],
-  ] as const) {
-    mesh(s.tuft, plantMaterial, [x, 0, z], k, x * 3);
+  if (layout.tufts) {
+    for (const [x, z, k] of [
+      [-0.9, 1.3, 0.7],
+      [1.0, 1.5, 0.6],
+      [-2.2, -0.4, 0.7],
+      [0.5, -1.9, 0.8],
+      [2.4, 0.9, 0.5],
+      [-0.4, -2.2, 0.6],
+    ] as const) {
+      mesh(islandTuft(), plantMaterial, [x, 0, z], k, x * 3);
+    }
   }
   // The Town's sky light; the sun is HerzieView's own.
   group.add(new THREE.HemisphereLight("#bcd7ff", "#5a6684", 1.6));

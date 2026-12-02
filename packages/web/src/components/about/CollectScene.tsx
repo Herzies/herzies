@@ -9,43 +9,46 @@ import {
 } from "@herzies/shared";
 import {
   HerzieModel,
-  islandScenery,
   itemVoxelMeshes,
   lootPillarMaterial,
 } from "@herzies/shared/gl";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import * as THREE from "three";
 import {
+  aboutIsland,
   frameIslandCamera,
+  herzieBody,
   ISLAND_COLS,
   ISLAND_GROUND,
+  ISLAND_SCALE,
+  ISLANDS,
   islandBox,
   islandSun,
 } from "./island";
 import { useSceneStage } from "./sceneStage";
 
-// The beat sheet, in ms from the start of a loop: the island stands empty,
-// items pop up on it one by one (as the Town drops them: voxel cards in
-// pillars of their rarity's light), then a stage 2 herzie runs across and
-// picks them up. Then again, with other items.
+// The beat sheet, in ms from the start of a loop: the island stands empty
+// a moment, items pop up on it one by one (as the Town drops them: voxel
+// cards in pillars of their rarity's light), then a stage 2 herzie runs
+// across and picks them up. Then again, with other items, as soon as it's
+// gone.
 
 /** The island empty, before the first item pops up. */
-const EMPTY_MS = 1500;
+const EMPTY_MS = 600;
 /** Between one item popping up and the next. */
 const POP_GAP_MS = 380;
 /** An item's pop: up from nothing, overshooting a little. */
 const POP_MS = 320;
 /** After the last item, the herzie sets off. */
 const RUN_AFTER_MS = 1800;
-/** After it has gone, the next loop starts. */
-const LOOP_GAP_MS = 1200;
 /** Being picked up: it flies up out of the herzie's way, spinning faster
  * and fading out, this high over this long. */
 const TAKE_MS = 480;
 const TAKE_RISE = 1.2;
 const TAKE_SPIN = 4;
 
-/** Where the items lie, along the herzie's path (x), a little off it (z). */
+/** Where the items lie, along the herzie's path (x), a little off it (z),
+ * on the Town's island (scaled to this one, ISLAND_SCALE). */
 const SPOTS = [
   { x: -1.7, z: 0.25 },
   { x: -0.55, z: -0.2 },
@@ -54,14 +57,15 @@ const SPOTS = [
 ];
 /** The herzie's run: from one edge of the island to the other, fading in
  * and out at the ends, at this speed (world units a second). */
-const RUN_FROM = -2.5;
-const RUN_TO = 2.5;
+const RUN_FROM = -2.5 * ISLAND_SCALE;
+const RUN_TO = 2.5 * ISLAND_SCALE;
 const RUN_SPEED = 3.2;
-const RUN_FADE = 0.45;
+const RUN_FADE = 0.45 * ISLAND_SCALE;
 /** It faces the way it runs (+x). */
 const RUN_HEADING = Math.PI / 2;
 
-/** An item's size and float (the Town's, scaled to the island). */
+/** An item's size and float (the Town's, scaled to the Town's island: the
+ * drop is scaled with the island, ISLAND_SCALE). */
 const ITEM_SCALE = 0.8;
 const HOVER = 0.55;
 const BOB = 0.05;
@@ -134,8 +138,11 @@ function makeDrop(item: ItemDef, i: number): Drop {
   pillar.scale.y = PILLAR_HEIGHT[tier];
   const group = new THREE.Group();
   group.add(pillar, model);
-  const spot = SPOTS[i];
-  group.position.set(spot.x, 0, spot.z);
+  // Placed and sized for the Town's island, so scaled with this one.
+  const x = SPOTS[i].x * ISLAND_SCALE;
+  const z = SPOTS[i].z * ISLAND_SCALE;
+  group.position.set(x, 0, z);
+  group.scale.setScalar(ISLAND_SCALE);
   // Popped up by the frame loop when its time comes.
   group.visible = false;
   return {
@@ -145,8 +152,8 @@ function makeDrop(item: ItemDef, i: number): Drop {
     pillarMaterial,
     materials,
     tier,
-    x: spot.x,
-    z: spot.z,
+    x,
+    z,
     popAt: EMPTY_MS + i * POP_GAP_MS,
     takenAt: null,
     spin: Math.random() * Math.PI * 2,
@@ -191,11 +198,11 @@ export function CollectScene({
     const element = box.current;
     if (!element) return;
     const scene = new THREE.Scene();
-    scene.add(islandScenery());
+    scene.add(aboutIsland(ISLANDS.collect));
     scene.add(islandSun());
 
     const herzie = new HerzieModel(
-      { seed, stage: 2 },
+      { seed, stage: 2, body: herzieBody(seed) },
       { layoutCols: ISLAND_COLS, layoutRows: SH, anchorScenery: 0 },
     );
     herzie.heading = RUN_HEADING;
@@ -220,7 +227,7 @@ export function CollectScene({
     startLoop();
     const runAt = drops[drops.length - 1].popAt + RUN_AFTER_MS;
     const runMs = ((RUN_TO - RUN_FROM) / RUN_SPEED) * 1000;
-    const loopMs = runAt + runMs + LOOP_GAP_MS;
+    const loopMs = runAt + runMs;
 
     const remove = stage.add({
       element,

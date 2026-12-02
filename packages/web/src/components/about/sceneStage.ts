@@ -3,12 +3,12 @@
 import { HerzieStage } from "@herzies/shared/gl";
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
-/** Drawn pixels per CSS pixel: finer than the stage's usual (1/4), so the
- * islands show finer detail. */
-const PIXEL_SCALE = 1 / 3.5;
+/** Drawn pixels per CSS pixel: well finer than the stage's usual (1/4), so
+ * the islands show finer detail. */
+const PIXEL_SCALE = 1 / 2.5;
 /** Finer still on phones (below Tailwind's `md`): their scenes are fewer
  * CSS pixels across, so at the desktop scale they'd turn out chunky. */
-const PHONE_PIXEL_SCALE = 1 / 2.5;
+const PHONE_PIXEL_SCALE = 1 / 1.75;
 const PHONE = "(max-width: 767px)";
 
 /**
@@ -25,6 +25,8 @@ export function useSceneStage(): [
   const [stage] = useState(() => {
     const s = new HerzieStage();
     s.pixelScale = PIXEL_SCALE; // until the layout effect checks the screen
+    // Steadier edges for the same pixels (see SupersamplePass).
+    s.supersample = true;
     return s;
   });
   const host = useRef<HTMLDivElement>(null);

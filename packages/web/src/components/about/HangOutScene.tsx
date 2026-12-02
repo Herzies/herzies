@@ -1,13 +1,17 @@
 "use client";
 
 import { SH, SpeechBubble } from "@herzies/shared";
-import { HerzieModel, islandScenery, turnToward } from "@herzies/shared/gl";
+import { HerzieModel, turnToward } from "@herzies/shared/gl";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import {
+  aboutIsland,
   frameIslandCamera,
+  herzieBody,
   ISLAND_COLS,
   ISLAND_GROUND,
+  ISLAND_SCALE,
+  ISLANDS,
   islandBox,
   islandSun,
 } from "./island";
@@ -18,13 +22,13 @@ import { useSceneStage } from "./sceneStage";
 // then bye, in the Town's chat bubbles; it walks off again. Then again.
 
 /** Where the listener stands, and where the visitor walks in from and
- * stops. */
-const LISTENER_X = -1.3;
-const VISITOR_FROM = 2.6;
-const VISITOR_STOP = 1.35;
+ * stops (on the Town's island, scaled to this one). */
+const LISTENER_X = -1.3 * ISLAND_SCALE;
+const VISITOR_FROM = 2.6 * ISLAND_SCALE;
+const VISITOR_STOP = 1.35 * ISLAND_SCALE;
 const WALK_SPEED = 2.8;
 /** Fading in and out at the island's edge. */
-const EDGE_FADE = 0.45;
+const EDGE_FADE = 0.45 * ISLAND_SCALE;
 const WALK_MS = ((VISITOR_FROM - VISITOR_STOP) / WALK_SPEED) * 1000;
 
 const ENTER_AT = 600;
@@ -46,6 +50,9 @@ const FACE_LEFT = -Math.PI / 2;
 const FACE_RIGHT = Math.PI / 2;
 const LISTENER_HEADING = 0.7;
 const VISITOR_TALKING = -0.8;
+/** The visitor's colour (CREATURE_PALETTE's golden yellow, the one its seed
+ * rolls): not the mascot's violet, so the two tell apart. */
+const VISITOR_COLOR = "#FDCB6E";
 
 type Line = { who: "visitor" | "listener"; text: string } | null;
 
@@ -107,17 +114,26 @@ export function HangOutScene({
     const element = box.current;
     if (!element) return;
     const scene = new THREE.Scene();
-    scene.add(islandScenery(), islandSun());
+    scene.add(aboutIsland(ISLANDS.hangOut), islandSun());
     const look = { layoutCols: ISLAND_COLS, layoutRows: SH, anchorScenery: 0 };
     const listener = new HerzieModel(
-      { seed: listenerSeed, stage: 2, equipped: { head: "headphones" } },
+      {
+        seed: listenerSeed,
+        stage: 2,
+        equipped: { head: "headphones" },
+        body: herzieBody(listenerSeed),
+      },
       { ...look, seed: 1 },
     );
     listener.root.position.set(LISTENER_X, 0, 0);
     listener.heading = LISTENER_HEADING;
     listener.dancing = true;
     const visitor = new HerzieModel(
-      { seed: visitorSeed, stage: 1 },
+      {
+        seed: visitorSeed,
+        stage: 1,
+        body: herzieBody(visitorSeed, VISITOR_COLOR),
+      },
       { ...look, seed: 2 },
     );
     // Out of sight until it walks in (see the frame loop).
@@ -187,7 +203,7 @@ export function HangOutScene({
         // Turning on the spot as it walks off; snapped round to face in.
         if (clock < ENTER_AT) heading = FACE_LEFT;
         else heading = turnToward(heading, target, 12, 9, dt);
-        visitor.root.position.set(x, 0, 0.2);
+        visitor.root.position.set(x, 0, 0.2 * ISLAND_SCALE);
         visitor.heading = heading;
         const there = clock >= ENTER_AT && clock < LEAVE_AT + WALK_MS;
         const fade = there

@@ -449,8 +449,9 @@ function onBeat(phase: number): number {
 }
 
 /** How far through the current beat `frameIdx` is (0..1), `lag` beats
- * late. */
-function beatPhase(frameIdx: number, lag = 0): number {
+ * late. Each beat starts on a landing: a hop touching down, or (with legs)
+ * the dip onto them. */
+export function beatPhase(frameIdx: number, lag = 0): number {
   const p = (frameIdx / DANCE_BEAT - lag) % 1;
   return p < 0 ? p + 1 : p;
 }
@@ -1966,22 +1967,19 @@ function buildBoomboxSpheres(
 
 const SPIRIT_ORB_YAW_DEG = 45;
 
-/** A small round spirit with two eyes, resting near the herzie's feet — the
- * Spirit Orb pet. Reuses the same eyeZ() surface-protrusion math and pupil
- * offset as the herzie builder (buildHerzie), inlined here rather than via
- * addPupils/eye-sphere pushes since this builder returns a flat sphere array
- * (matching buildBoomboxSpheres' contract) instead of mutating in place. */
-function buildSpiritOrbSpheres(
-  spheres: Sphere[],
-  cols: number,
-  side: GroundSide,
-): Sphere[] {
-  if (spheres.length === 0) return [];
+/** A floating spirit, built round its own middle (creature space: y down,
+ * its face toward −z): its parts, how big it is (placeCompanion's `size`),
+ * and how it moves beside the herzie (placeCompanion's `part`). */
+type FloatingSpiritParts = {
+  local: { c: V3; r: number; color: string }[];
+  size: number;
+  part: "spirit" | "pet";
+};
 
-  // Hovers a fixed height above the floor (see PET_HOVER_HEIGHT), so it
-  // stays put whatever the herzie's size or stage.
-  const midY = petHoverY(spheres);
-
+/** A small round spirit with two eyes — the Greedy Spirit. Reuses the same
+ * eyeZ() surface-protrusion math and pupil offset as the herzie builder
+ * (buildHerzie), inlined here since it's built as a flat list of parts. */
+function spiritOrb(): FloatingSpiritParts {
   const bodyColor = "#c9b8ff";
   const eyeColor = "#1a1a2e";
   const pupilColor = "#000000";
@@ -1997,20 +1995,14 @@ function buildSpiritOrbSpheres(
   const pupilR = eyeR * 0.32;
   const pupilZOff = -eyeR * 0.85;
 
-  interface LocalSphere {
-    c: V3;
-    r: number;
-    color: string;
-  }
-  const local: LocalSphere[] = [
-    { c: [0, 0, 0], r: orbR, color: bodyColor },
-    { c: [-eyeX, eyeY, ez], r: eyeR, color: eyeColor },
-    { c: [eyeX, eyeY, ez], r: eyeR, color: eyeColor },
-    { c: [-eyeX, eyeY, ez + pupilZOff], r: pupilR, color: pupilColor },
-    { c: [eyeX, eyeY, ez + pupilZOff], r: pupilR, color: pupilColor },
+  const local = [
+    { c: [0, 0, 0] as V3, r: orbR, color: bodyColor },
+    { c: [-eyeX, eyeY, ez] as V3, r: eyeR, color: eyeColor },
+    { c: [eyeX, eyeY, ez] as V3, r: eyeR, color: eyeColor },
+    { c: [-eyeX, eyeY, ez + pupilZOff] as V3, r: pupilR, color: pupilColor },
+    { c: [eyeX, eyeY, ez + pupilZOff] as V3, r: pupilR, color: pupilColor },
   ];
-
-  return placeCompanion(local, midY, orbR, cols, side, "spirit");
+  return { local, size: orbR, part: "spirit" };
 }
 
 /**
@@ -2076,13 +2068,9 @@ function petHoverY(spheres: Sphere[]): number {
   return floorY(spheres) - PET_HOVER_HEIGHT;
 }
 
-/** A sheet ghost: a round head over a body that flares out to a wavy hem. */
-function buildGhostSpheres(
-  spheres: Sphere[],
-  cols: number,
-  side: GroundSide,
-): Sphere[] {
-  if (spheres.length === 0) return [];
+/** A sheet ghost (Herman): a round head over a body that flares out to a
+ * wavy hem. */
+function sheetGhost(): FloatingSpiritParts {
   const R = BOOMBOX_REF_HEIGHT * 0.2;
   const sheet = "#F2F2FA";
   const shade = "#D8D8E6";
@@ -2119,7 +2107,46 @@ function buildGhostSpheres(
     r: R * 0.1,
     color: "#1A1A2E",
   });
-  return placeCompanion(local, petHoverY(spheres), R, cols, side, "pet");
+  return { local, size: R, part: "pet" };
+}
+
+/** The spirits that float beside their herzie, by item id. (The walking
+ * ones, the cat and the robot dog, are the 3D herzie's own: see
+ * gl/walker.ts.) */
+const FLOATING_SPIRITS: Record<string, () => FloatingSpiritParts> = {
+  "spirit-orb": spiritOrb,
+  ghost: sheetGhost,
+};
+
+/** `itemId`'s parts, if it's a floating spirit. */
+function floatingSpirit(itemId: string): FloatingSpiritParts | null {
+  return Object.hasOwn(FLOATING_SPIRITS, itemId)
+    ? FLOATING_SPIRITS[itemId]()
+    : null;
+}
+
+/** A floating spirit on its own (see floatingSpiritSpheres): its spheres
+ * round its own middle (creature space: y down, its face toward −z), and
+ * how high its middle hovers over its herzie's feet (creature units). */
+export type FloatingSpiritSpheres = { spheres: Sphere[]; hover: number };
+
+/** `itemId` on its own, as it floats beside a herzie; null for an item
+ * that isn't a floating spirit. */
+export function floatingSpiritSpheres(
+  itemId: string,
+): FloatingSpiritSpheres | null {
+  const spirit = floatingSpirit(itemId);
+  if (!spirit) return null;
+  return {
+    spheres: spirit.local.map((ls) => ({
+      center: ls.c,
+      radius: ls.r,
+      zone: "wearable" as const,
+      part: spirit.part,
+      color: ls.color,
+    })),
+    hover: PET_HOVER_HEIGHT,
+  };
 }
 
 /** Flat cap (a sixpence): a puffy, domed tweed crown pulled down snug and
@@ -4790,10 +4817,18 @@ function appendWearableSpheres(
 
   spheres.push(...buildHeldSpheres(spheres, equipped));
 
-  if (equipped.spirit === "spirit-orb") {
-    spheres.push(...buildSpiritOrbSpheres(spheres, cols, SPIRIT_SIDE));
-  } else if (equipped.spirit === "ghost") {
-    spheres.push(...buildGhostSpheres(spheres, cols, SPIRIT_SIDE));
+  const spirit = equipped.spirit ? floatingSpirit(equipped.spirit) : null;
+  if (spirit && spheres.length > 0) {
+    spheres.push(
+      ...placeCompanion(
+        spirit.local,
+        petHoverY(spheres),
+        spirit.size,
+        cols,
+        SPIRIT_SIDE,
+        spirit.part,
+      ),
+    );
   }
 }
 
@@ -5151,7 +5186,7 @@ function spiritMover(
   const [cx, , cz] = core?.center ?? [0, 0, 0];
   // The herzie is centred on x = 0; the spirit sits to one side of it.
   const toward = cx < 0 ? 1 : -1;
-  // Same sign convention as the placement yaw in buildSpiritOrbSpheres.
+  // Same sign convention as the placement yaw in placeCompanion.
   const yaw = (-toward * pose.turn * Math.PI) / 180;
   const dx = toward * pose.travel;
   // World +y points down the screen (the creature's feet are at maxY).

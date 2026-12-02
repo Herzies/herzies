@@ -89,6 +89,9 @@ export type HerzieViewProps = {
   equipped?: Equipped;
   /** Hand-set params instead of the seed's (the boss). */
   creatureParams?: CreatureParams;
+  /** Its own body instead of the seed's, drawn like any herzie's, unlike
+   * `creatureParams` (see HerzieLook's `body`). */
+  body?: CreatureParams;
   /** Spin physics of dangling items (sandbox / tooling). */
   dangleConfig?: DangleConfig;
   /** How gear hung on threads (the discs) swings. */
@@ -164,6 +167,7 @@ export function HerzieView({
   animate,
   equipped,
   creatureParams,
+  body,
   dangleConfig = DEFAULT_DANGLE_CONFIG,
   threadConfig = DEFAULT_THREAD_CONFIG,
   cloakConfig,
@@ -195,13 +199,14 @@ export function HerzieView({
   // A fresh but identical `equipped` (a state push) must not rebuild it.
   const equippedKey = equippedCacheKey(equipped);
   const paramsKey = creatureParams ? JSON.stringify(creatureParams) : "";
+  const bodyKey = body ? JSON.stringify(body) : "";
   // Rebuilt when its gear changes; the same herzie carries on from the last
   // (see carryOver), so putting a hat on doesn't restart its animation.
   const last = useRef<{ model: HerzieModel; userId: string } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on content
   const model = useMemo(() => {
     const next = new HerzieModel(
-      { seed: userId, stage, equipped, params: creatureParams },
+      { seed: userId, stage, equipped, params: creatureParams, body },
       {
         layoutCols: cols,
         layoutRows: SH,
@@ -213,7 +218,7 @@ export function HerzieView({
     if (last.current?.userId === userId) next.carryOver(last.current.model);
     last.current = { model: next, userId };
     return next;
-  }, [userId, stage, equippedKey, paramsKey, cols]);
+  }, [userId, stage, equippedKey, paramsKey, bodyKey, cols]);
   useEffect(() => () => model.dispose(), [model]);
 
   // Everything the frame loop reads, kept current without re-registering.
