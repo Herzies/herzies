@@ -275,8 +275,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     {
         let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?;
         builder = builder
-            .icon(icon)
-            .icon_as_template(true)
+            .icon_templated(icon)
             .menu(&mac_menu::build(app)?)
             .show_menu_on_left_click(true)
             .on_menu_event(|app, event| mac_menu::on_event(app, event.id().as_ref()));

@@ -1076,6 +1076,19 @@ export async function checkForUpdate(): Promise<Update | null> {
   }
 }
 
+/**
+ * Whether this install can't update itself because the app bundle is on a
+ * read-only volume (run straight from the DMG, or translocated by Gatekeeper
+ * after being opened from Downloads). The fix is moving it to Applications.
+ */
+export async function isUpdateInstallBlocked(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("app_on_read_only_volume");
+  } catch {
+    return false;
+  }
+}
+
 /** Adapts the plugin's raw download events into cumulative-bytes progress. */
 function trackDownloadProgress(
   onProgress?: (e: UpdateInstallEvent) => void,
