@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { ActivityTrend } from "./ActivityTrend";
 import { useAdminData } from "./admin-data";
 import { AdminAuthError, adminFetch, EVENT_TYPE_LABELS } from "./admin-shared";
+import { RetentionCard } from "./RetentionCard";
 
 const REFRESH_MS = 30_000;
 
@@ -282,43 +283,49 @@ export function Overview() {
         </Card>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent boss fights</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {stats.bossFights.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No boss fights yet.</p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Outcome</TableHead>
-                  <TableHead>Raiders</TableHead>
-                  <TableHead className="text-right">Ended</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {stats.bossFights.map((b) => (
-                  <TableRow key={b.eventId}>
-                    <TableCell>
-                      <Badge
-                        variant={OUTCOME_VARIANT[b.outcome] ?? "secondary"}
-                      >
-                        {b.outcome}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>{b.rosterSize}</TableCell>
-                    <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                      {ago(b.endedAt, now)}
-                    </TableCell>
+      <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
+        <RetentionCard />
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent boss fights</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {stats.bossFights.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No boss fights yet.
+              </p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Outcome</TableHead>
+                    <TableHead>Raiders</TableHead>
+                    <TableHead className="text-right">Ended</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+                </TableHeader>
+                <TableBody>
+                  {stats.bossFights.map((b) => (
+                    <TableRow key={b.eventId}>
+                      <TableCell>
+                        <Badge
+                          variant={OUTCOME_VARIANT[b.outcome] ?? "secondary"}
+                        >
+                          {b.outcome}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>{b.rosterSize}</TableCell>
+                      <TableCell className="text-right font-mono text-xs text-muted-foreground">
+                        {ago(b.endedAt, now)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }
@@ -438,6 +445,10 @@ function OverviewSkeleton() {
       <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-3">
         <Skeleton className="h-80 rounded-xl lg:col-span-2" />
         <Skeleton className="h-80 rounded-xl" />
+      </div>
+      <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
+        <Skeleton className="h-64 rounded-xl" />
+        <Skeleton className="h-64 rounded-xl" />
       </div>
       <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
         <Skeleton className="h-64 rounded-xl" />

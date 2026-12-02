@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   Bar,
   BarChart,
@@ -28,8 +28,7 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAdminData } from "./admin-data";
-import { AdminAuthError, adminFetch } from "./admin-shared";
+import { useAdminResource } from "./admin-data";
 
 const activityChart = {
   players: { label: "Played", color: "var(--chart-1)" },
@@ -108,27 +107,9 @@ function summarize(days: Day[]): string | null {
  * listened, with the desktop releases and weekends marked.
  */
 export function ActivityTrend() {
-  const { secret, ready, needsSecret } = useAdminData();
-  const [activity, setActivity] = useState<AdminActivity | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!ready || needsSecret) return;
-    let cancelled = false;
-    adminFetch<AdminActivity>("/api/admin/activity", secret)
-      .then((a) => {
-        if (cancelled) return;
-        setActivity(a);
-        setError(null);
-      })
-      .catch((e) => {
-        if (cancelled || e instanceof AdminAuthError) return;
-        setError(e instanceof Error ? e.message : "Failed to load activity");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [secret, ready, needsSecret]);
+  const { data: activity, error } = useAdminResource<AdminActivity>(
+    "/api/admin/activity",
+  );
 
   const chart = useMemo(() => {
     if (!activity) return null;
