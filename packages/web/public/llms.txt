@@ -26,7 +26,7 @@ Herzies is an indie passion project in open beta. The desktop app is built with 
 ## Links
 
 - [Website](https://www.herzies.app): home page with the live Town
-- [Download](https://www.herzies.app/download): macOS and Windows installers
+- [Download](https://www.herzies.app/api/download): the macOS installer (?platform=windows for Windows)
 - [About](https://www.herzies.app/about): what the game is about
 - [Leaderboard](https://www.herzies.app/leaderboard): top herzies by XP
 - [Source code](https://github.com/Herzies/herzies): the desktop app, server and website

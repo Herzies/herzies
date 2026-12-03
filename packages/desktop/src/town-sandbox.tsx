@@ -24,7 +24,8 @@
 // `?music=1` plays music, as it were: stand still and the herzie dances.
 // `?class=record_slinger` (or bard, percussionist) hands the player that
 // class's gear, basic attack and skill (Q; `&skill=` its level; the cave's
-// server hears of the class too).
+// server hears of the class too), and dresses it in its class set. The Class
+// buttons, bottom right, switch it.
 // `?color=`, `?head=` and `?spirit=` dress the player (`?head=rainbow-headband`
 // with the default prism skin is the full Prismatic set), and `?back=` gives
 // it a cloak (troubadour-mantle, groove-cape, drumhide-cloak, tailwind-cloak).
@@ -56,12 +57,15 @@ import "./globals.css";
 import {
   basicAttack,
   CLASS_DEFS,
+  CLASS_IDS,
   CRYSTAL_KEY,
   type CrystalState,
   crystalCapacity,
   crystalUpgradeCost,
   getItem,
   getItemIcon,
+  type HerzieClass,
+  ITEM_SETS,
   ITEMS,
   type ItemUnit,
   isHerzieClass,
@@ -365,37 +369,73 @@ if (resultsParam === "victory" || resultsParam === "defeat") {
     null,
   );
 }
-const cls = params.get("class");
-if (isHerzieClass(cls)) {
+/** The class played: `?class=`, then the Class buttons (bottom right). */
+let cls: HerzieClass | null = isHerzieClass(params.get("class"))
+  ? (params.get("class") as HerzieClass)
+  : null;
+/** How the player's dressed before any class: what a class set takes off
+ * is put back from here. */
+const unclassed = { ...player.equipped };
+/** A class's own set (ITEM_SETS): the one every piece of is locked to it. */
+const classSet = (c: HerzieClass) =>
+  ITEM_SETS.find((set) =>
+    set.itemIds.every((id) => getItem(id)?.requiredClass === c),
+  );
+/**
+ * Plays `next` (null for no class): its instruments in hand in place of
+ * whatever was there, its class set worn in place of any other class's,
+ * its basic attack and its skills (Q and the hotbar, at `?skill=` level).
+ * Returns the look, so dressed.
+ */
+function applyClass(next: HerzieClass | null, look: SandboxLook): SandboxLook {
+  cls = next;
+  const equipped = { ...look.equipped };
+  delete equipped.main_hand;
+  delete equipped.off_hand;
+  // Off with anything locked to a class, back to what was worn before.
+  for (const [slot, id] of Object.entries(equipped)) {
+    if (!getItem(id)?.requiredClass) continue;
+    if (unclassed[slot]) equipped[slot] = unclassed[slot];
+    else delete equipped[slot];
+  }
+  if (!next) {
+    // No class: a punch from stage 3, a body slam before.
+    const a = basicAttack({ cls: null, stage: look.stage, mainHand: null });
+    combat.attack = a.style;
+    combat.blow = a.blow;
+    setArmed(false, null);
+    setMySkills([], []);
+    return { ...look, equipped };
+  }
+  for (const id of classSet(next)?.itemIds ?? []) {
+    const slot = getItem(id)?.equipSlot;
+    if (slot) equipped[slot] = id;
+  }
   // `?gear=none`: the class without its instrument (a punch or body slam).
   const bare = params.get("gear") === "none";
-  const [main, off] = CLASS_DEFS[cls].equipment;
+  const [main, off] = CLASS_DEFS[next].equipment;
   if (!bare) {
-    player.equipped.main_hand = main;
-    if (off) player.equipped.off_hand = off;
+    equipped.main_hand = main;
+    if (off) equipped.off_hand = off;
   }
   const a = basicAttack({
-    cls,
-    stage: player.stage,
-    mainHand: player.equipped.main_hand,
+    cls: next,
+    stage: look.stage,
+    mainHand: equipped.main_hand,
   });
   combat.attack = a.style;
   combat.blow = a.blow;
   setArmed(!bare, main);
-  // And its skills (Q and the hotbar), at `?skill=` level.
   setMySkills(
-    CLASS_DEFS[cls].skills.map((skillId) => ({
+    CLASS_DEFS[next].skills.map((skillId) => ({
       skillId,
       level: Number(params.get("skill") ?? 1),
     })),
-    CLASS_DEFS[cls].skills,
+    CLASS_DEFS[next].skills,
   );
-} else {
-  // No class: a punch from stage 3, a body slam before.
-  const a = basicAttack({ cls: null, stage: player.stage, mainHand: null });
-  combat.attack = a.style;
-  combat.blow = a.blow;
+  return { ...look, equipped };
 }
+player.equipped = applyClass(cls, player).equipped;
 
 /**
  * Times the renderer alone, with the frame loop stopped: a frame's worth of
@@ -507,7 +547,7 @@ function localNet() {
             Number(params.get("cc") ?? 0),
             Number(params.get("cd") ?? 0),
           ],
-          ...(isHerzieClass(cls)
+          ...(cls
             ? {
                 cls,
                 sk: CLASS_DEFS[cls].skills.map(
@@ -759,31 +799,6 @@ if (zone)
     { t: "welcome", you: 1, players: [] },
     { toLocal: (t) => t, map: () => townSave.map },
   );
-// `?craftingOpen=1`: the Crafting Station's window, with a bag of bits and
-// the class's (`?class=`) instruments.
-const craftingUnits: ItemUnit[] = [
-  ...(
-    [
-      ["tonewood", 14],
-      ["sky-string", 7],
-      ["storm-hide", 2],
-      ["resonite", 1],
-    ] as const
-  ).flatMap(([itemId, n]) =>
-    Array.from({ length: n }, (_, i) => ({
-      id: `sandbox-${itemId}-${i}`,
-      itemId,
-      upgradeLevel: 0,
-      equippedSlot: null,
-    })),
-  ),
-  ...(isHerzieClass(cls) ? CLASS_DEFS[cls].equipment : []).map((itemId, i) => ({
-    id: `sandbox-instrument-${i}`,
-    itemId,
-    upgradeLevel: 2 + i * 4,
-    equippedSlot: null,
-  })),
-];
 
 // --- Home ----------------------------------------------------------------------
 // Framed as the app's small window frames Home: the feet about where Home's
@@ -1112,8 +1127,83 @@ function ItemPicker({
   );
 }
 
+/** Bottom right: a button per class (and none) to play it — gear, class
+ * set, attack and skills — at once; the URL's `?class=` follows, for a
+ * reload. */
+function ClassPicker({
+  current,
+  onPick,
+}: {
+  current: HerzieClass | null;
+  onPick: (next: HerzieClass | null) => void;
+}) {
+  const button = (on: boolean) =>
+    `rounded px-1.5 py-0.5 ${on ? "bg-white/30" : "bg-white/10 hover:bg-white/20"}`;
+  return (
+    <div className="pointer-events-auto absolute right-3 bottom-3 z-10 flex items-center gap-1 rounded bg-black/50 px-2 py-1 text-[11px] text-white/80">
+      <span className="mr-1 text-white/50">Class</span>
+      {CLASS_IDS.map((id) => (
+        <button
+          key={id}
+          type="button"
+          className={button(current === id)}
+          onClick={() => onPick(id)}
+        >
+          {CLASS_DEFS[id].name}
+        </button>
+      ))}
+      <button
+        type="button"
+        className={button(current === null)}
+        onClick={() => onPick(null)}
+      >
+        No class
+      </button>
+    </div>
+  );
+}
+
 function Sandbox() {
   const [look, setLook] = useState(player);
+  const [herzieClass, setHerzieClass] = useState(cls);
+  // `?craftingOpen=1`: the Crafting Station's window, with a bag of bits
+  // and the class's instruments.
+  const craftingUnits = useMemo<ItemUnit[]>(
+    () => [
+      ...(
+        [
+          ["tonewood", 14],
+          ["sky-string", 7],
+          ["storm-hide", 2],
+          ["resonite", 1],
+        ] as const
+      ).flatMap(([itemId, n]) =>
+        Array.from({ length: n }, (_, i) => ({
+          id: `sandbox-${itemId}-${i}`,
+          itemId,
+          upgradeLevel: 0,
+          equippedSlot: null,
+        })),
+      ),
+      ...(herzieClass ? CLASS_DEFS[herzieClass].equipment : []).map(
+        (itemId, i) => ({
+          id: `sandbox-instrument-${i}`,
+          itemId,
+          upgradeLevel: 2 + i * 4,
+          equippedSlot: null,
+        }),
+      ),
+    ],
+    [herzieClass],
+  );
+  const pickClass = (next: HerzieClass | null) => {
+    setLook(applyClass(next, look));
+    setHerzieClass(next);
+    const url = new URL(location.href);
+    if (next) url.searchParams.set("class", next);
+    else url.searchParams.delete("class");
+    history.replaceState(history.state, "", url);
+  };
   const [bubbles, setBubbles] = useState<ChatBubbles>(new Map());
   const [crystalOpen, setCrystalOpen] = useState(
     params.get("crystalOpen") === "1",
@@ -1226,10 +1316,7 @@ function Sandbox() {
         <div className="absolute top-12 right-3 z-40 flex max-h-[calc(100%-4rem)] w-[320px] flex-col rounded-xl border border-white/15 p-3">
           <div className="pointer-events-none absolute inset-0 rounded-xl bg-black/70 backdrop-blur-md" />
           <div className="relative flex min-h-0 flex-1 flex-col">
-            <CraftingPanel
-              units={craftingUnits}
-              herzieClass={isHerzieClass(cls) ? cls : null}
-            />
+            <CraftingPanel units={craftingUnits} herzieClass={herzieClass} />
           </div>
           <button
             type="button"
@@ -1276,6 +1363,7 @@ function Sandbox() {
       </div>
       <SkyControls />
       <ItemPicker look={look} onChange={setLook} />
+      <ClassPicker current={herzieClass} onPick={pickClass} />
     </div>
   );
 }

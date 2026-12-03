@@ -13,5 +13,7 @@ export * from "./loot.js";
 export * from "./robodog.js";
 export * from "./scenery.js";
 export * from "./smoothShadows.js";
+export * from "./spiritModel.js";
 export * from "./stage.js";
 export * from "./supersample.js";
+export * from "./walker.js";

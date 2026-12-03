@@ -371,10 +371,9 @@ body:has([data-sky]) {
   color: var(--color-text);
 }
 
-/* The header's white links, readable against the light sky: the same
-   soft shadow they have over the Town. */
+/* The header's links, dark on the light sky. */
 body:has([data-sky]) > nav .chrome a.text-white {
-  text-shadow: 0 1px 3px rgb(0 0 0 / 0.45);
+  color: var(--color-text);
 }
 
 @keyframes sky-cloud-drift {

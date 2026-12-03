@@ -6,90 +6,143 @@ import {
   CLASS_ROLE_LABELS,
   type Equipped,
   type EquippedSlot,
+  getItem,
+  type HerzieClass,
+  ITEM_SETS,
+  ITEMS,
 } from "@herzies/shared";
-import { HerzieView, islandScenery } from "@herzies/shared/gl";
+import { HerzieView, type IslandLayout } from "@herzies/shared/gl";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useWide } from "@/components/landing/useWide";
 import Link from "@/components/page-loader/Link";
 import { cn } from "@/lib/utils";
 import { CollectScene } from "./CollectScene";
+import { GrowScene } from "./GrowScene";
 import { HangOutScene } from "./HangOutScene";
 import {
+  aboutIsland,
+  herzieBody,
   ISLAND_COLS,
   ISLAND_DISTANCE,
   ISLAND_GROUND,
   ISLAND_TILT,
   ISLAND_ZOOM,
+  ISLANDS,
   islandBox,
+  MASCOT_COLOR,
 } from "./island";
 import { useSceneStage } from "./sceneStage";
 
-/** The herzie both sections draw, so it's the same one grown up. */
-const SEED = "landing-listen";
+/** The herzie every section draws, so it's the same one grown up. */
+const SEED = "about-herzie";
+/** Its body, in the mascot's violet. */
+const BODY = herzieBody(SEED);
 /** The friend who drops by in Hang out. */
 const FRIEND_SEED = "about-friend";
 
-/** What each slot can hold while the herzie tries things on (undefined:
- * empty). Wearables, skins and instruments only: no accessories or
+/** The herzie trying things on is a stage 3: old enough for anything. */
+const WARDROBE_STAGE = 3;
+
+/** One step of a loop: what it puts on, slot by slot (none: it takes the
+ * loop's slots off). */
+type Step = Partial<Record<EquippedSlot, string>>;
+/** One kind of thing it tries on (hats, skins, cloaks, instruments, …):
+ * the slots it fills, and every one of them in turn, in the catalog's
+ * order, then none. */
+type Loop = { slots: EquippedSlot[]; steps: Step[] };
+
+/** Everything a stage 3 herzie can wear in `slot`, in the catalog's order. */
+function wearable(slot: EquippedSlot) {
+  return ITEMS.filter(
+    (item) =>
+      item.equipable &&
+      item.equipSlot === slot &&
+      (item.minStage ?? 0) <= WARDROBE_STAGE,
+  );
+}
+
+/** The instruments, one step each: what goes in the main hand, and with
+ * the Percussionist's sticks the cymbal that goes with them (the off-hand
+ * piece of their class and rarity) in the other. */
+function instrumentSteps(): Step[] {
+  const offs = wearable("off_hand");
+  return wearable("main_hand").map((main) => {
+    const off = offs.find(
+      (o) => o.requiredClass === main.requiredClass && o.rarity === main.rarity,
+    );
+    return off
+      ? { main_hand: main.id, off_hand: off.id }
+      : { main_hand: main.id };
+  });
+}
+
+/** Everything it tries on, kind by kind: no ground props, scenery or
  * spirits. */
-const WARDROBE: Partial<Record<EquippedSlot, (string | undefined)[]>> = {
-  head: [
-    "headphones",
-    "rainbow-headband",
-    "witch-hat",
-    "fabulous-fabian",
-    "fyllings-fedora",
-    "troubadour-plume",
-    "groove-cap",
-    "drumhide-helm",
-    undefined,
-  ],
-  face: [
-    "fangs",
-    "ff-shades",
-    "fyllings-monocle",
-    "sailors-starter-pack",
-    undefined,
-  ],
-  body: [
-    "gold-chain",
-    "pearl-necklace",
-    "bowtie",
-    "ff-pearls-marble",
-    "fyllings-necktie",
-    "troubadour-ruff",
-    "spindle-chain",
-    "drumhide-gorget",
-    undefined,
-  ],
-  color: [
-    "prism",
-    "pumpkin-spice",
-    "poseidons-gift",
-    "purple-dane",
-    "thanks-for-all-the-fish",
-    "ff-pink",
-    "fyllings-black",
-    undefined,
-  ],
-  main_hand: ["lute", "compact-discs", "worn-stick", undefined],
-  off_hand: ["old-cymbal", undefined],
-};
-/** Slots picked in proportion to how much they hold, so the skin and hats
- * change more often than the fangs. */
-const SLOT_PICKS = (Object.keys(WARDROBE) as EquippedSlot[]).flatMap((slot) =>
-  Array(WARDROBE[slot]?.length ?? 0).fill(slot),
-) as EquippedSlot[];
-/** What it starts in. */
-const START: Equipped = { head: "headphones", body: "gold-chain" };
-/** How often one slot changes (ms). */
+const LOOPS: Loop[] = [
+  ...(["head", "face", "body", "back", "feet", "color"] as const).map(
+    (slot): Loop => ({
+      slots: [slot],
+      steps: [...wearable(slot).map((item): Step => ({ [slot]: item.id })), {}],
+    }),
+  ),
+  { slots: ["main_hand", "off_hand"], steps: [...instrumentSteps(), {}] },
+];
+/** Which loop steps on next: one at random, the longer ones more often, so
+ * each comes all the way round in about the same time. */
+const LOOP_PICKS = LOOPS.flatMap((loop, i) => loop.steps.map(() => i));
+
+/** What it has on, and where each loop is. */
+type Outfit = { at: number[]; equipped: Equipped };
+
+/** `equipped` with `loop`'s slots changed to `step`. One herzie, one class:
+ * putting on a class's gear takes off any other class's (that slot stays
+ * bare till its loop comes round again). */
+function wear(equipped: Equipped, loop: Loop, step: Step): Equipped {
+  const next: Equipped = { ...equipped };
+  for (const slot of loop.slots) delete next[slot];
+  Object.assign(next, step);
+  const cls = Object.values(step)
+    .map((id) => id && getItem(id)?.requiredClass)
+    .find(Boolean);
+  if (!cls) return next;
+  for (const [slot, id] of Object.entries(next)) {
+    const required = typeof id === "string" && getItem(id)?.requiredClass;
+    if (required && required !== cls) delete next[slot as EquippedSlot];
+  }
+  return next;
+}
+
+/** What it starts in: the first of every kind (as far as one class goes). */
+const FIRST: Outfit = LOOPS.reduce<Outfit>(
+  (outfit, loop) => ({
+    at: [...outfit.at, 0],
+    equipped: wear(outfit.equipped, loop, loop.steps[0]),
+  }),
+  { at: [], equipped: {} },
+);
+
+/** The next outfit: one loop, at random, on to its next step. Each kind
+ * comes round in its own order; what's worn together is anyone's guess. */
+function tryOn({ at, equipped }: Outfit): Outfit {
+  const i = pick(LOOP_PICKS);
+  const loop = LOOPS[i];
+  const step = (at[i] + 1) % loop.steps.length;
+  return {
+    at: at.map((s, k) => (k === i ? step : s)),
+    equipped: wear(equipped, loop, loop.steps[step]),
+  };
+}
+/** How often one loop steps on (ms). */
 const SWAP_MS = 200;
 /** How fast it turns (radians a second). */
 const SPIN = 1.2;
-/** A herzie on its own little island (see islandScenery). */
+/** A herzie on its own little island (see aboutIsland), in the mascot's
+ * violet unless given its own `body`. */
 function IslandHerzie({
   size,
   label,
+  island,
+  body = BODY,
   ...props
 }: Omit<
   React.ComponentProps<typeof HerzieView>,
@@ -101,8 +154,8 @@ function IslandHerzie({
   | "distance"
   | "tilt"
   | "onStage"
-> & { size: number; label: string }) {
-  const scenery = useMemo(() => islandScenery(), []);
+> & { size: number; label: string; island: IslandLayout }) {
+  const scenery = useMemo(() => aboutIsland(island), [island]);
   const [stage, host] = useSceneStage();
   const { height } = islandBox(size);
   return (
@@ -110,6 +163,7 @@ function IslandHerzie({
     <div ref={host} className="relative">
       <HerzieView
         userId={SEED}
+        body={body}
         size={size}
         cols={ISLAND_COLS}
         zoom={ISLAND_ZOOM}
@@ -127,15 +181,6 @@ function IslandHerzie({
 
 function pick<T>(list: readonly T[]): T {
   return list[Math.floor(Math.random() * list.length)];
-}
-
-/** One slot of `equipped` changed to something else it can hold. */
-function swapOne(equipped: Equipped): Equipped {
-  const slot = pick(SLOT_PICKS);
-  const options = (WARDROBE[slot] ?? []).filter((id) => id !== equipped[slot]);
-  const next = { ...equipped, [slot]: pick(options) };
-  if (next[slot] === undefined) delete next[slot];
-  return next;
 }
 
 /** Whether the element is on screen, for pausing the herzies that aren't. */
@@ -194,17 +239,37 @@ function Section({
 
 /** How long each class is shown (ms). */
 const CLASS_MS = 2200;
-/** Each class's gear, in hand: its instrument, and the Percussionist's
- * cymbal in the other. */
+/** Each class's skin colour (CREATURE_PALETTE's), by role: the healer in
+ * the mascot's violet, damage in red, the tank in blue. */
+const CLASS_COLORS: Record<HerzieClass, string> = {
+  bard: MASCOT_COLOR,
+  record_slinger: "#FF6B6B",
+  percussionist: "#74B9FF",
+};
+/** Each class dressed for it, in its colour: its instrument in hand (and
+ * the Percussionist's cymbal in the other), and its class set (the set
+ * whose every piece is locked to the class, see ITEM_SETS) worn in full,
+ * so its sparkles show. */
 const CLASS_GEAR = CLASS_IDS.map((id) => {
   const [main, off] = CLASS_DEFS[id].equipment;
   const equipped: Equipped = { main_hand: main };
   if (off) equipped.off_hand = off;
-  return { def: CLASS_DEFS[id], equipped };
+  const set = ITEM_SETS.find((s) =>
+    s.itemIds.every((item) => getItem(item)?.requiredClass === id),
+  );
+  for (const item of set?.itemIds ?? []) {
+    const slot = getItem(item)?.equipSlot;
+    if (slot && slot !== "ground" && slot !== "modifier") equipped[slot] = item;
+  }
+  return {
+    def: CLASS_DEFS[id],
+    equipped,
+    body: herzieBody(SEED, CLASS_COLORS[id]),
+  };
 });
 
-/** The stage 3 herzie as each class in turn, its class's gear in hand, the
- * class named underneath. */
+/** The stage 3 herzie as each class in turn, in its class set with its
+ * class's gear in hand, the class named underneath. */
 function Classes({ active, size }: { active: boolean; size: number }) {
   const [index, setIndex] = useState(0);
   useEffect(() => {
@@ -215,17 +280,19 @@ function Classes({ active, size }: { active: boolean; size: number }) {
     );
     return () => clearInterval(id);
   }, [active]);
-  const { def, equipped } = CLASS_GEAR[index];
+  const { def, equipped, body } = CLASS_GEAR[index];
   return (
     <div className="flex flex-col items-center gap-2">
       <IslandHerzie
+        island={ISLANDS.classes}
         stage={3}
         size={size}
         equipped={equipped}
+        body={body}
         armed
         defaultAngle={-0.8}
         paused={!active}
-        label={`A stage 3 herzie as a ${def.name}`}
+        label={`A stage 3 herzie as a ${def.name}, in its class set`}
       />
       <p className="text-sm text-text">
         {def.name}{" "}
@@ -235,19 +302,21 @@ function Classes({ active, size }: { active: boolean; size: number }) {
   );
 }
 
-/** The stage 3 herzie turning round, swapping one thing at a time. */
+/** The stage 3 herzie turning round, trying on everything there is, one
+ * thing at a time. */
 function Wardrobe({ active, size }: { active: boolean; size: number }) {
-  const [equipped, setEquipped] = useState(START);
+  const [outfit, setOutfit] = useState(FIRST);
   useEffect(() => {
     if (!active) return;
-    const id = setInterval(() => setEquipped(swapOne), SWAP_MS);
+    const id = setInterval(() => setOutfit(tryOn), SWAP_MS);
     return () => clearInterval(id);
   }, [active]);
   return (
     <IslandHerzie
-      stage={3}
+      island={ISLANDS.wardrobe}
+      stage={WARDROBE_STAGE}
       size={size}
-      equipped={equipped}
+      equipped={outfit.equipped}
       spin={SPIN}
       draggable={false}
       paused={!active}
@@ -263,15 +332,9 @@ export function AboutSections() {
     <div className="flex flex-col gap-24 md:gap-32">
       <Section
         eyebrow="Listen and grow"
-        text="Listen to music to grow your herzie"
+        text="Listen to music on your favourite player or streaming service to grow your herzie"
         media={(active) => (
-          <IslandHerzie
-            stage={1}
-            size={size}
-            isPlaying
-            paused={!active}
-            label="A stage 1 herzie dancing"
-          />
+          <GrowScene seed={SEED} size={size} active={active} />
         )}
       />
       <Section
@@ -289,8 +352,8 @@ export function AboutSections() {
       />
       <Section
         eyebrow="Pick a class"
-        text="Heal your friends as a Bard, deal damage as a Record Slinger, or take the hits as a Percussionist. Each class plays its own instrument and has its own skills."
         flip
+        text="Heal your friends as a Bard, deal damage as a Record Slinger, or take the hits as a Percussionist. Each class plays its own instrument and has its own skills."
         media={(active) => <Classes active={active} size={size} />}
       />
       <Section

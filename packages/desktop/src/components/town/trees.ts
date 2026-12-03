@@ -23,7 +23,7 @@ export type Species = (typeof SPECIES)[number];
 export const PINE_SEEDS = [11, 23, 37];
 export const TREE_VARIANTS: Record<Species, THREE.BufferGeometry[]> = {
   pine: PINE_SEEDS.map((seed) => pineGeometry(seed)),
-  oak: [3, 19].map(oakGeometry),
+  oak: [3, 19].map((seed) => oakGeometry(seed)),
 };
 
 /** The crowns sway above the trunk (see ambient.ts), and go see-through
