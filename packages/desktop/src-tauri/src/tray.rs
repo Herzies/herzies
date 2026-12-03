@@ -270,7 +270,9 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     // The tray icon: a white herzie. On macOS it's a template image, so the
     // menu bar tints it to match. Connectivity shows in the tooltip (see
-    // `set_connected`).
+    // `set_connected`). tray-icon draws it at 1 px per point, shrunk to the
+    // 22pt menu bar: tray@2x.png is 46x44 with 4px of empty space above and
+    // below, so the herzie lands at 18pt, sharp on Retina. Don't trim it.
     #[cfg(target_os = "macos")]
     {
         let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?;
