@@ -1380,9 +1380,12 @@ function App() {
             eventsTabVisible={base === "events"}
             homeShown={base === "home"}
             windowOpen={!!overlay}
-            // The big window's panel only in the Town: over Home, a
-            // visitor fills the small window.
-            expanded={(townExpanded && base === "events") || homeBig}
+            // A visitor on the big window's panel wherever the window's big
+            // (its own size, or full screen); in the small window, it fills
+            // the window.
+            expanded={
+              ((townExpanded || fullscreen) && base === "events") || homeBig
+            }
             onSelectedChange={setEventsPanel}
             panelHost={panelHost}
             chatOverlay
