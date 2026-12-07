@@ -10,8 +10,8 @@ import { getPipGenre, PIP_GENRES } from "./pip-genres.js";
  * (noteQuestTrack in game-server.ts, from sync and the Spotify cron).
  * - `new_artist`: play an artist with no earlier row in your listen history
  *   (quest_note_artist).
- * - `genre`: play a song tagged with the genre in params.genre (Last.fm
- *   tags: the track's, its artist's, and what the app sent).
+ * - `genre`: play a song tagged with the genre in params.genre (the tags the
+ *   app sent, else the artist's genres on Wikidata).
  * - `oldie`: play a song first released before params.before (MusicBrainz). */
 export type QuestKind = "new_artist" | "genre" | "oldie";
 
@@ -94,12 +94,16 @@ export function getQuest(id: string): QuestDef | undefined {
 }
 
 /** The quest a giver offers on a day (`YYYY-MM-DD`, UTC): one from their
- * pool, the same for everyone that day. Undefined for a giver with none. */
+ * pool, the same for everyone that day. Undefined for a giver with none.
+ * `genres: false` (game_flags.genres off) leaves genre quests out. */
 export function dailyQuestFor(
   giver: string,
   day: string,
+  { genres = true }: { genres?: boolean } = {},
 ): QuestDef | undefined {
-  const pool = QUESTS.filter((q) => q.giver === giver);
+  const pool = QUESTS.filter(
+    (q) => q.giver === giver && (genres || q.kind !== "genre"),
+  );
   if (pool.length === 0) return undefined;
   return pool[hash(`${giver}:${day}`) % pool.length];
 }
@@ -128,15 +132,17 @@ export const OLDIE_YEARS: readonly number[] = Array.from(
  * and for the kinds that need one, its genre or year. Seeded by player and
  * day, so the offer reads the same until it's taken, and the server picks
  * the same one when it is. `foundGenres`: genre keys Pip has already asked this
- * player for, never offered again (while any are left).
+ * player for, never offered again (while any are left). `genres`: as
+ * dailyQuestFor.
  */
 export function questOfferFor(
   giver: string,
   userId: string,
   day: string,
   foundGenres: readonly string[] = [],
+  options: { genres?: boolean } = {},
 ): QuestOffer | undefined {
-  const def = dailyQuestFor(giver, day);
+  const def = dailyQuestFor(giver, day, options);
   if (!def) return undefined;
   const seed = hash(`${userId}:${giver}:${day}`);
   if (def.kind === "genre") {

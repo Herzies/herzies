@@ -155,8 +155,8 @@ describe("spawning", () => {
   });
 
   it("never rolls pop as a hated genre", async () => {
-    // Pop is the fallback for unmatched tags, the Spotify path and Last.fm
-    // timeouts, so a pop-hating boss takes damage from nearly every listen.
+    // Pop is the fallback for unmatched tags, the Spotify path and genre
+    // lookup timeouts, so a pop-hating boss takes damage from nearly every listen.
     for (let i = 0; i < 40; i++) {
       await cleanupTestData();
       const { data: id } = await admin().rpc("spawn_boss_fight", {});

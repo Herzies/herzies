@@ -119,12 +119,10 @@ async function syncUser(
       }
 
       // Quests move first: "never heard them before" means no row yet.
-      await noteQuestTrack(
-        admin,
-        connection.user_id,
-        { title: track.trackName, artist: track.artistName },
-        { lastfmApiKey: process.env.LASTFM_API_KEY },
-      );
+      await noteQuestTrack(admin, connection.user_id, {
+        title: track.trackName,
+        artist: track.artistName,
+      });
 
       // Log to listen_log for stats
       await admin.from("listen_log").insert({

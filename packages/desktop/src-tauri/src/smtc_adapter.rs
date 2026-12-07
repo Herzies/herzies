@@ -167,7 +167,7 @@ const MUSIC_APP_ALLOWLIST: &[&str] = &[
 /// player, or SMTC's own "Music" playback-type hint. Everything else
 /// (mainly browser web players) can still count as a listen via the
 /// title+artist fallback below, but only provisionally: the caller uses
-/// this flag to require a Last.fm confirmation before crediting XP for it
+/// this flag to require a MusicBrainz confirmation before crediting XP for it
 /// (see `poll_tick`), matching the macOS adapter's same policy.
 fn is_trusted_music_source(parsed: &SmtcNowPlaying) -> bool {
     let app_id = parsed.source_app_id.as_deref().unwrap_or("");

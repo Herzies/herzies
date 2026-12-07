@@ -7,6 +7,7 @@ import {
   questOfferFor,
 } from "@herzies/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { genresEnabled } from "@/lib/game-server";
 
 /** A quest you hold, as the Quests window and its giver show it. */
 export interface QuestRow {
@@ -85,10 +86,11 @@ export async function loadQuestBoard(
           r.giver === giver && (r.day === today || r.status === "complete"),
       ),
   );
-  const found = open.length > 0 ? await foundGenres(admin, userId) : [];
+  const genres = open.length > 0 && (await genresEnabled(admin));
+  const found = genres ? await foundGenres(admin, userId) : [];
   for (const giver of Object.keys(QUEST_GIVERS)) {
     offers[giver] = open.includes(giver)
-      ? (questOfferFor(giver, userId, today, found) ?? null)
+      ? (questOfferFor(giver, userId, today, found, { genres }) ?? null)
       : null;
   }
   return { quests, offers };
