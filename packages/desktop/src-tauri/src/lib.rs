@@ -2,9 +2,9 @@ mod api;
 mod artwork;
 mod auth;
 mod collects;
+mod enrichment;
 mod game;
 mod hatch;
-mod lastfm;
 #[cfg(target_os = "macos")]
 mod media_remote_adapter;
 mod nowplaying;
@@ -17,7 +17,7 @@ mod storage;
 mod tray;
 mod types;
 
-use lastfm::{LastFmService, TrackEnrichment, ENRICHMENT_RETRY, ENRICHMENT_TIMEOUT};
+use enrichment::{EnrichmentService, TrackEnrichment, ENRICHMENT_RETRY, ENRICHMENT_TIMEOUT};
 use reqwest::Client;
 use state::{ManagedState, SharedState};
 use std::collections::{HashMap, HashSet};
@@ -91,7 +91,7 @@ fn now_playing_payload(s: &ManagedState) -> Option<NowPlayingPayload> {
             title: np.title.clone(),
             artist: np.artist.clone(),
             genre,
-            // Sync only Last.fm's remote artwork, not `np.album_art_url`
+            // Sync only the Cover Art Archive's remote artwork, not `np.album_art_url`
             // (which prefers the local system artwork, a `herzies-art` URL
             // that only this app can load) — friends couldn't show it.
             album_art_url: s.enrichment.as_ref().and_then(|e| e.album_art_url.clone()),
@@ -1974,11 +1974,7 @@ fn apply_enrichment(app: &AppHandle, track_key: &str, enrichment: Option<TrackEn
         s.enrichment = enrichment;
         if s.current_local_genre.is_none() {
             if let Some(ref e) = s.enrichment {
-                if !e.tags.is_empty() {
-                    s.current_genres = e.tags.clone();
-                } else {
-                    s.current_genres = vec!["pop".to_string()];
-                }
+                s.current_genres = e.tags.clone();
             }
         }
         let tags = display_tags(
@@ -2002,7 +1998,7 @@ fn apply_enrichment(app: &AppHandle, track_key: &str, enrichment: Option<TrackEn
 fn spawn_track_enrichment(app: &AppHandle, artist: String, title: String, track_key: String) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let service = app.state::<LastFmService>();
+        let service = app.state::<EnrichmentService>();
         let enrichment = service.fetch_track(&artist, &title).await;
         apply_enrichment(&app, &track_key, enrichment);
     });
@@ -2086,7 +2082,6 @@ fn spawn_artist_image_fetch(app: &AppHandle, artist: String, track_key: String) 
 
 async fn poll_tick(app: &AppHandle, elapsed_secs: f64) -> Result<(), String> {
     let state = app.state::<SharedState>();
-    let lastfm = app.state::<LastFmService>();
 
     let (has_herzie, np_before, minutes_before) = {
         let s = state.lock().unwrap();
@@ -2132,7 +2127,7 @@ async fn poll_tick(app: &AppHandle, elapsed_secs: f64) -> Result<(), String> {
                     && !info.artist.trim().is_empty()
                     && info.volume > 0 =>
             {
-                let key = lastfm::track_key(&info.artist, &info.title);
+                let key = enrichment::track_key(&info.artist, &info.title);
                 let track_changed = s.last_track_key.as_deref() != Some(key.as_str());
                 s.source_verified = info.verified;
 
@@ -2177,19 +2172,15 @@ async fn poll_tick(app: &AppHandle, elapsed_secs: f64) -> Result<(), String> {
                         vec![info.genre.clone()]
                     };
 
-                    if lastfm.has_api_key() {
-                        s.enrichment_in_flight = true;
-                        spawn_enrichment =
-                            Some((info.artist.clone(), info.title.clone(), key.clone()));
-                    }
+                    s.enrichment_in_flight = true;
+                    spawn_enrichment = Some((info.artist.clone(), info.title.clone(), key.clone()));
                 } else if !info.verified
                     && s.enrichment.is_none()
                     && !s.enrichment_in_flight
-                    && lastfm.has_api_key()
                     && s.enrichment_requested_at
                         .is_none_or(|t| t.elapsed() > ENRICHMENT_RETRY)
                 {
-                    // An unverified source only counts once Last.fm confirms
+                    // An unverified source only counts once MusicBrainz confirms
                     // it (see `is_confirmed_listen`), so a failed lookup
                     // (network error, rate-limit backoff) would otherwise
                     // block the whole track. Retry, throttled.
@@ -2204,7 +2195,7 @@ async fn poll_tick(app: &AppHandle, elapsed_secs: f64) -> Result<(), String> {
                     .unwrap_or(false);
 
                 let local_genre = s.current_local_genre.as_deref();
-                let genre_list = lastfm::resolve_listen_genres(
+                let genre_list = enrichment::resolve_listen_genres(
                     local_genre,
                     s.enrichment.as_ref(),
                     timed_out,
@@ -2214,9 +2205,10 @@ async fn poll_tick(app: &AppHandle, elapsed_secs: f64) -> Result<(), String> {
                 // Unverified sources (mainly browser web players, including
                 // YouTube) can carry title+channel-name metadata for
                 // non-music video too — only credit them, and only show them
-                // as "now playing" (even locally), once Last.fm confirms the
+                // as "now playing" (even locally), once MusicBrainz confirms the
                 // track is real. See `is_confirmed_listen`.
-                let confirmed = lastfm::is_confirmed_listen(info.verified, s.enrichment.as_ref());
+                let confirmed =
+                    enrichment::is_confirmed_listen(info.verified, s.enrichment.as_ref());
 
                 let minutes = elapsed_secs / 60.0;
                 if minutes > 0.01 && confirmed {
@@ -3191,12 +3183,20 @@ fn log_targets() -> Vec<tauri_plugin_log::Target> {
     targets
 }
 
+/// Dev convenience: picks up `.env.local` from the source tree. Release builds
+/// must not read a build-machine path at runtime.
+#[cfg(debug_assertions)]
+fn load_dev_env() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.env.local");
+    if path.exists() {
+        let _ = dotenvy::from_path(&path);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(debug_assertions)]
-    lastfm::load_env();
-    let lastfm_service = LastFmService::from_env();
-    lastfm_service.log_missing_key_once();
+    load_dev_env();
 
     let herzie = adopt_local_herzie();
     log::info!(
@@ -3234,7 +3234,7 @@ pub fn run() {
             }
         }))
         .manage(Mutex::new(ManagedState::new(herzie)) as SharedState)
-        .manage(lastfm_service)
+        .manage(EnrichmentService::new())
         .manage(PendingDeepLink(Mutex::new(None)))
         .manage(LastTradeNotified(Mutex::new(None)))
         .manage(LastFriendNotified(Mutex::new(None)))

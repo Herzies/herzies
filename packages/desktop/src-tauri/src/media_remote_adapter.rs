@@ -152,7 +152,7 @@ const MUSIC_BUNDLE_ALLOWLIST: &[&str] = &[
 /// player, or one that explicitly flags itself as music. Everything else
 /// (mainly browser web players, including YouTube) can still count as a
 /// listen via the title+artist fallback below, but only provisionally: the
-/// caller uses this flag to require a Last.fm confirmation before crediting
+/// caller uses this flag to require a MusicBrainz confirmation before crediting
 /// XP for it (see `poll_tick`), since a non-music YouTube video can carry
 /// the same title+channel-name metadata as a real track.
 fn is_trusted_music_source(parsed: &AdapterNowPlaying) -> bool {
@@ -198,7 +198,7 @@ fn counts_as_music_listening(parsed: &AdapterNowPlaying) -> bool {
     // metadata, so we count it only when we can extract both a track title and an artist.
     // Caveat: on video platforms the "artist" is often the channel name, so those plays
     // pass this check too — that's why `is_trusted_music_source` is false here, and
-    // `poll_tick` withholds XP until Last.fm confirms the track is real.
+    // `poll_tick` withholds XP until MusicBrainz confirms the track is real.
     let has_title = !parsed.title.trim().is_empty();
     let has_artist = parsed
         .artist

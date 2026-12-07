@@ -3,7 +3,7 @@
 // Run `pnpm vendor:shared` after changing the original.
 
 // The obscure genres Pip goes looking for (quests.ts, the "genre" quest).
-// Each is a Last.fm tag people actually use, so a song can be found for it;
+// Each is a genre on Wikidata, which artists are tagged with, so a song can be found for it;
 // `tags` are the spellings that count, matched through normTag. None of them
 // is one of the game's own 15 genres.
 
@@ -12,7 +12,7 @@ export interface PipGenre {
   key: string;
   /** How Pip says it. */
   name: string;
-  /** Last.fm tags that count as this genre, besides `name`. */
+  /** Other spellings that count as this genre, besides `name`. */
   tags?: string[];
 }
 
@@ -79,7 +79,6 @@ export const PIP_GENRES: readonly PipGenre[] = [
   { key: "twee-pop", name: "Twee Pop", tags: ["twee"] },
   { key: "c86", name: "C86" },
   { key: "northern-soul", name: "Northern Soul" },
-  { key: "rare-groove", name: "Rare Groove" },
   { key: "doo-wop", name: "Doo-wop" },
   { key: "spiritual-jazz", name: "Spiritual Jazz" },
   { key: "free-jazz", name: "Free Jazz" },

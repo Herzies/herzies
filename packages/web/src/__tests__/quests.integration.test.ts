@@ -5,10 +5,14 @@
  * coins (no XP) once when turned in. Pip's genre quest (00136) finishes on
  * a song tagged with its genre.
  *
+ * game_flags.genres (00173) is global and ships off, so this file turns it
+ * on for its own run and puts it back after (integration files run one at
+ * a time).
+ *
  * Requires: `npx supabase start`
  */
 import { dailyQuestFor, PIP_KEY } from "@herzies/shared";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POST as acceptRoute } from "@/app/api/quests/accept/route";
 import { POST as claimRoute } from "@/app/api/quests/claim/route";
 import { GET as boardRoute } from "@/app/api/quests/route";
@@ -25,6 +29,15 @@ import {
 const admin = () => getAdminClient();
 let user: { userId: string; accessToken: string };
 
+async function setGenres(enabled: boolean) {
+  await admin().from("game_flags").upsert({ id: "genres", enabled });
+}
+
+beforeAll(async () => {
+  setLocalEnv();
+  await setGenres(true);
+});
+
 beforeEach(async () => {
   setLocalEnv();
   user = await createTestUser();
@@ -32,6 +45,7 @@ beforeEach(async () => {
 }, 10000);
 
 afterAll(async () => {
+  await setGenres(false);
   await cleanupTestData();
 }, 10000);
 
@@ -267,6 +281,28 @@ describe("Quests", () => {
     const done = res.notifications.find((n) => n.title === "Quest complete");
     expect(done?.message).toContain('"Never Heard of Zeuhl"');
     expect(await pipQuest()).toMatchObject({ progress: 1, status: "complete" });
+  });
+
+  it("with genres off, neither offers nor finishes a genre quest, nor logs a genre", async () => {
+    await setGenres(false);
+    try {
+      expect((await board()).offers[PIP_KEY]?.kind).not.toBe("genre");
+      await take("genre", { genre: "zeuhl" });
+      const res = await play("Somebody Knows", "Testband Unknown", ["Zeuhl"]);
+      expect(res.notifications.some((n) => n.title === "Quest complete")).toBe(
+        false,
+      );
+      expect((await pipQuest()).progress).toBe(0);
+      const { data: logged } = await admin()
+        .from("listen_log")
+        .select("genre")
+        .eq("user_id", user.userId)
+        .eq("track_name", "Somebody Knows")
+        .single();
+      expect(logged?.genre).toBeNull();
+    } finally {
+      await setGenres(true);
+    }
   });
 
   it("never asks for a genre he asked this player for before", async () => {

@@ -1,4 +1,4 @@
-use crate::lastfm::TrackEnrichment;
+use crate::enrichment::TrackEnrichment;
 use crate::types::*;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -16,7 +16,7 @@ pub struct ManagedState {
     /// `is_confirmed_listen` in `poll_tick`, which gates `current_now_playing`
     /// itself — an unconfirmed browser/YouTube play shows up nowhere (not
     /// this device's own widget, not the server, no listen_log entry) until
-    /// Last.fm confirms it.
+    /// MusicBrainz confirms it.
     pub source_verified: bool,
     pub last_track_key: Option<String>,
     pub enrichment: Option<TrackEnrichment>,

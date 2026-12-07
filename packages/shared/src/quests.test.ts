@@ -21,6 +21,17 @@ describe("Pip's quests", () => {
     for (const k of kinds) expect(dayFor(k)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
+  it("leaves genre quests out while genres are off", () => {
+    const day = dayFor("genre");
+    expect(dailyQuestFor(PIP_KEY, day, { genres: false })?.kind).not.toBe(
+      "genre",
+    );
+    expect(
+      questOfferFor(PIP_KEY, "user-a", day, [], { genres: false })?.params
+        .genre,
+    ).toBeUndefined();
+  });
+
   it("offers the same genre to a player all day, named in the text", () => {
     const day = dayFor("genre");
     const a = questOfferFor(PIP_KEY, "user-a", day);

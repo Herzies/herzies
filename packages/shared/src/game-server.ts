@@ -156,7 +156,7 @@ export interface FinishedQuest {
   title: string;
 }
 
-/** How long a quest lookup (Last.fm, MusicBrainz) may hold up a sync. */
+/** How long a quest lookup (MusicBrainz, Wikidata) may hold up a sync. */
 const QUEST_LOOKUP_MS = 3000;
 
 async function fetchJson(
@@ -175,42 +175,43 @@ async function fetchJson(
   }
 }
 
-/** Last.fm tags for a track: its own top tags, and its artist's that carry
- * some weight (count is 0–100 there). Empty without a key or on failure. */
-async function lastfmTags(
-  apiKey: string | undefined,
-  title: string,
-  artist: string,
-): Promise<string[]> {
-  if (!apiKey) return [];
-  const base = `https://ws.audioscrobbler.com/2.0/?format=json&autocorrect=1&api_key=${encodeURIComponent(apiKey)}`;
-  const a = encodeURIComponent(artist);
-  const [track, top] = (await Promise.all([
-    fetchJson(
-      `${base}&method=track.getInfo&artist=${a}&track=${encodeURIComponent(title)}`,
-    ),
-    fetchJson(`${base}&method=artist.getTopTags&artist=${a}`),
-  ])) as [
-    { track?: { toptags?: { tag?: unknown } } } | null,
-    { toptags?: { tag?: unknown } } | null,
-  ];
-  const list = (v: unknown) =>
-    (Array.isArray(v) ? v : v ? [v] : []) as {
-      name?: string;
-      count?: number | string;
-    }[];
-  const tags: string[] = [];
-  for (const t of list(track?.track?.toptags?.tag)) {
-    if (t.name) tags.push(t.name);
-  }
-  for (const t of list(top?.toptags?.tag)) {
-    if (t.name && Number(t.count ?? 0) >= 5) tags.push(t.name);
-  }
-  return tags;
+/** MusicBrainz and Wikidata want a real client name on every request. */
+const MUSICBRAINZ_UA = "Herzies/1.0 ( https://www.herzies.app )";
+const MUSICBRAINZ_HEADERS = {
+  "User-Agent": MUSICBRAINZ_UA,
+  Accept: "application/json",
+};
+
+/** A Lucene phrase for a MusicBrainz search field. */
+function phrase(s: string): string {
+  return `"${s.replace(/[\\"]/g, "\\$&")}"`;
 }
 
-/** MusicBrainz wants a real client name on every request. */
-const MUSICBRAINZ_UA = "Herzies/1.0 ( https://www.herzies.app )";
+/** An artist's genres on Wikidata, found through their MusicBrainz id (both
+ * public domain). Empty when the artist or their genres can't be found. */
+async function artistGenres(artist: string): Promise<string[]> {
+  const a = leadArtist(artist);
+  if (!a) return [];
+  const search = (await fetchJson(
+    `https://musicbrainz.org/ws/2/artist?fmt=json&limit=1&query=${encodeURIComponent(
+      `artist:${phrase(a)}`,
+    )}`,
+    MUSICBRAINZ_HEADERS,
+  )) as { artists?: { id?: string; score?: number }[] } | null;
+  const hit = search?.artists?.[0];
+  // Checked before it goes into the query: only an MBID may.
+  if (!hit?.id || !/^[0-9a-f-]{36}$/.test(hit.id) || (hit.score ?? 0) < 90) {
+    return [];
+  }
+  const sparql = `SELECT ?genre WHERE { ?artist wdt:P434 "${hit.id}"; wdt:P136 ?g. ?g rdfs:label ?genre. FILTER(LANG(?genre) = "en") }`;
+  const data = (await fetchJson(
+    `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}`,
+    { "User-Agent": MUSICBRAINZ_UA, Accept: "application/sparql-results+json" },
+  )) as { results?: { bindings?: { genre?: { value?: string } }[] } } | null;
+  return (data?.results?.bindings ?? []).flatMap((b) =>
+    b.genre?.value ? [b.genre.value] : [],
+  );
+}
 
 /** Whether a song first came out before `before` (MusicBrainz): any
  * recording with this title by this lead artist first released by the end
@@ -225,12 +226,10 @@ async function releasedBefore(
   const t = normalizeTrack(title);
   const a = leadArtist(artist);
   if (!t || !a) return false;
-  const q = (s: string) => `"${s.replace(/[\\"]/g, "\\$&")}"`;
   const url = `https://musicbrainz.org/ws/2/recording?fmt=json&limit=10&query=${encodeURIComponent(
-    `recording:${q(t)} AND artist:${q(a)} AND firstreleasedate:[* TO ${before - 1}-12-31]`,
+    `recording:${phrase(t)} AND artist:${phrase(a)} AND firstreleasedate:[* TO ${before - 1}-12-31]`,
   )}`;
-  const headers = { "User-Agent": MUSICBRAINZ_UA, Accept: "application/json" };
-  let data = (await fetchJson(url, headers)) as {
+  let data = (await fetchJson(url, MUSICBRAINZ_HEADERS)) as {
     recordings?: {
       title?: string;
       "first-release-date"?: string;
@@ -240,7 +239,7 @@ async function releasedBefore(
   if (!data) {
     // Usually its one-request-a-second limit: one more try after it.
     await new Promise((r) => setTimeout(r, 1100));
-    data = (await fetchJson(url, headers)) as typeof data;
+    data = (await fetchJson(url, MUSICBRAINZ_HEADERS)) as typeof data;
   }
   // "Billie Holiday and Her Orchestra" is still Billie Holiday.
   const isArtist = (name = "") => {
@@ -265,14 +264,14 @@ async function releasedBefore(
  * before the track goes into listen_log ("never heard them before" means no
  * row for the artist yet). Looks nothing up unless a quest needs it, and a
  * failed lookup just means this song didn't count. `tags`: what the app
- * already knows about the track (sync's genres). Returns the quests it
- * finished; a database without quests just finishes none.
+ * already knows about the track (sync's genres); without any, a genre quest
+ * looks up the artist's genres (the Spotify cron has none to send). Returns
+ * the quests it finished; a database without quests just finishes none.
  */
 export async function noteQuestTrack(
   admin: SupabaseClient,
   userId: string,
   track: { title: string; artist: string; tags?: readonly string[] },
-  options: { lastfmApiKey?: string } = {},
 ): Promise<FinishedQuest[]> {
   try {
     const today = new Date().toISOString().slice(0, 10);
@@ -300,18 +299,17 @@ export async function noteQuestTrack(
       if (Array.isArray(done)) finished.push(...done.map(named));
     }
 
-    const genreQuests = active.filter((q) => q.kind === "genre");
-    const tags =
-      genreQuests.length > 0
-        ? [
-            ...(track.tags ?? []),
-            ...(await lastfmTags(
-              options.lastfmApiKey,
-              track.title,
-              track.artist,
-            )),
-          ]
+    // Genres off (game_flags.genres): genre quests can't be finished.
+    const genreQuests =
+      active.some((q) => q.kind === "genre") && (await genresEnabled(admin))
+        ? active.filter((q) => q.kind === "genre")
         : [];
+    const tags =
+      genreQuests.length === 0
+        ? []
+        : track.tags?.length
+          ? track.tags
+          : await artistGenres(track.artist);
     const hits = genreQuests.filter((q) => {
       const genre = questGenre(q.params as QuestParams);
       return genre ? genreInTags(genre, tags) : false;
@@ -455,10 +453,6 @@ export interface SyncOptions {
    * every single sync.
    */
   dropTestMode?: boolean;
-  /** Last.fm API key, for genre quests (noteQuestTrack). Supplied by the
-   * caller from its env, like dropTestMode. Without it those quests count
-   * only the tags the app sent. */
-  lastfmApiKey?: string;
 }
 
 /**
@@ -631,6 +625,9 @@ export async function processSync(
   // another query on a path that runs every few seconds per client.
   const collectedUnits: ItemUnit[] = [];
   let unitsStale = false;
+  // Genres off (game_flags.genres): no genre minutes, no listen_log genre.
+  // On unless the flag says otherwise.
+  const genresOn = ctx.flags?.genres !== false;
 
   // Log track change to listen_log (client source only — Spotify logged in cron)
   if (source === "cli" && nowPlaying) {
@@ -642,12 +639,11 @@ export async function processSync(
     if (trackChanged) {
       // Quests move before the play is logged: "never heard them before"
       // means no row for the artist yet.
-      for (const done of await noteQuestTrack(
-        admin,
-        userId,
-        { title: nowPlaying.title, artist: nowPlaying.artist, tags: genres },
-        { lastfmApiKey: options.lastfmApiKey },
-      )) {
+      for (const done of await noteQuestTrack(admin, userId, {
+        title: nowPlaying.title,
+        artist: nowPlaying.artist,
+        tags: genres,
+      })) {
         notifications.push({
           type: "info",
           title: "Quest complete",
@@ -655,12 +651,12 @@ export async function processSync(
         });
       }
       const classifiedGenre =
-        genres.length > 0 ? classifyGenre(genres)[0] : undefined;
+        genresOn && genres.length > 0 ? classifyGenre(genres)[0] : undefined;
       await admin.from("listen_log").insert({
         user_id: userId,
         track_name: nowPlaying.title,
         artist_name: nowPlaying.artist,
-        genre: classifiedGenre ?? nowPlaying.genre ?? null,
+        genre: genresOn ? (classifiedGenre ?? nowPlaying.genre ?? null) : null,
         album_art_url: nowPlaying.albumArtUrl ?? null,
         source: "cli",
       });
@@ -769,8 +765,11 @@ export async function processSync(
   const crystalOn = ctx.flags?.crystal === true;
   let crystalXp = 0;
   if (minutesListened > 0) {
-    const classifiedGenres =
-      genres.length > 0 ? classifyGenre(genres) : classifyGenre(["pop"]);
+    const classifiedGenres = !genresOn
+      ? []
+      : genres.length > 0
+        ? classifyGenre(genres)
+        : classifyGenre(["pop"]);
 
     let minutes = minutesListened;
 
@@ -1868,4 +1867,15 @@ export async function crystalEnabled(admin: SupabaseClient): Promise<boolean> {
     .eq("id", "crystal")
     .maybeSingle();
   return data?.enabled === true;
+}
+
+/** Whether listens count by genre (game_flags.genres, 00173). On when the
+ * flag isn't there (a database that predates it). */
+export async function genresEnabled(admin: SupabaseClient): Promise<boolean> {
+  const { data } = await admin
+    .from("game_flags")
+    .select("enabled")
+    .eq("id", "genres")
+    .maybeSingle();
+  return data ? data.enabled === true : true;
 }
