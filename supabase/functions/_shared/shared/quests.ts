@@ -11,14 +11,21 @@ import { PIP_KEY, PIP_NAME } from "./pip.ts";
 
 /** How a quest's progress is made. All of them move on a track change
  * (noteQuestTrack in game-server.ts, from sync and the Spotify cron).
+ * - `songs`: play `target` different songs since taking it
+ *   (quest_note_listen, 00174).
+ * - `artists`: play `target` different artists since taking it (same).
  * - `new_artist`: play an artist with no earlier row in your listen history
  *   (quest_note_artist).
- * - `oldie`: play a song first released before params.before (MusicBrainz). */
-export type QuestKind = "new_artist" | "oldie";
+ * - `oldie`: play a song first released in [params.from, params.before)
+ *   (MusicBrainz). */
+export type QuestKind = "songs" | "artists" | "new_artist" | "oldie";
 
 /** What one copy of a quest is about, picked when it's offered and stored
  * on the row (user_quests.params). */
 export interface QuestParams {
+  /** `oldie`: the song's first release year is at least this (its decade).
+   * Absent on the older "before N" quests. */
+  from?: number;
   /** `oldie`: the song's first release year has to be below this. */
   before?: number;
 }
@@ -54,6 +61,24 @@ const PIP_REWARD: QuestReward = {
 };
 
 export const QUESTS: readonly QuestDef[] = [
+  {
+    id: "pip_songs",
+    giver: PIP_KEY,
+    title: "Ten Songs",
+    description: "Listen to 10 different songs.",
+    kind: "songs",
+    target: 10,
+    reward: PIP_REWARD,
+  },
+  {
+    id: "pip_artists",
+    giver: PIP_KEY,
+    title: "Five Artists",
+    description: "Listen to 5 different artists.",
+    kind: "artists",
+    target: 5,
+    reward: PIP_REWARD,
+  },
   {
     id: "pip_new_artist",
     giver: PIP_KEY,
@@ -106,16 +131,13 @@ export interface QuestOffer extends QuestDef {
   params: QuestParams;
 }
 
-/** The years an oldie quest can ask for songs from before: 1940 (so, the
- * 1930s and earlier) up to 2000, in steps of five. */
-export const OLDIE_YEARS: readonly number[] = Array.from(
-  { length: 13 },
-  (_, i) => 1940 + i * 5,
-);
+/** The decades an oldie quest can ask for (their first year): the 1950s
+ * to the 1990s. */
+export const OLDIE_DECADES: readonly number[] = [1950, 1960, 1970, 1980, 1990];
 
 /**
  * What a giver offers one player on a day: today's quest (dailyQuestFor),
- * and for an oldie, its year. Seeded by player and day, so the offer reads
+ * and for an oldie, its decade. Seeded by player and day, so the offer reads
  * the same until it's taken, and the server picks the same one when it is.
  */
 export function questOfferFor(
@@ -127,12 +149,12 @@ export function questOfferFor(
   if (!def) return undefined;
   const seed = hash(`${userId}:${giver}:${day}`);
   if (def.kind === "oldie") {
-    const before = OLDIE_YEARS[seed % OLDIE_YEARS.length];
+    const from = OLDIE_DECADES[seed % OLDIE_DECADES.length];
     return {
       ...def,
-      title: `Before ${before}`,
-      description: `Listen to a song first released before ${before}.`,
-      params: { before },
+      title: `The ${from}s`,
+      description: `Listen to a song first released in the ${from}s.`,
+      params: { from, before: from + 10 },
     };
   }
   return { ...def, params: {} };

@@ -6,7 +6,7 @@
  *
  * Requires: `npx supabase start`
  */
-import { dailyQuestFor, PIP_KEY } from "@herzies/shared";
+import { dailyQuestFor, getQuest, PIP_KEY } from "@herzies/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { POST as acceptRoute } from "@/app/api/quests/accept/route";
 import { POST as claimRoute } from "@/app/api/quests/claim/route";
@@ -52,18 +52,23 @@ async function accept() {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** Today's "Something New" from Pip: what he offers rotates by day, so the
- * tests that need it put it in place themselves. */
-async function take() {
-  const { error } = await admin().from("user_quests").insert({
-    user_id: user.userId,
-    giver: PIP_KEY,
-    quest_id: "pip_new_artist",
-    title: "Something New",
-    kind: "new_artist",
-    day: today(),
-    target: 1,
-  });
+/** Today's quest from Pip, as a given kind: what he offers rotates by day,
+ * so the tests that need one kind put it in place themselves. */
+async function take(
+  kind: "new_artist" | "songs" | "artists" = "new_artist",
+  target = 1,
+) {
+  const { error } = await admin()
+    .from("user_quests")
+    .insert({
+      user_id: user.userId,
+      giver: PIP_KEY,
+      quest_id: `pip_${kind}`,
+      title: getQuest(`pip_${kind}`)?.title ?? kind,
+      kind,
+      day: today(),
+      target,
+    });
   if (error) throw new Error(error.message);
 }
 
@@ -245,5 +250,32 @@ describe("Quests", () => {
     expect(b.quests[0].status).toBe("complete");
     expect(b.offers[PIP_KEY]).toBeNull();
     expect((await accept()).status).toBe(409);
+  });
+
+  it("counts different songs since it was taken, not replays", async () => {
+    await heard("Earlier Band", "Before The Quest");
+    await take("songs", 3);
+
+    await play("Song A", "Band One");
+    await play("Song B", "Band One");
+    await play("Song A", "Band One"); // a replay
+    expect((await pipQuest()).progress).toBe(2);
+
+    const res = await play("Song C", "Band Two");
+    expect(
+      res.notifications.find((n) => n.title === "Quest complete")?.message,
+    ).toContain('"Ten Songs"');
+    expect(await pipQuest()).toMatchObject({ progress: 3, status: "complete" });
+  });
+
+  it("counts different artists, a feature credit as its lead", async () => {
+    await take("artists", 2);
+
+    await play("One", "Band One");
+    await play("Two", "Band One feat. Someone");
+    expect((await pipQuest()).progress).toBe(1);
+
+    await play("Three", "Band Two");
+    expect(await pipQuest()).toMatchObject({ progress: 2, status: "complete" });
   });
 });

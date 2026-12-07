@@ -186,27 +186,30 @@ function phrase(s: string): string {
   return `"${s.replace(/[\\"]/g, "\\$&")}"`;
 }
 
-/** Whether a song first came out before `before` (MusicBrainz): any
- * recording with this title by this lead artist first released by the end
- * of the year before. Asked as a date range because old songs sit on
- * dozens of later compilations, each its own recording: the original is
- * rarely among the top search hits otherwise. */
-async function releasedBefore(
+/** The year a song first came out (MusicBrainz), if before `before`: the
+ * earliest official release of any recording with this title by this lead
+ * artist, among those first released by the end of the year before. Asked
+ * as a date range because old songs sit on dozens of later compilations,
+ * each its own recording: the original is rarely among the top search hits
+ * otherwise. Bootlegs don't count: their dates are often wrong (a bootleg
+ * mix of "Billie Jean" is dated 1978). Null when there's none that early
+ * (or MusicBrainz didn't answer). */
+async function firstReleasedBefore(
   title: string,
   artist: string,
   before: number,
-): Promise<boolean> {
+): Promise<number | null> {
   const t = normalizeTrack(title);
   const a = leadArtist(artist);
-  if (!t || !a) return false;
-  const url = `https://musicbrainz.org/ws/2/recording?fmt=json&limit=10&query=${encodeURIComponent(
+  if (!t || !a) return null;
+  const url = `https://musicbrainz.org/ws/2/recording?fmt=json&limit=25&query=${encodeURIComponent(
     `recording:${phrase(t)} AND artist:${phrase(a)} AND firstreleasedate:[* TO ${before - 1}-12-31]`,
   )}`;
   let data = (await fetchJson(url, MUSICBRAINZ_HEADERS)) as {
     recordings?: {
       title?: string;
-      "first-release-date"?: string;
       "artist-credit"?: { name?: string; artist?: { name?: string } }[];
+      releases?: { status?: string; date?: string }[];
     }[];
   } | null;
   if (!data) {
@@ -219,17 +222,27 @@ async function releasedBefore(
     const n = leadArtist(name);
     return n === a || n.startsWith(`${a} `);
   };
-  return (data?.recordings ?? []).some((rec) => {
-    const y = Number.parseInt((rec["first-release-date"] ?? "").slice(0, 4));
-    return (
-      normalizeTrack(rec.title ?? "") === t &&
-      Number.isFinite(y) &&
-      y < before &&
-      (rec["artist-credit"] ?? []).some(
+  let first: number | null = null;
+  for (const rec of data?.recordings ?? []) {
+    if (
+      normalizeTrack(rec.title ?? "") !== t ||
+      !(rec["artist-credit"] ?? []).some(
         (c) => isArtist(c.name) || isArtist(c.artist?.name),
       )
-    );
-  });
+    )
+      continue;
+    for (const rel of rec.releases ?? []) {
+      const y = Number.parseInt((rel.date ?? "").slice(0, 4));
+      if (
+        rel.status === "Official" &&
+        Number.isFinite(y) &&
+        y < before &&
+        (first === null || y < first)
+      )
+        first = y;
+    }
+  }
+  return first;
 }
 
 /**
@@ -261,6 +274,16 @@ export async function noteQuestTrack(
       title: q.title,
     });
 
+    if (active.some((q) => q.kind === "songs" || q.kind === "artists")) {
+      const { data } = await admin.rpc("quest_note_listen", {
+        p_user: userId,
+        p_title: track.title,
+        p_artist: track.artist,
+      });
+      const done = (data as { completed?: unknown } | null)?.completed;
+      if (Array.isArray(done)) finished.push(...done.map(named));
+    }
+
     if (active.some((q) => q.kind === "new_artist")) {
       const { data } = await admin.rpc("quest_note_artist", {
         p_user: userId,
@@ -270,19 +293,22 @@ export async function noteQuestTrack(
       if (Array.isArray(done)) finished.push(...done.map(named));
     }
 
+    // A decade's song: from its first year to before the next decade. Only
+    // the first release counts, so a 1955 song isn't from the 1960s however
+    // often it was reissued then.
     const hits: { id: string }[] = [];
-    // Oldest ask first: a song old enough for it settles the rest, so most
-    // tracks cost one MusicBrainz request.
-    const oldies = active
-      .filter((q) => q.kind === "oldie")
-      .map((q) => ({ q, before: Number((q.params as QuestParams)?.before) }))
-      .filter((o) => o.before > 0)
-      .sort((x, y) => x.before - y.before);
-    for (const [i, o] of oldies.entries()) {
-      if (await releasedBefore(track.title, track.artist, o.before)) {
-        hits.push(...oldies.slice(i).map((later) => later.q));
-        break;
-      }
+    const firstYears = new Map<number, number | null>();
+    for (const q of active.filter((q) => q.kind === "oldie")) {
+      const params = q.params as QuestParams | null;
+      const before = Number(params?.before);
+      if (!(before > 0)) continue;
+      if (!firstYears.has(before))
+        firstYears.set(
+          before,
+          await firstReleasedBefore(track.title, track.artist, before),
+        );
+      const first = firstYears.get(before);
+      if (first != null && first >= Number(params?.from ?? 0)) hits.push(q);
     }
 
     for (const q of hits) {
