@@ -209,17 +209,6 @@ export type TowerGuard = {
   climb: { floor: number; boons: TowerBoon[] } | null;
 };
 
-/** A quest's definition, as a giver offers it (shared quests.ts). */
-export type QuestOffer = {
-  id: string;
-  giver: string;
-  title: string;
-  description: string;
-  kind: string;
-  target: number;
-  reward: QuestReward;
-};
-
 /** What turning a quest in pays (shared QuestReward). */
 export type QuestReward = {
   coins: number;
@@ -243,10 +232,10 @@ export type Quest = {
   reward: QuestReward | null;
 };
 
-/** Your quests, and per giver today's quest if you can take it. */
+/** Your quests: every giver's dailies for today, and any finished one from
+ * an earlier day still to turn in. */
 export type QuestBoard = {
   quests: Quest[];
-  offers: Record<string, QuestOffer | null>;
 };
 
 export const herzies = {
@@ -446,13 +435,8 @@ export const herzies = {
    * floor kept. A refusal resolves as `{ ok: false, reason }`. */
   resetTowerClimb: () =>
     invoke<{ ok: true } | { ok: false; reason: string }>("reset_tower_climb"),
-  /** Your quests and what each quest giver offers today. */
+  /** Your quests: today's dailies, and finished ones still to turn in. */
   fetchQuests: () => invoke<QuestBoard>("fetch_quests"),
-  /** Takes today's quest from a giver (an NPC key). */
-  acceptQuest: (giver: string) =>
-    invoke<{ quest: QuestOffer; board: QuestBoard | null }>("accept_quest", {
-      giver,
-    }),
   /** Turns a finished quest in: coins now, XP on the next sync. */
   claimQuest: (id: string) =>
     invoke<{

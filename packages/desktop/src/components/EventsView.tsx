@@ -649,13 +649,11 @@ function EventsViewImpl({
   }, [active, guardKey, guardOpen]);
 
   // Pip's quests (and anyone else who gives them): one board, shared with
-  // the Quests window. His "!" is a quest to take or one to turn in.
+  // the Quests window. His "!" is a finished daily to turn in.
   const questBoard = useQuestBoard(active);
-  const pipNotice =
-    !!questBoard?.offers[PIP_KEY] ||
-    !!questBoard?.quests.some(
-      (q) => q.giver === PIP_KEY && q.status === "complete",
-    );
+  const pipNotice = !!questBoard?.quests.some(
+    (q) => q.giver === PIP_KEY && q.status === "complete",
+  );
 
   // Plutus's board: your listings, and what's waiting there (his "!").
   // Fetched with the Town, every few minutes while it's up, and whenever his

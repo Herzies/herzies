@@ -38,9 +38,9 @@ function QuestRow({ quest }: { quest: Quest }) {
 }
 
 /**
- * The Quests window: what you've taken on from folks in Town and how far
- * along each is. Finished ones wait here until you turn them in to whoever
- * gave them. Shares its board with the givers (lib/quests.ts).
+ * The Quests window: today's dailies from folks in Town and how far along
+ * each is. Finished ones wait here until you turn them in to whoever gave
+ * them. Shares its board with the givers (lib/quests.ts).
  */
 export function QuestsView({ active }: { active: boolean }) {
   const board = useQuestBoard(active);
@@ -64,7 +64,7 @@ export function QuestsView({ active }: { active: boolean }) {
               </h3>
               {open.length === 0 ? (
                 <div className="text-ui-sm text-text-dim">
-                  No quests. Talk to folks in Town.
+                  All done for today. New ones tomorrow.
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">

@@ -1,40 +1,39 @@
 import { describe, expect, it } from "vitest";
 import { PIP_KEY } from "./pip.js";
-import {
-  dailyQuestFor,
-  OLDIE_DECADES,
-  QUESTS,
-  questOfferFor,
-} from "./quests.js";
+import { dailyQuests, OLDIE_DECADES, QUESTS } from "./quests.js";
 
-/** A day Pip hands out the given kind, searching forward from Nov 1 2026. */
-function dayFor(kind: string): string {
-  const d = new Date("2026-11-01T00:00:00Z");
-  for (let i = 0; i < 400; i++) {
-    const day = d.toISOString().slice(0, 10);
-    if (dailyQuestFor(PIP_KEY, day)?.kind === kind) return day;
-    d.setUTCDate(d.getUTCDate() + 1);
-  }
-  throw new Error(`no ${kind} day`);
-}
-
-describe("Pip's quests", () => {
-  it("rotates all four kinds", () => {
-    const kinds = QUESTS.filter((q) => q.giver === PIP_KEY).map((q) => q.kind);
-    expect(kinds.sort()).toEqual(["artists", "new_artist", "oldie", "songs"]);
-    for (const k of kinds) expect(dayFor(k)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+describe("Pip's dailies", () => {
+  it("hands out all five every day", () => {
+    const kinds = dailyQuests("user-a", "2026-12-07").map((q) => q.kind);
+    expect(kinds).toEqual([
+      "new_artist",
+      "songs",
+      "artists",
+      "oldie",
+      "minutes",
+    ]);
+    expect(QUESTS.every((q) => q.giver === PIP_KEY)).toBe(true);
   });
 
-  it("asks for a song from one decade, the 1950s to the 1990s", () => {
-    const day = dayFor("oldie");
-    const offers = ["a", "b", "c", "d", "e", "f", "g", "h"].map(
-      (u) => questOfferFor(PIP_KEY, `user-${u}`, day)?.params,
+  it("asks for a song from one decade, the same all day", () => {
+    const decade = (user: string, day: string) =>
+      dailyQuests(user, day).find((q) => q.kind === "oldie");
+    const days = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"];
+    const users = ["a", "b", "c", "d", "e", "f"];
+    for (const day of days)
+      for (const u of users) {
+        const q = decade(`user-${u}`, day);
+        expect(OLDIE_DECADES).toContain(q?.params.from);
+        expect(q?.params.before).toBe((q?.params.from ?? 0) + 10);
+        expect(q?.title).toBe(`The ${q?.params.from}s`);
+        expect(decade(`user-${u}`, day)).toEqual(q);
+      }
+    // Not one decade for everyone, every day.
+    const seen = new Set(
+      days.flatMap((d) =>
+        users.map((u) => decade(`user-${u}`, d)?.params.from),
+      ),
     );
-    for (const p of offers) {
-      expect(OLDIE_DECADES).toContain(p?.from);
-      expect(p?.before).toBe((p?.from ?? 0) + 10);
-    }
-    const offer = questOfferFor(PIP_KEY, "user-a", day);
-    expect(offer?.title).toBe(`The ${offer?.params.from}s`);
+    expect(seen.size).toBeGreaterThan(1);
   });
 });

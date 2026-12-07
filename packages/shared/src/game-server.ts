@@ -68,7 +68,7 @@ import {
   xpBonusConfig,
 } from "./game-rules.js";
 import type { LoadoutState } from "./loadouts.js";
-import { QUEST_GIVERS, type QuestParams } from "./quests.js";
+import { dailyQuests, QUEST_GIVERS, type QuestParams } from "./quests.js";
 import {
   getTitle,
   inCatalogOrder,
@@ -245,12 +245,34 @@ async function firstReleasedBefore(
   return first;
 }
 
+/** Put today's quests in place for a player, if they aren't yet
+ * (quest_dailies, 00174): every giver's dailies, started by themselves. */
+export async function ensureDailies(
+  admin: SupabaseClient,
+  userId: string,
+): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  await admin.rpc("quest_dailies", {
+    p_user: userId,
+    p_quests: dailyQuests(userId, today).map((q) => ({
+      giver: q.giver,
+      questId: q.id,
+      title: q.title,
+      description: q.description,
+      kind: q.kind,
+      target: q.target,
+      params: q.params,
+    })),
+  });
+}
+
 /**
- * A new track started: move the user's quests along (00130, 00136). Call it
- * before the track goes into listen_log ("never heard them before" means no
- * row for the artist yet). Looks nothing up unless a quest needs it, and a
- * failed lookup just means this song didn't count. Returns the quests it
- * finished; a database without quests just finishes none.
+ * A new track started: move the user's quests along (00130, 00136, 00174),
+ * putting today's in place first. Call it before the track goes into
+ * listen_log ("never heard them before" means no row for the artist yet).
+ * Looks nothing up unless a quest needs it, and a failed lookup just means
+ * this song didn't count. Returns the quests it finished; a database without
+ * quests just finishes none.
  */
 export async function noteQuestTrack(
   admin: SupabaseClient,
@@ -258,6 +280,7 @@ export async function noteQuestTrack(
   track: { title: string; artist: string },
 ): Promise<FinishedQuest[]> {
   try {
+    await ensureDailies(admin, userId);
     const today = new Date().toISOString().slice(0, 10);
     const { data: active, error } = await admin
       .from("user_quests")
@@ -274,8 +297,13 @@ export async function noteQuestTrack(
       title: q.title,
     });
 
-    if (active.some((q) => q.kind === "songs" || q.kind === "artists")) {
-      const { data } = await admin.rpc("quest_note_listen", {
+    if (
+      active.some(
+        (q) =>
+          q.kind === "songs" || q.kind === "artists" || q.kind === "minutes",
+      )
+    ) {
+      const { data } = await admin.rpc("quest_note_progress", {
         p_user: userId,
         p_title: track.title,
         p_artist: track.artist,
