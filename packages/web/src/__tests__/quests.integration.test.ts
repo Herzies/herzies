@@ -10,6 +10,7 @@ import {
   getQuest,
   PIP_KEY,
   periodStart,
+  QUESTS,
   type QuestPeriod,
 } from "@herzies/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -386,5 +387,36 @@ describe("Pip's quests", () => {
     const old = (await board()).quests.filter((q) => ids.includes(q.id));
     expect(old.map((q) => q.status)).toEqual(["complete", "complete"]);
     for (const q of old) expect((await claim(q.id)).status).toBe(200);
+  });
+
+  it("show quests Pip no longer gives only while one waits to be turned in", async () => {
+    const retired = (questId: string, title: string, status: string) => ({
+      user_id: user.userId,
+      giver: PIP_KEY,
+      quest_id: questId,
+      period: "daily",
+      title,
+      kind: "artists",
+      day: today(),
+      target: 5,
+      progress: status === "active" ? 0 : 5,
+      status,
+    });
+    const { error } = await admin()
+      .from("user_quests")
+      .insert([
+        retired("pip_artists", "Five Artists", "claimed"),
+        retired("pip_oldie", "Before 1990", "active"),
+        retired("pip_new_artist", "Something New", "complete"),
+      ]);
+    expect(error).toBeNull();
+
+    const { quests } = await board();
+    const shown = quests.filter((q) => !QUESTS.some((d) => d.id === q.questId));
+    expect(shown.map((q) => [q.questId, q.status])).toEqual([
+      ["pip_new_artist", "complete"],
+    ]);
+    const body = await (await claim(shown[0].id)).json();
+    expect(body.reward.coins).toBe(200);
   });
 });
