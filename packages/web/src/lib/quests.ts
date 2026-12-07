@@ -1,12 +1,19 @@
-import { getQuest, QUEST_GIVERS, type QuestDef, QUESTS } from "@herzies/shared";
+import {
+  getQuest,
+  QUEST_GIVERS,
+  QUESTS,
+  type QuestDef,
+  type QuestPeriod,
+} from "@herzies/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { ensureDailies } from "@/lib/game-server";
+import { ensureQuests } from "@/lib/game-server";
 
 /** A quest you hold, as the Quests window and its giver show it. */
 export interface QuestRow {
   id: string;
   questId: string;
   giver: string;
+  period: QuestPeriod;
   giverName: string;
   title: string;
   description: string;
@@ -28,6 +35,7 @@ interface DbQuest {
   id: string;
   questId: string;
   giver: string;
+  period: QuestPeriod;
   title: string;
   description: string | null;
   progress: number;
@@ -36,14 +44,15 @@ interface DbQuest {
   day: string;
 }
 
-/** Your quests (quests_json, 00130): today's dailies, put in place first if
- * they aren't yet, and any finished one from an earlier day still to turn
- * in. Oldest day first, then in the order their giver lists them. */
+/** Your quests (quests_json, 00175): the current day's and week's, put in
+ * place first if they aren't yet, and any finished one from an earlier
+ * period still to turn in. Dailies, then weeklies; within each, oldest
+ * first, then in the order their giver lists them. */
 export async function loadQuestBoard(
   admin: SupabaseClient,
   userId: string,
 ): Promise<QuestBoard | null> {
-  await ensureDailies(admin, userId);
+  await ensureQuests(admin, userId);
   const { data, error } = await admin.rpc("quests_json", { p_user: userId });
   if (error || !Array.isArray(data)) return null;
   const order = (questId: string) => {
@@ -51,7 +60,10 @@ export async function loadQuestBoard(
     return i < 0 ? QUESTS.length : i;
   };
   const rows = (data as DbQuest[]).sort(
-    (a, b) => a.day.localeCompare(b.day) || order(a.questId) - order(b.questId),
+    (a, b) =>
+      Number(a.period === "weekly") - Number(b.period === "weekly") ||
+      a.day.localeCompare(b.day) ||
+      order(a.questId) - order(b.questId),
   );
 
   const quests: QuestRow[] = rows.map((r) => {
@@ -60,6 +72,7 @@ export async function loadQuestBoard(
       id: r.id,
       questId: r.questId,
       giver: r.giver,
+      period: r.period,
       giverName: QUEST_GIVERS[r.giver] ?? r.giver,
       title: r.title,
       description: r.description ?? def?.description ?? "",

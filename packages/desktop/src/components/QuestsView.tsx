@@ -1,6 +1,9 @@
+import type { QuestPeriod } from "@herzies/shared";
+import { useState } from "react";
 import { useQuestBoard } from "../lib/quests";
 import type { Quest } from "../tauri-bridge";
 import { List } from "./List";
+import { QuestPeriodTabs, QuestResetsIn } from "./QuestPeriodTabs";
 import { SegmentBar } from "./SegmentBar";
 import { View } from "./View";
 
@@ -38,33 +41,46 @@ function QuestRow({ quest }: { quest: Quest }) {
 }
 
 /**
- * The Quests window: today's dailies from folks in Town and how far along
- * each is. Finished ones wait here until you turn them in to whoever gave
- * them. Shares its board with the givers (lib/quests.ts).
+ * The Quests window: the dailies and weeklies from folks in Town, on two
+ * tabs, and how far along each is. Finished ones wait here until you turn
+ * them in to whoever gave them. Shares its board with the givers
+ * (lib/quests.ts).
  */
 export function QuestsView({ active }: { active: boolean }) {
   const board = useQuestBoard(active);
-  const open = (board?.quests ?? []).filter((q) => q.status !== "claimed");
+  const [period, setPeriod] = useState<QuestPeriod>("daily");
+  const all = board?.quests ?? [];
+  const shown = all.filter((q) => q.period === period);
+  const open = shown.filter((q) => q.status !== "claimed");
   // Finished first: they're waiting on you.
   open.sort(
     (a, b) => Number(b.status === "complete") - Number(a.status === "complete"),
   );
-  const doneToday = (board?.quests ?? []).filter((q) => q.status === "claimed");
+  const done = shown.filter((q) => q.status === "claimed");
 
   return (
     <View colour="cyan" childrenClassName="flex min-h-0 flex-col">
+      <QuestPeriodTabs
+        className="mb-2"
+        period={period}
+        onChange={setPeriod}
+        quests={all}
+      />
       <List contentStyle={{ padding: "8px 12px" }}>
         {!board ? (
           <div className="text-ui-sm text-text-dim">...</div>
         ) : (
           <>
             <section className="mb-4">
-              <h3 className="mb-1.5 text-[10px] tracking-wider text-text-dim uppercase">
-                Active
+              <h3 className="mb-1.5 flex justify-between text-[10px] tracking-wider text-text-dim uppercase">
+                <span>Active</span>
+                <QuestResetsIn period={period} />
               </h3>
               {open.length === 0 ? (
                 <div className="text-ui-sm text-text-dim">
-                  All done for today. New ones tomorrow.
+                  {period === "daily"
+                    ? "All done for today. New ones tomorrow."
+                    : "All done this week. New ones Monday."}
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
@@ -74,13 +90,13 @@ export function QuestsView({ active }: { active: boolean }) {
                 </div>
               )}
             </section>
-            {doneToday.length > 0 ? (
+            {done.length > 0 ? (
               <section className="mb-4">
                 <h3 className="mb-1.5 text-[10px] tracking-wider text-text-dim uppercase">
-                  Done today
+                  {period === "daily" ? "Done today" : "Done this week"}
                 </h3>
                 <div className="flex flex-col gap-1">
-                  {doneToday.map((q) => (
+                  {done.map((q) => (
                     <div
                       key={q.id}
                       className="flex justify-between gap-2 px-2.5 text-ui-sm text-text-dim"

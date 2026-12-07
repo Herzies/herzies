@@ -4,7 +4,8 @@ import {
   bankSlotsUsed,
   getQuest,
   normalizeEquipped,
-  QUESTS,
+  type QuestPeriod,
+  questCount,
 } from "@herzies/shared";
 import { NextResponse } from "next/server";
 import { authenticateRequest, isAuthError } from "@/lib/auth";
@@ -21,9 +22,9 @@ const REASONS: Record<string, { status: number; error: string }> = {
 /** Turn a finished quest in to its giver. The reward comes from the quest's
  * definition, never the client: XP lands on the next sync (pending_xp),
  * coins and items straight away. The turn-in that leaves all of the
- * giver's dailies for that day turned in brings their ALL_DONE_REWARD too.
- * Answers with the reward paid, the new coin total, the item state when
- * items came, and the fresh board. */
+ * giver's quests for that period (day or week) turned in brings their
+ * ALL_DONE_REWARD for it too. Answers with the reward paid, the new coin
+ * total, the item state when items came, and the fresh board. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);
   if (isAuthError(auth)) return auth;
@@ -39,7 +40,7 @@ export async function POST(request: Request) {
   const admin = createAdminClient();
   const { data: row } = await admin
     .from("user_quests")
-    .select("quest_id, giver")
+    .select("quest_id, giver, period")
     .eq("id", id)
     .eq("user_id", auth.userId)
     .maybeSingle();
@@ -48,7 +49,8 @@ export async function POST(request: Request) {
   }
   const reward = getQuest(row.quest_id as string)?.reward ?? { coins: 0 };
   const giver = row.giver as string;
-  const bonusShards = ALL_DONE_REWARD[giver]?.shards ?? 0;
+  const period = row.period as QuestPeriod;
+  const bonusShards = ALL_DONE_REWARD[giver]?.[period]?.shards ?? 0;
   const items = reward.items ?? [];
 
   // Same bank-space rule as Medea: copies past the bank's capacity would
@@ -82,7 +84,7 @@ export async function POST(request: Request) {
     p_items: items,
     p_shards: reward.shards ?? 0,
     p_all_done_shards: bonusShards,
-    p_daily_count: QUESTS.filter((q) => q.giver === giver).length,
+    p_set_count: questCount(giver, period),
   });
   if (error) {
     return NextResponse.json({ error: "Failed to turn in" }, { status: 500 });
