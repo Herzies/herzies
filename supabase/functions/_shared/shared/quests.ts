@@ -3,7 +3,6 @@
 // Run `pnpm vendor:shared` after changing the original.
 
 import { PIP_KEY, PIP_NAME } from "./pip.ts";
-import { getPipGenre, PIP_GENRES } from "./pip-genres.ts";
 
 // Quests: small tasks handed out by Town NPCs. Each giver offers one quest a
 // day (UTC), picked from their pool; you accept it from them, it completes on
@@ -14,16 +13,12 @@ import { getPipGenre, PIP_GENRES } from "./pip-genres.ts";
  * (noteQuestTrack in game-server.ts, from sync and the Spotify cron).
  * - `new_artist`: play an artist with no earlier row in your listen history
  *   (quest_note_artist).
- * - `genre`: play a song tagged with the genre in params.genre (the tags the
- *   app sent, else the artist's genres on Wikidata).
  * - `oldie`: play a song first released before params.before (MusicBrainz). */
-export type QuestKind = "new_artist" | "genre" | "oldie";
+export type QuestKind = "new_artist" | "oldie";
 
 /** What one copy of a quest is about, picked when it's offered and stored
  * on the row (user_quests.params). */
 export interface QuestParams {
-  /** `genre`: a PipGenre key. */
-  genre?: string;
   /** `oldie`: the song's first release year has to be below this. */
   before?: number;
 }
@@ -69,15 +64,6 @@ export const QUESTS: readonly QuestDef[] = [
     reward: PIP_REWARD,
   },
   {
-    id: "pip_genre",
-    giver: PIP_KEY,
-    title: "Never Heard of It",
-    description: "Listen to a song from a genre Pip hasn't found yet.",
-    kind: "genre",
-    target: 1,
-    reward: PIP_REWARD,
-  },
-  {
     id: "pip_oldie",
     giver: PIP_KEY,
     title: "Golden Oldie",
@@ -98,16 +84,12 @@ export function getQuest(id: string): QuestDef | undefined {
 }
 
 /** The quest a giver offers on a day (`YYYY-MM-DD`, UTC): one from their
- * pool, the same for everyone that day. Undefined for a giver with none.
- * `genres: false` (game_flags.genres off) leaves genre quests out. */
+ * pool, the same for everyone that day. Undefined for a giver with none. */
 export function dailyQuestFor(
   giver: string,
   day: string,
-  { genres = true }: { genres?: boolean } = {},
 ): QuestDef | undefined {
-  const pool = QUESTS.filter(
-    (q) => q.giver === giver && (genres || q.kind !== "genre"),
-  );
+  const pool = QUESTS.filter((q) => q.giver === giver);
   if (pool.length === 0) return undefined;
   return pool[hash(`${giver}:${day}`) % pool.length];
 }
@@ -133,34 +115,17 @@ export const OLDIE_YEARS: readonly number[] = Array.from(
 
 /**
  * What a giver offers one player on a day: today's quest (dailyQuestFor),
- * and for the kinds that need one, its genre or year. Seeded by player and
- * day, so the offer reads the same until it's taken, and the server picks
- * the same one when it is. `foundGenres`: genre keys Pip has already asked this
- * player for, never offered again (while any are left). `genres`: as
- * dailyQuestFor.
+ * and for an oldie, its year. Seeded by player and day, so the offer reads
+ * the same until it's taken, and the server picks the same one when it is.
  */
 export function questOfferFor(
   giver: string,
   userId: string,
   day: string,
-  foundGenres: readonly string[] = [],
-  options: { genres?: boolean } = {},
 ): QuestOffer | undefined {
-  const def = dailyQuestFor(giver, day, options);
+  const def = dailyQuestFor(giver, day);
   if (!def) return undefined;
   const seed = hash(`${userId}:${giver}:${day}`);
-  if (def.kind === "genre") {
-    const found = new Set(foundGenres);
-    const fresh = PIP_GENRES.filter((g) => !found.has(g.key));
-    const pool = fresh.length > 0 ? fresh : PIP_GENRES;
-    const genre = pool[seed % pool.length];
-    return {
-      ...def,
-      title: `Never Heard of ${genre.name}`,
-      description: `Listen to a ${genre.name} song. Pip's never found one.`,
-      params: { genre: genre.key },
-    };
-  }
   if (def.kind === "oldie") {
     const before = OLDIE_YEARS[seed % OLDIE_YEARS.length];
     return {
@@ -171,9 +136,4 @@ export function questOfferFor(
     };
   }
   return { ...def, params: {} };
-}
-
-/** The genre a genre quest's params name, if it's one Pip knows. */
-export function questGenre(params: QuestParams | null | undefined) {
-  return params?.genre ? getPipGenre(params.genre) : undefined;
 }

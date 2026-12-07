@@ -7,7 +7,6 @@ import {
   questOfferFor,
 } from "@herzies/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { genresEnabled } from "@/lib/game-server";
 
 /** A quest you hold, as the Quests window and its giver show it. */
 export interface QuestRow {
@@ -86,28 +85,10 @@ export async function loadQuestBoard(
           r.giver === giver && (r.day === today || r.status === "complete"),
       ),
   );
-  const genres = open.length > 0 && (await genresEnabled(admin));
-  const found = genres ? await foundGenres(admin, userId) : [];
   for (const giver of Object.keys(QUEST_GIVERS)) {
     offers[giver] = open.includes(giver)
-      ? (questOfferFor(giver, userId, today, found, { genres }) ?? null)
+      ? (questOfferFor(giver, userId, today) ?? null)
       : null;
   }
   return { quests, offers };
-}
-
-/** Genres Pip has already asked this player for: every genre quest they
- * took, finished or not. He comes up with a new one each time. */
-export async function foundGenres(
-  admin: SupabaseClient,
-  userId: string,
-): Promise<string[]> {
-  const { data } = await admin
-    .from("user_quests")
-    .select("params")
-    .eq("user_id", userId)
-    .eq("kind", "genre");
-  return (data ?? [])
-    .map((r) => (r.params as QuestParams | null)?.genre)
-    .filter((g): g is string => typeof g === "string");
 }
