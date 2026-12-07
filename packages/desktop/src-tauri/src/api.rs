@@ -1071,19 +1071,9 @@ pub async fn api_fetch_tower_guard(client: &Client) -> Result<serde_json::Value,
     api_get(client, "/npc/tower-guard").await
 }
 
-/// Your quests and what each quest giver offers today.
+/// Your quests: today's dailies, and finished ones still to turn in.
 pub async fn api_fetch_quests(client: &Client) -> Result<serde_json::Value, String> {
     api_get(client, "/quests").await
-}
-
-/// Takes today's quest from a giver (an NPC key).
-pub async fn api_accept_quest(client: &Client, giver: &str) -> Result<serde_json::Value, String> {
-    api_buy(
-        client,
-        "/quests/accept",
-        serde_json::json!({ "giver": giver }),
-    )
-    .await
 }
 
 /// Turns a finished quest in to its giver for the reward.

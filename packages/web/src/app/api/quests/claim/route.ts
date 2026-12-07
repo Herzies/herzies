@@ -1,8 +1,10 @@
 import {
+  ALL_DONE_REWARD,
   bankCapacity,
   bankSlotsUsed,
   getQuest,
   normalizeEquipped,
+  QUESTS,
 } from "@herzies/shared";
 import { NextResponse } from "next/server";
 import { authenticateRequest, isAuthError } from "@/lib/auth";
@@ -18,8 +20,10 @@ const REASONS: Record<string, { status: number; error: string }> = {
 
 /** Turn a finished quest in to its giver. The reward comes from the quest's
  * definition, never the client: XP lands on the next sync (pending_xp),
- * coins and items straight away. Answers with the new coin total, the item
- * state when items came, and the fresh board. */
+ * coins and items straight away. The turn-in that leaves all of the
+ * giver's dailies for that day turned in brings their ALL_DONE_REWARD too.
+ * Answers with the reward paid, the new coin total, the item state when
+ * items came, and the fresh board. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);
   if (isAuthError(auth)) return auth;
@@ -35,7 +39,7 @@ export async function POST(request: Request) {
   const admin = createAdminClient();
   const { data: row } = await admin
     .from("user_quests")
-    .select("quest_id")
+    .select("quest_id, giver")
     .eq("id", id)
     .eq("user_id", auth.userId)
     .maybeSingle();
@@ -43,6 +47,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Quest not found" }, { status: 404 });
   }
   const reward = getQuest(row.quest_id as string)?.reward ?? { coins: 0 };
+  const giver = row.giver as string;
+  const bonusShards = ALL_DONE_REWARD[giver]?.shards ?? 0;
   const items = reward.items ?? [];
 
   // Same bank-space rule as Medea: copies past the bank's capacity would
@@ -75,6 +81,8 @@ export async function POST(request: Request) {
     p_coins: reward.coins,
     p_items: items,
     p_shards: reward.shards ?? 0,
+    p_all_done_shards: bonusShards,
+    p_daily_count: QUESTS.filter((q) => q.giver === giver).length,
   });
   if (error) {
     return NextResponse.json({ error: "Failed to turn in" }, { status: 500 });
@@ -83,6 +91,7 @@ export async function POST(request: Request) {
     ok: boolean;
     reason?: string;
     newCurrency?: number;
+    allDone?: boolean;
     state?: ItemState;
   } | null;
   if (!result?.ok) {
@@ -94,9 +103,11 @@ export async function POST(request: Request) {
   }
 
   const board = await loadQuestBoard(admin, auth.userId);
+  const shards = (reward.shards ?? 0) + (result.allDone ? bonusShards : 0);
   return NextResponse.json({
     ok: true,
-    reward,
+    reward: { ...reward, ...(shards > 0 ? { shards } : {}) },
+    allDone: result.allDone === true,
     newCurrency: result.newCurrency,
     ...(result.state ? itemResponse(result.state) : {}),
     board,

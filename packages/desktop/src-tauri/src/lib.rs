@@ -986,12 +986,6 @@ async fn fetch_quests() -> Result<serde_json::Value, String> {
     api::api_fetch_quests(&client).await
 }
 
-#[tauri::command]
-async fn accept_quest(giver: String) -> Result<serde_json::Value, String> {
-    let client = api::http();
-    api::api_accept_quest(&client, &giver).await
-}
-
 /// Turning a quest in pays coins now (XP on the next sync).
 #[tauri::command]
 async fn claim_quest(
@@ -3268,7 +3262,6 @@ pub fn run() {
             claim_tower_reward,
             reset_tower_climb,
             fetch_quests,
-            accept_quest,
             claim_quest,
             attune_crystal,
             upgrade_crystal,
