@@ -46,8 +46,10 @@ interface DbQuest {
 
 /** Your quests (quests_json, 00175): the current day's and week's, put in
  * place first if they aren't yet, and any finished one from an earlier
- * period still to turn in. Dailies, then weeklies; within each, oldest
- * first, then in the order their giver lists them. */
+ * period still to turn in. Quests no longer handed out (getQuest's retired
+ * ones, the old genre quest) show only while finished and waiting to be
+ * turned in. Dailies, then weeklies; within each, oldest first, then in
+ * the order their giver lists them. */
 export async function loadQuestBoard(
   admin: SupabaseClient,
   userId: string,
@@ -59,12 +61,14 @@ export async function loadQuestBoard(
     const i = QUESTS.findIndex((q) => q.id === questId);
     return i < 0 ? QUESTS.length : i;
   };
-  const rows = (data as DbQuest[]).sort(
-    (a, b) =>
-      Number(a.period === "weekly") - Number(b.period === "weekly") ||
-      a.day.localeCompare(b.day) ||
-      order(a.questId) - order(b.questId),
-  );
+  const rows = (data as DbQuest[])
+    .filter((r) => r.status === "complete" || order(r.questId) < QUESTS.length)
+    .sort(
+      (a, b) =>
+        Number(a.period === "weekly") - Number(b.period === "weekly") ||
+        a.day.localeCompare(b.day) ||
+        order(a.questId) - order(b.questId),
+    );
 
   const quests: QuestRow[] = rows.map((r) => {
     const def = getQuest(r.questId);
