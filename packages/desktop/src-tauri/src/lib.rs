@@ -2375,6 +2375,16 @@ async fn flush_before_relaunch(app: AppHandle) {
     flush_pending_sync(&app).await;
 }
 
+/// A notification as one line of the activity log: "Title: body", or
+/// "Title! body" when the title already ends a sentence.
+fn activity_line(title: &str, body: &str) -> String {
+    if title.ends_with(['!', '?', '.']) {
+        format!("{} {}", title, body)
+    } else {
+        format!("{}: {}", title, body)
+    }
+}
+
 fn send_notification(app: &AppHandle, title: &str, body: &str, deep_link: Option<&str>) {
     // Store deep link so RunEvent::Reopen (notification click) and on_focus
     // (tray re-open) can deliver it once the user surfaces the window.
@@ -2680,7 +2690,7 @@ async fn events_watch_loop(app: AppHandle) {
                     if mins == 1 { "minute" } else { "minutes" }
                 );
                 send_notification(&app, &title, &body, Some("events"));
-                let _ = app.emit("activity", format!("{}: {}", title, body));
+                let _ = app.emit("activity", activity_line(&title, &body));
                 continue;
             }
             let fallback_body = if event.event_type == "song_hunt" {
@@ -2703,7 +2713,7 @@ async fn events_watch_loop(app: AppHandle) {
                     .unwrap_or(fallback_body)
             };
             send_notification(&app, &title, body, Some("events"));
-            let _ = app.emit("activity", format!("{}: {}", title, body));
+            let _ = app.emit("activity", activity_line(&title, body));
         }
 
         // Forget events that have ended so the set stays bounded (and a future
@@ -3072,7 +3082,7 @@ async fn sync_tick_with(
             let title = "Your resonance is full";
             let body = "Attune at the Crystal in Town to collect it. Past full, it only charges at a quarter speed.";
             send_notification(app, title, body, None);
-            let _ = app.emit("activity", format!("{}: {}", title, body));
+            let _ = app.emit("activity", activity_line(title, body));
         }
 
         // Show server-sent notifications (item drops, etc.)
@@ -3081,7 +3091,7 @@ async fn sync_tick_with(
                 let _ = app.emit("activity", &notif.message);
             } else {
                 send_notification(app, &notif.title, &notif.message, notif.item_id.as_deref());
-                let _ = app.emit("activity", format!("{}: {}", notif.title, notif.message));
+                let _ = app.emit("activity", activity_line(&notif.title, &notif.message));
             }
         }
 
