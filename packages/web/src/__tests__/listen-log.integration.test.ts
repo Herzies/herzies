@@ -268,3 +268,41 @@ describe("Herzies column privacy", () => {
     expect(error).not.toBeNull();
   });
 });
+
+describe("Genres switch (game_flags.genres, 00173)", () => {
+  it("logs no genre and adds no genre minutes while it's off", async () => {
+    const admin = getAdminClient();
+    await admin.from("game_flags").upsert({ id: "genres", enabled: false });
+    const minutes = async () => {
+      const { data } = await admin
+        .from("herzies")
+        .select("genre_minutes")
+        .eq("user_id", user.userId)
+        .single();
+      return (data?.genre_minutes ?? {}) as Record<string, number>;
+    };
+    const before = await minutes();
+    // Billable, so with genres on this listen would add rock minutes.
+    const tenMinAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    await admin
+      .from("herzies")
+      .update({ last_synced_at: tenMinAgo, last_billed_at: tenMinAgo })
+      .eq("user_id", user.userId);
+
+    const res = await syncRoute(
+      authenticatedRequest("/sync", user.accessToken, {
+        nowPlaying: { title: "Genreless", artist: "Testband Switch" },
+        minutesListened: 1,
+        genres: ["rock"],
+      }),
+    );
+    expect(res.status).toBe(200);
+
+    const logged = (await getListenLog(user.userId)).find(
+      (l) => l.track_name === "Genreless",
+    );
+    expect(logged).toBeDefined();
+    expect(logged?.genre).toBeNull();
+    expect(await minutes()).toEqual(before);
+  });
+});

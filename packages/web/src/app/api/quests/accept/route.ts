@@ -1,8 +1,7 @@
 import { QUEST_GIVERS, questOfferFor } from "@herzies/shared";
 import { NextResponse } from "next/server";
 import { authenticateRequest, isAuthError } from "@/lib/auth";
-import { genresEnabled } from "@/lib/game-server";
-import { foundGenres, loadQuestBoard, questDay } from "@/lib/quests";
+import { loadQuestBoard, questDay } from "@/lib/quests";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 const REASONS: Record<string, { status: number; error: string }> = {
@@ -13,7 +12,7 @@ const REASONS: Record<string, { status: number; error: string }> = {
   },
 };
 
-/** Take today's quest from a giver. The giver picks it, and its genre or
+/** Take today's quest from a giver. The giver picks it, and an oldie's
  * year (questOfferFor, the same as the board offered): the client only says
  * who it's talking to. Answers with the fresh board. */
 export async function POST(request: Request) {
@@ -28,14 +27,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unknown quest giver" }, { status: 400 });
   }
   const admin = createAdminClient();
-  const genres = await genresEnabled(admin);
-  const quest = questOfferFor(
-    giver,
-    auth.userId,
-    questDay(),
-    genres ? await foundGenres(admin, auth.userId) : [],
-    { genres },
-  );
+  const quest = questOfferFor(giver, auth.userId, questDay());
   if (!quest) {
     return NextResponse.json({ error: "No quest today" }, { status: 404 });
   }

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.0-beta.79",
+    "highlights": [
+      "youtube and browser listens count again",
+      "album art for songs your player doesn't show art for",
+      "pip's genre quests are gone for now",
+      "smaller tray icon",
+      "bug fixes, UI improvements++"
+    ]
+  },
+  {
     "version": "0.1.0-beta.78",
     "highlights": [
       "christmas is just around the corner!!",
