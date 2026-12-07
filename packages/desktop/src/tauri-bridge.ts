@@ -22,6 +22,7 @@ import type {
   PendingDrop,
   PendingFriendRequest,
   PremiumItem,
+  QuestPeriod,
   StatPoints,
   StoreProduct,
   TitlesState,
@@ -222,6 +223,8 @@ export type Quest = {
   id: string;
   questId: string;
   giver: string;
+  /** A daily or a weekly; `day` is the day its period began. */
+  period: QuestPeriod;
   giverName: string;
   title: string;
   description: string;
@@ -232,8 +235,8 @@ export type Quest = {
   reward: QuestReward | null;
 };
 
-/** Your quests: every giver's dailies for today, and any finished one from
- * an earlier day still to turn in. */
+/** Your quests: every giver's dailies for today and weeklies for this week,
+ * and any finished one from an earlier period still to turn in. */
 export type QuestBoard = {
   quests: Quest[];
 };

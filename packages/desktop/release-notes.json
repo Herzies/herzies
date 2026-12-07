@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.1.0-beta.80",
+    "highlights": [
+      "pip now has five dailies every day: something new, ten songs, five artists, a song from a decade, and half an hour of listening",
+      "turn in each one for coins and star candy, and all five for a crystal shard",
+      "bug fixes, UI improvements++"
+    ]
+  },
+  {
     "version": "0.1.0-beta.79",
     "highlights": [
       "youtube and browser listens count again",

@@ -9,6 +9,8 @@ import {
   PIP_SEED,
   PIP_STAGE,
   QUESTS,
+  type QuestPeriod,
+  questCount,
   SpeechBubble,
   useChatter,
 } from "@herzies/shared";
@@ -24,6 +26,7 @@ import {
   type QuestReward,
 } from "../tauri-bridge";
 import { Coin } from "./Coin";
+import { QuestPeriodTabs, QuestResetsIn } from "./QuestPeriodTabs";
 import { SegmentBar } from "./SegmentBar";
 
 /** Who a quest giver is, how they look and what they say in each state. */
@@ -38,7 +41,7 @@ export interface QuestGiver {
     active: string[];
     /** One's done: turn it in. */
     done: string[];
-    /** All turned in for today. */
+    /** All turned in, dailies and weeklies. */
     rest: string[];
   };
 }
@@ -55,7 +58,7 @@ export const PIP: QuestGiver = {
     active: [
       "I'm trying to learn everything about music. Everything!",
       "I've got challenges for you. I'm doing them too, so no cheating.",
-      "Bet you can't find something new today. I can. Probably.",
+      "Bet you can't find something new this week. I can. Probably.",
       "Grandpa says songs were better in the old days. Is that true?",
       "Keep listening! It counts when your next song starts.",
       "My headphones are a bit big. I'll grow into them.",
@@ -89,7 +92,7 @@ function rewardItems(reward: QuestReward | null | undefined): string[] {
 
 /** One of the giver's quests: what it asks, how far along it is, and its
  * turn-in when it's done. */
-function DailyRow({
+function QuestRow({
   quest,
   busy,
   onTurnIn,
@@ -138,9 +141,10 @@ function DailyRow({
 }
 
 /**
- * A quest giver in Town: their dailies, started by themselves every day,
- * each with how far along it is and a turn-in once it's done, plus any
- * finished one from an earlier day. `board` is null while it loads.
+ * A quest giver in Town: their dailies and weeklies on two tabs, started by
+ * themselves each day and each week, each with how far along it is and a
+ * turn-in once it's done, plus any finished one from an earlier period.
+ * `board` is null while it loads.
  */
 export function QuestGiverPanel({
   giver,
@@ -155,6 +159,7 @@ export function QuestGiverPanel({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [period, setPeriod] = useState<QuestPeriod>("daily");
 
   const mine = (board?.quests ?? []).filter((q) => q.giver === giver.key);
   const state = mine.some((q) => q.status === "complete")
@@ -165,11 +170,14 @@ export function QuestGiverPanel({
   const { line, typed, advance } = useChatter(giver.lines[state], !paused);
   const { stage: onStage } = useHerzieStage();
 
-  const dailies = QUESTS.filter((q) => q.giver === giver.key).length;
-  const today = mine.filter((q) => q.day === mine.at(-1)?.day);
-  const claimedToday = today.filter((q) => q.status === "claimed").length;
-  const bonus = ALL_DONE_REWARD[giver.key];
-  const reward = mine.find((q) => q.reward)?.reward ?? null;
+  const shown = mine.filter((q) => q.period === period);
+  const count = questCount(giver.key, period);
+  const current = shown.filter((q) => q.day === shown.at(-1)?.day);
+  const claimed = current.filter((q) => q.status === "claimed").length;
+  const bonus = ALL_DONE_REWARD[giver.key]?.[period];
+  const reward =
+    QUESTS.find((q) => q.giver === giver.key && q.period === period)?.reward ??
+    null;
 
   const turnIn = async (quest: Quest) => {
     setError(null);
@@ -227,23 +235,33 @@ export function QuestGiverPanel({
         <SpeechBubble line={line} typed={typed} />
       </div>
 
-      <div className="mt-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+      <QuestPeriodTabs
+        className="mt-2"
+        period={period}
+        onChange={setPeriod}
+        quests={mine}
+        colour="green"
+      />
+
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
         {!board ? (
           <div className="text-[10px] text-text-dim">...</div>
-        ) : mine.length === 0 ? (
+        ) : shown.length === 0 ? (
           <div className="text-[10px] text-text-dim">
-            No quests today. Come back tomorrow.
+            {period === "daily"
+              ? "No quests today. Come back tomorrow."
+              : "No quests this week. Come back Monday."}
           </div>
         ) : (
           <>
             <div className="flex items-baseline justify-between text-[10px] uppercase tracking-wider text-text-dim">
-              <span>Dailies</span>
+              <QuestResetsIn period={period} />
               <span>
-                {claimedToday}/{dailies} turned in
+                {claimed}/{count} turned in
               </span>
             </div>
-            {mine.map((quest) => (
-              <DailyRow
+            {shown.map((quest) => (
+              <QuestRow
                 key={quest.id}
                 quest={quest}
                 busy={busy}
@@ -261,7 +279,7 @@ export function QuestGiverPanel({
               ) : null}
               {bonus ? (
                 <span>
-                  All {dailies}: {rewardItems(bonus).join(", ")}
+                  All {count}: {rewardItems(bonus).join(", ")}
                 </span>
               ) : null}
             </div>

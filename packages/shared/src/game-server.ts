@@ -68,7 +68,13 @@ import {
   xpBonusConfig,
 } from "./game-rules.js";
 import type { LoadoutState } from "./loadouts.js";
-import { dailyQuests, QUEST_GIVERS, type QuestParams } from "./quests.js";
+import {
+  periodStart,
+  QUEST_GIVERS,
+  type QuestParams,
+  type QuestPeriod,
+  questsFor,
+} from "./quests.js";
 import {
   getTitle,
   inCatalogOrder,
@@ -245,18 +251,19 @@ async function firstReleasedBefore(
   return first;
 }
 
-/** Put today's quests in place for a player, if they aren't yet
- * (quest_dailies, 00174): every giver's dailies, started by themselves. */
-export async function ensureDailies(
+/** Put the current day's and week's quests in place for a player, if they
+ * aren't yet (quest_dailies, 00175): every giver's, started by themselves. */
+export async function ensureQuests(
   admin: SupabaseClient,
   userId: string,
 ): Promise<void> {
   const today = new Date().toISOString().slice(0, 10);
   await admin.rpc("quest_dailies", {
     p_user: userId,
-    p_quests: dailyQuests(userId, today).map((q) => ({
+    p_quests: questsFor(userId, today).map((q) => ({
       giver: q.giver,
       questId: q.id,
+      period: q.period,
       title: q.title,
       description: q.description,
       kind: q.kind,
@@ -267,9 +274,10 @@ export async function ensureDailies(
 }
 
 /**
- * A new track started: move the user's quests along (00130, 00136, 00174),
- * putting today's in place first. Call it before the track goes into
- * listen_log ("never heard them before" means no row for the artist yet).
+ * A new track started: move the user's quests along (00130, 00136, 00174,
+ * 00175), putting the current ones in place first. Call it before the track
+ * goes into listen_log ("never heard them before" means no row for the
+ * artist yet).
  * Looks nothing up unless a quest needs it, and a failed lookup just means
  * this song didn't count. Returns the quests it finished; a database without
  * quests just finishes none.
@@ -280,15 +288,19 @@ export async function noteQuestTrack(
   track: { title: string; artist: string },
 ): Promise<FinishedQuest[]> {
   try {
-    await ensureDailies(admin, userId);
+    await ensureQuests(admin, userId);
     const today = new Date().toISOString().slice(0, 10);
-    const { data: active, error } = await admin
+    const { data: rows, error } = await admin
       .from("user_quests")
-      .select("id, kind, params")
+      .select("id, kind, params, period, day")
       .eq("user_id", userId)
       .eq("status", "active")
-      .eq("day", today);
-    if (error || !active || active.length === 0) return [];
+      .gte("day", periodStart("weekly", today));
+    // Only the running period's: a daily from earlier this week has lapsed.
+    const active = (rows ?? []).filter(
+      (q) => q.day === periodStart(q.period as QuestPeriod, today),
+    );
+    if (error || active.length === 0) return [];
     const finished: FinishedQuest[] = [];
     const named = (q: { id: string; giver: string; title: string }) => ({
       id: q.id,

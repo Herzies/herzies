@@ -1,11 +1,17 @@
 /**
- * Integration tests for quests (00130, 00174): Pip's dailies are all out
- * every day, started by themselves, move as you listen, and each pays once
- * when turned in; the last of a day's turn-ins brings a Crystal Shard.
+ * Integration tests for quests (00130, 00174, 00175): Pip's dailies and
+ * weeklies are all out every day and week, started by themselves, move as
+ * you listen, and each pays once when turned in; the last of a period's
+ * turn-ins brings Crystal Shards.
  *
  * Requires: `npx supabase start`
  */
-import { PIP_KEY } from "@herzies/shared";
+import {
+  getQuest,
+  PIP_KEY,
+  periodStart,
+  type QuestPeriod,
+} from "@herzies/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { POST as claimRoute } from "@/app/api/quests/claim/route";
 import { GET as boardRoute } from "@/app/api/quests/route";
@@ -35,6 +41,7 @@ afterAll(async () => {
 interface Row {
   id: string;
   questId: string;
+  period: QuestPeriod;
   title: string;
   progress: number;
   target: number;
@@ -50,9 +57,15 @@ async function board(): Promise<{ quests: Row[] }> {
   return res.json();
 }
 
+const today = () => new Date().toISOString().slice(0, 10);
+
+/** The day the running period of a quest began: today, or this Monday. */
+const dayOf = (questId: string) =>
+  periodStart(getQuest(questId)?.period ?? "daily", today());
+
 async function quest(questId: string): Promise<Row> {
   const q = (await board()).quests.find(
-    (r) => r.questId === questId && r.day === today(),
+    (r) => r.questId === questId && r.day === dayOf(questId),
   );
   if (!q) throw new Error(`no ${questId}`);
   return q;
@@ -64,9 +77,7 @@ async function claim(id: string) {
   );
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
-
-/** Today's quest, made quicker to finish for a test. */
+/** The current quest, made quicker to finish for a test. */
 async function retarget(questId: string, target: number) {
   await board();
   await admin()
@@ -74,13 +85,18 @@ async function retarget(questId: string, target: number) {
     .update({ target })
     .eq("user_id", user.userId)
     .eq("quest_id", questId)
-    .eq("day", today());
+    .eq("day", dayOf(questId));
 }
 
-async function heard(artist: string, track = "Old Song") {
+async function heard(artist: string, track = "Old Song", at?: Date) {
   const { error } = await admin()
     .from("listen_log")
-    .insert({ user_id: user.userId, track_name: track, artist_name: artist });
+    .insert({
+      user_id: user.userId,
+      track_name: track,
+      artist_name: artist,
+      ...(at ? { listened_at: at.toISOString() } : {}),
+    });
   if (error) throw new Error(error.message);
 }
 
@@ -112,17 +128,34 @@ const finished = (res: {
     .filter((n) => n.title === "Quest complete")
     .map((n) => n.message);
 
-describe("Pip's dailies", () => {
-  it("are all out every day, once", async () => {
+describe("Pip's quests", () => {
+  it("are all out every day and week, once", async () => {
     const first = await board();
     expect(
-      first.quests.map((q) => [q.questId, q.target, q.status, q.progress]),
+      first.quests.map((q) => [
+        q.questId,
+        q.period,
+        q.day,
+        q.target,
+        q.status,
+        q.progress,
+      ]),
     ).toEqual([
-      ["pip_new_artist", 1, "active", 0],
-      ["pip_songs", 10, "active", 0],
-      ["pip_artists", 5, "active", 0],
-      ["pip_oldie", 1, "active", 0],
-      ["pip_minutes", 30, "active", 0],
+      ["pip_minutes", "daily", today(), 30, "active", 0],
+      ["pip_songs", "daily", today(), 10, "active", 0],
+      ...[
+        ["pip_weekly_new_artists", 3],
+        ["pip_weekly_artists", 25],
+        ["pip_weekly_minutes", 300],
+        ["pip_weekly_oldie", 1],
+      ].map(([id, target]) => [
+        id,
+        "weekly",
+        periodStart("weekly", today()),
+        target,
+        "active",
+        0,
+      ]),
     ]);
     expect((await board()).quests.map((q) => q.id)).toEqual(
       first.quests.map((q) => q.id),
@@ -132,16 +165,22 @@ describe("Pip's dailies", () => {
   it("don't count an artist you've heard as new, even credited differently", async () => {
     await heard("Daft Punk feat. Pharrell Williams");
     await play("One More Time (Remastered)", "Daft Punk");
-    expect((await quest("pip_new_artist")).progress).toBe(0);
+    expect((await quest("pip_weekly_new_artists")).progress).toBe(0);
+
+    // A new one counts once, however often it's played.
+    await play("Windowlicker", "Aphex Twin");
+    await play("Avril 14th", "Aphex Twin");
+    expect((await quest("pip_weekly_new_artists")).progress).toBe(1);
   });
 
-  it("finish on a new artist, and pay once on turn-in", async () => {
+  it("finish on new artists, and pay once on turn-in", async () => {
+    await retarget("pip_weekly_new_artists", 1);
     await heard("Queen");
     const res = await play("Windowlicker", "Aphex Twin");
     expect(finished(res).join()).toContain('"Something New"');
     expect(finished(res).join()).toContain("Pip");
 
-    const q = await quest("pip_new_artist");
+    const q = await quest("pip_weekly_new_artists");
     expect(q).toMatchObject({ progress: 1, status: "complete" });
 
     const { data: before } = await admin()
@@ -153,26 +192,26 @@ describe("Pip's dailies", () => {
     expect(res2.status).toBe(200);
     const body = await res2.json();
     expect(body.reward).toEqual({
-      coins: 200,
-      items: [{ itemId: "star-candy", quantity: 1 }],
+      coins: 750,
+      items: [{ itemId: "star-candy", quantity: 3 }],
     });
     expect(body.allDone).toBe(false);
     expect(
       body.units.filter((u: { itemId: string }) => u.itemId === "star-candy"),
-    ).toHaveLength(1);
+    ).toHaveLength(3);
 
     const { data: after } = await admin()
       .from("herzies")
       .select("currency, pending_xp, crystal_shards")
       .eq("user_id", user.userId)
       .single();
-    expect(after?.currency).toBe((before?.currency ?? 0) + 200);
-    // No shard until all five are in; quests pay no XP.
+    expect(after?.currency).toBe((before?.currency ?? 0) + 750);
+    // No shard until the week's set is in; quests pay no XP.
     expect(after?.crystal_shards).toBe(before?.crystal_shards);
     expect(Number(after?.pending_xp)).toBe(Number(before?.pending_xp));
 
     expect((await claim(q.id)).status).toBe(409);
-    expect((await quest("pip_new_artist")).status).toBe("claimed");
+    expect((await quest("pip_weekly_new_artists")).status).toBe("claimed");
   });
 
   it("won't turn in one that isn't finished", async () => {
@@ -194,20 +233,25 @@ describe("Pip's dailies", () => {
     });
   });
 
-  it("count different artists today, a feature credit as its lead", async () => {
-    await retarget("pip_artists", 2);
+  it("count different artists this week, a feature credit as its lead", async () => {
+    await retarget("pip_weekly_artists", 2);
+    // Last week's don't count.
+    const lastWeek = new Date(
+      `${periodStart("weekly", today())}T00:00:00Z`,
+    ).getTime();
+    await heard("Band Zero", "Old Song", new Date(lastWeek - 3_600_000));
     await play("One", "Band One");
     await play("Two", "Band One feat. Someone");
-    expect((await quest("pip_artists")).progress).toBe(1);
+    expect((await quest("pip_weekly_artists")).progress).toBe(1);
 
     await play("Three", "Band Two");
-    expect(await quest("pip_artists")).toMatchObject({
+    expect(await quest("pip_weekly_artists")).toMatchObject({
       progress: 2,
       status: "complete",
     });
   });
 
-  it("count listened minutes from when the day's quests began", async () => {
+  it("count listened minutes from when the day's and week's quests began", async () => {
     await board();
     const { data: h } = await admin()
       .from("herzies")
@@ -222,6 +266,7 @@ describe("Pip's dailies", () => {
       .eq("user_id", user.userId);
     await play("Long One", "Band One");
     expect((await quest("pip_minutes")).progress).toBe(12);
+    expect((await quest("pip_weekly_minutes")).progress).toBe(12);
 
     await admin()
       .from("herzies")
@@ -235,70 +280,111 @@ describe("Pip's dailies", () => {
       progress: 30,
       status: "complete",
     });
+    expect((await quest("pip_weekly_minutes")).progress).toBe(31);
   });
 
-  it("pay a Crystal Shard with the last of the day's turn-ins", async () => {
-    const { quests } = await board();
-    await admin()
-      .from("user_quests")
-      .update({ status: "complete", progress: 1, target: 1 })
-      .eq("user_id", user.userId)
-      .eq("day", today());
-    const shards = async () => {
-      const { data } = await admin()
-        .from("herzies")
-        .select("crystal_shards")
+  for (const [period, bonus] of [
+    ["daily", 1],
+    ["weekly", 2],
+  ] as const) {
+    it(`pay ${bonus} Crystal Shard(s) with the last of the ${period} set's turn-ins`, async () => {
+      const { quests } = await board();
+      const set = quests.filter((q) => q.period === period);
+      await admin()
+        .from("user_quests")
+        .update({ status: "complete", progress: 1, target: 1 })
         .eq("user_id", user.userId)
-        .single();
-      return Number(data?.crystal_shards ?? 0);
-    };
-    const start = await shards();
+        .eq("period", period)
+        .eq("day", periodStart(period, today()));
+      const shards = async () => {
+        const { data } = await admin()
+          .from("herzies")
+          .select("crystal_shards")
+          .eq("user_id", user.userId)
+          .single();
+        return Number(data?.crystal_shards ?? 0);
+      };
+      const start = await shards();
 
-    for (const q of quests.slice(0, -1)) {
-      const body = await (await claim(q.id)).json();
-      expect(body.allDone).toBe(false);
-    }
-    expect(await shards()).toBe(start);
+      // The other set is untouched, and doesn't hold this one's bonus up.
+      for (const q of set.slice(0, -1)) {
+        const body = await (await claim(q.id)).json();
+        expect(body.allDone).toBe(false);
+      }
+      expect(await shards()).toBe(start);
 
-    const last = await (await claim(quests[quests.length - 1].id)).json();
-    expect(last.allDone).toBe(true);
-    expect(last.reward.shards).toBe(1);
-    expect(await shards()).toBe(start + 1);
-  });
+      const last = await (await claim(set[set.length - 1].id)).json();
+      expect(last.allDone).toBe(true);
+      expect(last.reward.shards).toBe(bonus);
+      expect(await shards()).toBe(start + bonus);
+    });
+  }
 
-  it("let yesterday's unfinished one lapse, but keep a finished one", async () => {
+  it("let an earlier period's unfinished ones lapse, but keep a finished one", async () => {
     const yesterday = new Date(Date.now() - 86_400_000)
       .toISOString()
       .slice(0, 10);
-    await admin().from("user_quests").insert({
-      user_id: user.userId,
-      giver: PIP_KEY,
-      quest_id: "pip_new_artist",
-      title: "Something New",
-      kind: "new_artist",
-      day: yesterday,
-      target: 1,
-    });
-
-    // Lapsed: not shown, and a new artist moves only today's.
-    await play("Teardrop", "Massive Attack");
-    expect((await board()).quests.every((q) => q.day === today())).toBe(true);
-    const { data: row } = await admin()
+    const lastMonday = new Date(
+      new Date(`${periodStart("weekly", today())}T00:00:00Z`).getTime() -
+        7 * 86_400_000,
+    )
+      .toISOString()
+      .slice(0, 10);
+    const { data: inserted, error } = await admin()
       .from("user_quests")
-      .select("progress, status")
-      .eq("user_id", user.userId)
-      .eq("day", yesterday)
-      .single();
-    expect(row).toEqual({ progress: 0, status: "active" });
+      .insert([
+        {
+          user_id: user.userId,
+          giver: PIP_KEY,
+          quest_id: "pip_songs",
+          period: "daily",
+          title: "Ten Songs",
+          kind: "songs",
+          day: yesterday,
+          target: 10,
+        },
+        {
+          user_id: user.userId,
+          giver: PIP_KEY,
+          quest_id: "pip_weekly_artists",
+          period: "weekly",
+          title: "Twenty-Five Artists",
+          kind: "artists",
+          day: lastMonday,
+          target: 25,
+        },
+      ])
+      .select("id");
+    expect(error).toBeNull();
+    const ids = (inserted ?? []).map((r) => r.id as string);
+    expect(ids).toHaveLength(2);
+    const stale = async () =>
+      (
+        await admin()
+          .from("user_quests")
+          .select("progress, status")
+          .in("id", ids)
+      ).data;
 
-    // Finished yesterday and never turned in: still there to turn in.
+    // Lapsed: not shown, and a new song moves only the current ones.
+    await play("Teardrop", "Massive Attack");
+    expect(
+      (await board()).quests.every(
+        (q) => q.day === periodStart(q.period, today()),
+      ),
+    ).toBe(true);
+    expect(await stale()).toEqual([
+      { progress: 0, status: "active" },
+      { progress: 0, status: "active" },
+    ]);
+
+    // Finished then and never turned in: still there to turn in.
     await admin()
       .from("user_quests")
       .update({ progress: 1, status: "complete" })
-      .eq("user_id", user.userId)
-      .eq("day", yesterday);
-    const old = (await board()).quests.find((q) => q.day === yesterday);
-    expect(old?.status).toBe("complete");
-    expect((await claim(old?.id ?? "")).status).toBe(200);
+      .in("id", ids);
+    const old = (await board()).quests.filter((q) => ids.includes(q.id));
+    expect(old.map((q) => q.status)).toEqual(["complete", "complete"]);
+    for (const q of old) expect((await claim(q.id)).status).toBe(200);
   });
 });
