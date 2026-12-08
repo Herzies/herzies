@@ -150,8 +150,9 @@ SQL
 }
 
 # A herzie ready for duels and loadouts: the level, a class (its skills come
-# with it, 00138), the class's instrument in hand, and two of each wearable
-# slot (one worn) so loadout 2 has something to change to.
+# with it, and an old class's go, 00176), the class's instrument in hand,
+# and two of each wearable slot (one worn) so loadout 2 has something to
+# change to.
 cmd_kit() {
   local email="${1:?email}" class="${2:-bard}" level="${3:-25}"
   case "$class" in
@@ -167,13 +168,6 @@ declare
 begin
   if u is null then raise exception 'no local user %', '$email'; end if;
   update public.herzies set class = '$class' where user_id = u;
-  -- What choose_class teaches, plus the level skill the trigger adds.
-  insert into public.herzie_skills (user_id, skill_id)
-  select u, s from unnest(case '$class'
-    when 'bard' then array['soothing-drones', 'resurrect']
-    when 'record_slinger' then array['backspin']
-    else array['cymbrella', 'taunt'] end) s
-  on conflict do nothing;
   insert into public.item_units (user_id, item_id)
   select u, i.id from public.items i
    where i.required_class = '$class' and i.equip_slot in ('main_hand', 'off_hand')

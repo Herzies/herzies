@@ -221,6 +221,23 @@ describe("choosing a class", () => {
     expect(await ids(bard)).not.toContain("forbidden-frequency");
   });
 
+  it("changed by hand, takes its old skills away and teaches the new class's", async () => {
+    const userId = await player({ stage: 3, level: 20 });
+    await rpc("choose_class", { p_user_id: userId, p_class: "record_slinger" });
+    const ids = async () => (await skills(userId)).map((s) => s.skill_id);
+    expect(await ids()).toEqual(["backspin", "shuffle"]);
+    await admin()
+      .from("herzies")
+      .update({ class: "bard" })
+      .eq("user_id", userId);
+    expect(await ids()).toEqual([
+      "haste",
+      "rage",
+      "resurrect",
+      "soothing-drones",
+    ]);
+  });
+
   it("refuses an unknown class", async () => {
     const userId = await player({ stage: 2, level: 12 });
     expect(
