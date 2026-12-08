@@ -628,6 +628,36 @@ pub struct NowPlayingInfo {
     pub verified: bool,
 }
 
+/// Which kinds of player count toward listening (Settings > Privacy). Music
+/// apps are the sources trusted on their own (`NowPlayingInfo::verified`);
+/// other apps are everything else, mainly browsers. Both on unless the user
+/// turns one off — including in a settings file that predates either field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListeningSources {
+    pub music_apps: bool,
+    pub other_apps: bool,
+}
+
+impl Default for ListeningSources {
+    fn default() -> Self {
+        Self {
+            music_apps: true,
+            other_apps: true,
+        }
+    }
+}
+
+impl ListeningSources {
+    pub fn allows(&self, info: &NowPlayingInfo) -> bool {
+        if info.verified {
+            self.music_apps
+        } else {
+            self.other_apps
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// A /sync answer from a server with classes: the class, its skills,
@@ -731,5 +761,34 @@ mod tests {
             serde_json::to_value(&req).unwrap(),
             serde_json::json!({ "units": ["u1", "u2"], "currency": 7 })
         );
+    }
+
+    #[test]
+    fn listening_sources_split_music_apps_from_everything_else() {
+        use super::{ListeningSources, NowPlayingInfo};
+        let play = |verified| NowPlayingInfo {
+            title: "Track".into(),
+            artist: "Artist".into(),
+            album: String::new(),
+            genre: String::new(),
+            duration: 200.0,
+            elapsed: 10.0,
+            is_playing: true,
+            source: "Chrome".into(),
+            volume: 100,
+            verified,
+        };
+        let music_only = ListeningSources {
+            music_apps: true,
+            other_apps: false,
+        };
+        assert!(music_only.allows(&play(true)));
+        assert!(!music_only.allows(&play(false)));
+        let others_only = ListeningSources {
+            music_apps: false,
+            other_apps: true,
+        };
+        assert!(!others_only.allows(&play(true)));
+        assert!(others_only.allows(&play(false)));
     }
 }

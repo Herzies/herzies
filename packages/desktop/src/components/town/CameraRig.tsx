@@ -25,6 +25,9 @@ const FRAMING_LIFT = 1.4;
 /** Arrow-key camera speeds, in radians per second. */
 const KEY_TURN_SPEED = 2;
 const KEY_TILT_SPEED = 1;
+/** How long a drag of the view takes to catch up with the mouse, in
+ * seconds: barely any, so the view stays under the hand. */
+const DRAG_SMOOTH_TIME = 0.015;
 
 /** How high and how low the camera may go (polar angle from straight up;
  * 1.57 is level with the herzie), walking or fighting alike. */
@@ -222,9 +225,10 @@ export function CameraRig({ map }: { map?: TownMap }) {
       // Drags must not also turn the view (the aim already does): off
       // altogether while fighting, so a held cast can't double the turn.
       c.enabled = !on && !homeMode.on;
-      // Aiming wants the view right under the mouse: barely smoothed.
-      c.smoothTime = on ? 0.04 : 0.12;
-      c.draggingSmoothTime = 0.04;
+      // Aiming wants the view right under the mouse: barely smoothed (just
+      // enough to even out the webview's uneven pointer events).
+      c.smoothTime = on ? 0.01 : 0.12;
+      c.draggingSmoothTime = DRAG_SMOOTH_TIME;
       c.minPolarAngle = on ? COMBAT.minPolar : WALK_POLAR.min;
       c.maxPolarAngle = on ? COMBAT.maxPolar : WALK_POLAR.max;
       const d = on ? COMBAT.distance : DISTANCE;
@@ -274,11 +278,13 @@ export function CameraRig({ map }: { map?: TownMap }) {
       // Up looks up, so the camera drops toward the ground.
       const turn = Number(input.turnLeft) - Number(input.turnRight);
       const tilt = Number(input.tiltUp) - Number(input.tiltDown);
+      // Already a speed times the frame's time: applied at once, not eased
+      // on top (which only made the view trail the keys).
       if (turn || tilt) {
         c.rotate(
           turn * KEY_TURN_SPEED * delta,
           tilt * KEY_TILT_SPEED * delta,
-          true,
+          false,
         );
       }
     }
@@ -427,7 +433,7 @@ export function CameraRig({ map }: { map?: TownMap }) {
       minPolarAngle={WALK_POLAR.min}
       maxPolarAngle={WALK_POLAR.max}
       smoothTime={0.12}
-      draggingSmoothTime={0.04}
+      draggingSmoothTime={DRAG_SMOOTH_TIME}
       dollyToCursor={false}
       mouseButtons={{
         left: ACTION.ROTATE,

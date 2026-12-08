@@ -144,7 +144,6 @@ const MUSIC_BUNDLE_ALLOWLIST: &[&str] = &[
     "com.spotify.client",
     "com.tidal.desktop",
     "com.qobuz.desktop",
-    "com.apple.podcasts",
     "com.apple.MusicKit.MusicUI",
 ];
 

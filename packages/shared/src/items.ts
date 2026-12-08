@@ -903,11 +903,13 @@ export const STAT_LABELS: Record<StatKey, string> = {
 };
 
 /** The most a herzie's gear can add to its walking and running speed, in
- * percent: room for Eivind's Evasive Pair (+20%) and a little more. The Town
- * server lets a mover go up to TOWN_SPRINT_SPEED × 1.5 before it corrects
- * them (town-server rules.ts); a test keeps this cap's sprint under that, so
- * faster gear never needs the server to know. */
-export const MAX_MOVE_SPEED = 25;
+ * percent: room for the fastest gear fully upgraded, Eivind's Evasive Pair
+ * (+20%) and Wings (+5%) at +10 each, and a little more (a test keeps every
+ * slot's fastest inside it). The Town server lets a mover go up to
+ * TOWN_SPRINT_SPEED × 1.8 before it corrects them (town-server rules.ts); a
+ * test keeps this cap's sprint under that, so faster gear never needs the
+ * server to know. */
+export const MAX_MOVE_SPEED = 50;
 
 /** Stats counted in percent (a 5 reads "5%"). */
 const PERCENT_STATS = new Set<StatKey>([
@@ -4387,97 +4389,106 @@ function generateFrames(
   return Array.from({ length: count }, (_, i) => renderFn(start + i * step));
 }
 
-const firstEditionFrames = generateFrames(renderCardFrame);
-const cdFrames = generateFrames(renderCdFrame);
-const powerDiceFrames = generateFrames((a) =>
+/** An item's frames, rendered the first time they're asked for: rendering
+ * every card's up front cost a fifth of a second of every app start (and
+ * every import of this module), for items most sessions never show. */
+function lazyFrames(renderFn: (angle: number) => string[]): () => string[][] {
+  let frames: string[][] | undefined;
+  return () => {
+    frames ??= generateFrames(renderFn);
+    return frames;
+  };
+}
+
+const firstEditionFrames = lazyFrames(renderCardFrame);
+const cdFrames = lazyFrames(renderCdFrame);
+const powerDiceFrames = lazyFrames((a) =>
   renderPowerDiceFrame(a, POWER_DICE_1_STYLE),
 );
-const powerDice2Frames = generateFrames((a) =>
+const powerDice2Frames = lazyFrames((a) =>
   renderPowerDiceFrame(a, POWER_DICE_2_STYLE),
 );
-const powerDice3Frames = generateFrames((a) =>
+const powerDice3Frames = lazyFrames((a) =>
   renderPowerDiceFrame(a, POWER_DICE_3_STYLE),
 );
-const safetyPickFrames = generateFrames(renderSafetyPickFrame);
-const headphonesFrames = generateFrames(renderHeadphonesFrame);
-const rainbowHeadbandFrames = generateFrames(renderRainbowHeadbandFrame);
-const goldChainFrames = generateFrames(renderGoldChainFrame);
-const pearlNecklaceFrames = generateFrames(renderPearlNecklaceFrame);
-const bowtieFrames = generateFrames(renderBowtieFrame);
-const boomboxFrames = generateFrames(renderBoomboxFrame);
-const goodEyeSniperFrames = generateFrames(renderGoodEyeSniperFrame);
-const prismFrames = generateFrames(renderPrismFrame);
-const poseidonsGiftFrames = generateFrames(renderPoseidonsGiftFrame);
-const purpleDaneFrames = generateFrames(renderPurpleDaneFrame);
-const thanksForAllTheFishFrames = generateFrames(
-  renderThanksForAllTheFishFrame,
-);
-const spiritOrbFrames = generateFrames(renderSpiritOrbFrame);
-const luteFrames = generateFrames(renderLuteFrame);
-const discsFrames = generateFrames(renderDiscsFrame);
-const troubadourMantleFrames = generateFrames(renderTroubadourMantleFrame);
-const grooveCapeFrames = generateFrames(renderGrooveCapeFrame);
-const drumhideCloakFrames = generateFrames(renderDrumhideCloakFrame);
-const tailwindCloakFrames = generateFrames(renderTailwindCloakFrame);
-const stickFrames = generateFrames(renderStickFrame);
-const cymbalFrames = generateFrames(renderCymbalFrame);
-const wildwoodLuteFrames = generateFrames(renderWildwoodLuteFrame);
-const stormcutDiscsFrames = generateFrames(renderStormcutDiscsFrame);
-const thunderhideSticksFrames = generateFrames(renderThunderhideSticksFrame);
-const stormCymbalFrames = generateFrames(renderStormCymbalFrame);
-const tonewoodFrames = generateFrames((a) =>
+const safetyPickFrames = lazyFrames(renderSafetyPickFrame);
+const headphonesFrames = lazyFrames(renderHeadphonesFrame);
+const rainbowHeadbandFrames = lazyFrames(renderRainbowHeadbandFrame);
+const goldChainFrames = lazyFrames(renderGoldChainFrame);
+const pearlNecklaceFrames = lazyFrames(renderPearlNecklaceFrame);
+const bowtieFrames = lazyFrames(renderBowtieFrame);
+const boomboxFrames = lazyFrames(renderBoomboxFrame);
+const goodEyeSniperFrames = lazyFrames(renderGoodEyeSniperFrame);
+const prismFrames = lazyFrames(renderPrismFrame);
+const poseidonsGiftFrames = lazyFrames(renderPoseidonsGiftFrame);
+const purpleDaneFrames = lazyFrames(renderPurpleDaneFrame);
+const thanksForAllTheFishFrames = lazyFrames(renderThanksForAllTheFishFrame);
+const spiritOrbFrames = lazyFrames(renderSpiritOrbFrame);
+const luteFrames = lazyFrames(renderLuteFrame);
+const discsFrames = lazyFrames(renderDiscsFrame);
+const troubadourMantleFrames = lazyFrames(renderTroubadourMantleFrame);
+const grooveCapeFrames = lazyFrames(renderGrooveCapeFrame);
+const drumhideCloakFrames = lazyFrames(renderDrumhideCloakFrame);
+const tailwindCloakFrames = lazyFrames(renderTailwindCloakFrame);
+const stickFrames = lazyFrames(renderStickFrame);
+const cymbalFrames = lazyFrames(renderCymbalFrame);
+const wildwoodLuteFrames = lazyFrames(renderWildwoodLuteFrame);
+const stormcutDiscsFrames = lazyFrames(renderStormcutDiscsFrame);
+const thunderhideSticksFrames = lazyFrames(renderThunderhideSticksFrame);
+const stormCymbalFrames = lazyFrames(renderStormCymbalFrame);
+const tonewoodFrames = lazyFrames((a) =>
   renderBitFrame(a, "common", tonewoodCardIcon),
 );
-const skyStringFrames = generateFrames((a) =>
+const skyStringFrames = lazyFrames((a) =>
   renderBitFrame(a, "uncommon", skyStringCardIcon),
 );
-const stormHideFrames = generateFrames((a) =>
+const stormHideFrames = lazyFrames((a) =>
   renderBitFrame(a, "rare", stormHideCardIcon),
 );
-const resoniteFrames = generateFrames((a) =>
+const resoniteFrames = lazyFrames((a) =>
   renderBitFrame(a, "legendary", resoniteCardIcon),
 );
-const witchHatFrames = generateFrames(renderWitchHatFrame);
-const sixpenceFrames = generateFrames(renderSixpenceFrame);
-const plutusCrownFrames = generateFrames(renderPlutusCrownFrame);
-const fabianCapFrames = generateFrames(renderFabianCapFrame);
-const fedoraFrames = generateFrames(renderFedoraFrame);
-const evasivePairFrames = generateFrames(renderEvasivePairFrame);
-const eivindWingsFrames = generateFrames(renderEivindWingsFrame);
-const troubadourPlumeFrames = generateFrames(renderPlumedBeretFrame);
-const troubadourRuffFrames = generateFrames(renderRuffFrame);
-const troubadourSlippersFrames = generateFrames(renderTroubadourSlippersFrame);
-const grooveCapFrames = generateFrames(renderGrooveCapFrame);
-const spindleChainFrames = generateFrames(renderSpindleChainFrame);
-const grooveKicksFrames = generateFrames(renderGrooveKicksFrame);
-const drumhideHelmFrames = generateFrames(renderDrumhideHelmFrame);
-const drumhideGorgetFrames = generateFrames(renderGorgetFrame);
-const drumhideBootsFrames = generateFrames(renderDrumhideBootsFrame);
-const ffSneakersFrames = generateFrames(renderFfSneakersFrame);
-const ffCloakFrames = generateFrames(renderFfCloakFrame);
-const ffPearlsFrames = generateFrames(renderFfPearlsFrame);
-const ffShadesFrames = generateFrames(renderFfShadesFrame);
-const ffPinkFrames = generateFrames(renderFfPinkFrame);
-const fyllingsNecktieFrames = generateFrames(renderFyllingsNecktieFrame);
-const fyllingsLoafersFrames = generateFrames(renderFyllingsLoafersFrame);
-const fyllingsCapeFrames = generateFrames(renderFyllingsCapeFrame);
-const fyllingsMonocleFrames = generateFrames(renderFyllingsMonocleFrame);
-const fyllingsBlackFrames = generateFrames(renderFyllingsBlackFrame);
-const fishermanBeanieFrames = generateFrames(renderFishermanBeanieFrame);
-const hipsterMoustacheFrames = generateFrames(renderHipsterMoustacheFrame);
-const dollarChainFrames = generateFrames(renderDollarChainFrame);
-const camoCloakFrames = generateFrames(renderCamoCloakFrame);
-const shinyLoafersFrames = generateFrames(renderShinyLoafersFrame);
-const latteFrames = generateFrames(renderLatteFrame);
-const fangsFrames = generateFrames(renderFangsFrame);
-const sailorsStarterPackFrames = generateFrames(renderSailorsStarterPackFrame);
-const pumpkinSpiceFrames = generateFrames(renderPumpkinSpiceFrame);
-const ghostFrames = generateFrames(renderGhostFrame);
-const sleptwellFrames = generateFrames(renderSleptwellFrame);
-const megabyteFrames = generateFrames(renderMegabyteFrame);
-const bloodMoonFrames = generateFrames(renderBloodMoonFrame);
-const trickOrTreatFrames = generateFrames(renderTrickOrTreatFrame);
-const starCandyFrames = generateFrames(renderStarCandyFrame);
+const witchHatFrames = lazyFrames(renderWitchHatFrame);
+const sixpenceFrames = lazyFrames(renderSixpenceFrame);
+const plutusCrownFrames = lazyFrames(renderPlutusCrownFrame);
+const fabianCapFrames = lazyFrames(renderFabianCapFrame);
+const fedoraFrames = lazyFrames(renderFedoraFrame);
+const evasivePairFrames = lazyFrames(renderEvasivePairFrame);
+const eivindWingsFrames = lazyFrames(renderEivindWingsFrame);
+const troubadourPlumeFrames = lazyFrames(renderPlumedBeretFrame);
+const troubadourRuffFrames = lazyFrames(renderRuffFrame);
+const troubadourSlippersFrames = lazyFrames(renderTroubadourSlippersFrame);
+const grooveCapFrames = lazyFrames(renderGrooveCapFrame);
+const spindleChainFrames = lazyFrames(renderSpindleChainFrame);
+const grooveKicksFrames = lazyFrames(renderGrooveKicksFrame);
+const drumhideHelmFrames = lazyFrames(renderDrumhideHelmFrame);
+const drumhideGorgetFrames = lazyFrames(renderGorgetFrame);
+const drumhideBootsFrames = lazyFrames(renderDrumhideBootsFrame);
+const ffSneakersFrames = lazyFrames(renderFfSneakersFrame);
+const ffCloakFrames = lazyFrames(renderFfCloakFrame);
+const ffPearlsFrames = lazyFrames(renderFfPearlsFrame);
+const ffShadesFrames = lazyFrames(renderFfShadesFrame);
+const ffPinkFrames = lazyFrames(renderFfPinkFrame);
+const fyllingsNecktieFrames = lazyFrames(renderFyllingsNecktieFrame);
+const fyllingsLoafersFrames = lazyFrames(renderFyllingsLoafersFrame);
+const fyllingsCapeFrames = lazyFrames(renderFyllingsCapeFrame);
+const fyllingsMonocleFrames = lazyFrames(renderFyllingsMonocleFrame);
+const fyllingsBlackFrames = lazyFrames(renderFyllingsBlackFrame);
+const fishermanBeanieFrames = lazyFrames(renderFishermanBeanieFrame);
+const hipsterMoustacheFrames = lazyFrames(renderHipsterMoustacheFrame);
+const dollarChainFrames = lazyFrames(renderDollarChainFrame);
+const camoCloakFrames = lazyFrames(renderCamoCloakFrame);
+const shinyLoafersFrames = lazyFrames(renderShinyLoafersFrame);
+const latteFrames = lazyFrames(renderLatteFrame);
+const fangsFrames = lazyFrames(renderFangsFrame);
+const sailorsStarterPackFrames = lazyFrames(renderSailorsStarterPackFrame);
+const pumpkinSpiceFrames = lazyFrames(renderPumpkinSpiceFrame);
+const ghostFrames = lazyFrames(renderGhostFrame);
+const sleptwellFrames = lazyFrames(renderSleptwellFrame);
+const megabyteFrames = lazyFrames(renderMegabyteFrame);
+const bloodMoonFrames = lazyFrames(renderBloodMoonFrame);
+const trickOrTreatFrames = lazyFrames(renderTrickOrTreatFrame);
+const starCandyFrames = lazyFrames(renderStarCandyFrame);
 
 // --- Bigger Bag: a drawstring sack, ray-marched rather than built from quads ---
 //
@@ -4607,7 +4618,7 @@ function renderBiggerBagFrame(yAngle: number): string[] {
   return rows;
 }
 
-const biggerBagFrames = generateFrames(renderBiggerBagFrame);
+const biggerBagFrames = lazyFrames(renderBiggerBagFrame);
 
 /** The Bigger Bag as a store listing. Deliberately not an `ItemDef`: it is
  * never owned, placed or worn, so it has no rarity or slot — buying it just
@@ -4618,7 +4629,9 @@ export const BANK_EXPANSION = {
   id: "bank-expansion",
   name: "Bigger Bag",
   description: `Adds ${BANK_EXPANSION_SLOTS} fresh slots to your inventory`,
-  frames: biggerBagFrames,
+  get frames() {
+    return biggerBagFrames();
+  },
 };
 
 // --- Clouds card ---
@@ -4642,7 +4655,7 @@ function renderCloudsFrame(yAngle: number): string[] {
   return renderIconCard(yAngle, "#8899aa", "#5f707d", "#3d4a56", cloudCardIcon);
 }
 
-const cloudsFrames = generateFrames(renderCloudsFrame);
+const cloudsFrames = lazyFrames(renderCloudsFrame);
 
 // --- Stars card ---
 function starCardIcon(u: number, v: number): TexSample | null {
@@ -4673,7 +4686,7 @@ function renderStarsFrame(yAngle: number): string[] {
   return renderIconCard(yAngle, "#ccddee", "#5a6ea0", "#3a4868", starCardIcon);
 }
 
-const starsFrames = generateFrames(renderStarsFrame);
+const starsFrames = lazyFrames(renderStarsFrame);
 
 export const ITEMS: ItemDef[] = [
   {
@@ -4681,7 +4694,9 @@ export const ITEMS: ItemDef[] = [
     name: "First Edition Card",
     description: "A token of appreciation for early adopters.",
     rarity: "rare",
-    frames: firstEditionFrames,
+    get frames() {
+      return firstEditionFrames();
+    },
     // Not stackable: it is statted (+10 luck), so its copies can differ in
     // upgrade level, and a stackable item must never carry per-unit state —
     // that is what lets the bank treat a stack as one interchangeable tile.
@@ -4696,7 +4711,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "An image of a CD on a dull card. Weird. Probably not worth much.",
     rarity: "common",
-    frames: cdFrames,
+    get frames() {
+      return cdFrames();
+    },
     stackable: true,
     sellPrice: 10,
   },
@@ -4705,7 +4722,9 @@ export const ITEMS: ItemDef[] = [
     name: "Power Dice 1",
     description: "Upgrade cards +1 to +3.",
     rarity: "rare",
-    frames: powerDiceFrames,
+    get frames() {
+      return powerDiceFrames();
+    },
     dice: true,
     stackable: true,
     sellPrice: 200,
@@ -4718,7 +4737,9 @@ export const ITEMS: ItemDef[] = [
     name: "Power Dice 2",
     description: "Upgrade cards +4 to +6.",
     rarity: "legendary",
-    frames: powerDice2Frames,
+    get frames() {
+      return powerDice2Frames();
+    },
     dice: true,
     stackable: true,
     sellPrice: 600,
@@ -4728,7 +4749,9 @@ export const ITEMS: ItemDef[] = [
     name: "Power Dice 3",
     description: "Upgrade cards +7 to +10.",
     rarity: "mythic",
-    frames: powerDice3Frames,
+    get frames() {
+      return powerDice3Frames();
+    },
     dice: true,
     stackable: true,
     sellPrice: 1500,
@@ -4739,7 +4762,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Hold it while you roll. If the upgrade fails, your card survives. The pick doesn't.",
     rarity: "legendary",
-    frames: safetyPickFrames,
+    get frames() {
+      return safetyPickFrames();
+    },
     protection: true,
     stackable: true,
     sellPrice: 400,
@@ -4751,7 +4776,9 @@ export const ITEMS: ItemDef[] = [
     name: "Intimite Music Device",
     description: "Summons a pair of headphones on your herzie's head.",
     rarity: "uncommon",
-    frames: headphonesFrames,
+    get frames() {
+      return headphonesFrames();
+    },
     equipable: true,
     equipSlot: "head",
     sellPrice: 100,
@@ -4764,7 +4791,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Boboku's spare tweed flat cap. A little worn, a lot of character.",
     rarity: "uncommon",
-    frames: sixpenceFrames,
+    get frames() {
+      return sixpenceFrames();
+    },
     equipable: true,
     equipSlot: "head",
     sellPrice: 100,
@@ -4775,7 +4804,9 @@ export const ITEMS: ItemDef[] = [
     name: "Plutus' Crown",
     description: "Not sure how real these diamonds are.",
     rarity: "uncommon",
-    frames: plutusCrownFrames,
+    get frames() {
+      return plutusCrownFrames();
+    },
     equipable: true,
     equipSlot: "head",
     sellPrice: 100,
@@ -4786,7 +4817,9 @@ export const ITEMS: ItemDef[] = [
     name: "Permanent Rainbow Dreams",
     description: "Rainbows forever on your mind. And head.",
     rarity: "uncommon",
-    frames: rainbowHeadbandFrames,
+    get frames() {
+      return rainbowHeadbandFrames();
+    },
     equipable: true,
     equipSlot: "head",
     sellPrice: 100,
@@ -4797,7 +4830,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "He's been dreaming of this gold ornament since he first entered the world of Herzies.",
     rarity: "rare",
-    frames: goldChainFrames,
+    get frames() {
+      return goldChainFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -4809,7 +4844,9 @@ export const ITEMS: ItemDef[] = [
     name: "Hardened Tears of Joy",
     description: "Aphrodite's most commercially successful product yet.",
     rarity: "uncommon",
-    frames: pearlNecklaceFrames,
+    get frames() {
+      return pearlNecklaceFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -4822,7 +4859,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Good compensation for bad cooking and nonexistent social skills.",
     rarity: "uncommon",
-    frames: bowtieFrames,
+    get frames() {
+      return bowtieFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -4834,7 +4873,9 @@ export const ITEMS: ItemDef[] = [
     name: "Box of Boom",
     description: "Grants your herzie real street cred.",
     rarity: "rare",
-    frames: boomboxFrames,
+    get frames() {
+      return boomboxFrames();
+    },
     equipable: true,
     equipSlot: "ground",
     sellPrice: 250,
@@ -4846,7 +4887,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "... and good ears! Counts the songs you've found for Orphiez and boosts XP the more you rack up.",
     rarity: "rare",
-    frames: goodEyeSniperFrames,
+    get frames() {
+      return goodEyeSniperFrames();
+    },
     equipable: true,
     equipSlot: "modifier",
     sellPrice: 250,
@@ -4858,7 +4901,9 @@ export const ITEMS: ItemDef[] = [
     name: "Overcast",
     description: "Paints calming clouds on your herzie's sky.",
     rarity: "rare",
-    frames: cloudsFrames,
+    get frames() {
+      return cloudsFrames();
+    },
     equipable: true,
     equipSlot: "scenery",
     sellPrice: 250,
@@ -4868,7 +4913,9 @@ export const ITEMS: ItemDef[] = [
     name: "Starfield",
     description: "Sprinkles a twinkling starfield on your herzie's sky.",
     rarity: "rare",
-    frames: starsFrames,
+    get frames() {
+      return starsFrames();
+    },
     equipable: true,
     equipSlot: "scenery",
     sellPrice: 250,
@@ -4878,7 +4925,9 @@ export const ITEMS: ItemDef[] = [
     name: "Prismatic Surrenderer",
     description: "Turns your herzie into a walking rainbow.",
     rarity: "uncommon",
-    frames: prismFrames,
+    get frames() {
+      return prismFrames();
+    },
     equipable: true,
     equipSlot: "color",
     sellPrice: 100,
@@ -4892,7 +4941,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "A pointy hat with a floppy tip. Spin your herzie and watch it go.",
     rarity: "rare",
-    frames: witchHatFrames,
+    get frames() {
+      return witchHatFrames();
+    },
     equipable: true,
     equipSlot: "head",
     sellPrice: 250,
@@ -4903,7 +4954,9 @@ export const ITEMS: ItemDef[] = [
     name: "Fang Club",
     description: "Two little fangs. Your herzie vants to suck your playlist.",
     rarity: "uncommon",
-    frames: fangsFrames,
+    get frames() {
+      return fangsFrames();
+    },
     equipable: true,
     equipSlot: "face",
     sellPrice: 100,
@@ -4914,7 +4967,9 @@ export const ITEMS: ItemDef[] = [
     name: "Pumpkin Spice",
     description: "Candle-lit orange down to a dark rind. Very seasonal.",
     rarity: "uncommon",
-    frames: pumpkinSpiceFrames,
+    get frames() {
+      return pumpkinSpiceFrames();
+    },
     equipable: true,
     equipSlot: "color",
     sellPrice: 100,
@@ -4924,7 +4979,9 @@ export const ITEMS: ItemDef[] = [
     name: "Herman",
     description: "Swoops up items for you.",
     rarity: "legendary",
-    frames: ghostFrames,
+    get frames() {
+      return ghostFrames();
+    },
     equipable: true,
     equipSlot: "spirit",
     // Like the Greedy Spirit: sold for money only, as a limited-time Stripe
@@ -4938,7 +4995,9 @@ export const ITEMS: ItemDef[] = [
     name: "Blood Moon",
     description: "Hangs a huge red moon in your herzie's sky. Bats included.",
     rarity: "rare",
-    frames: bloodMoonFrames,
+    get frames() {
+      return bloodMoonFrames();
+    },
     equipable: true,
     equipSlot: "scenery",
     sellPrice: 250,
@@ -4948,7 +5007,9 @@ export const ITEMS: ItemDef[] = [
     name: "Treat",
     description: "A sticky handful of sweets. Nandor will want these.",
     rarity: "common",
-    frames: trickOrTreatFrames,
+    get frames() {
+      return trickOrTreatFrames();
+    },
     stackable: true,
     sellPrice: 5,
     // Currency for Nandor the Treatless (a treat_trader visit), who sells the
@@ -4963,7 +5024,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Somehow ended up here. Use it only if you don't care about upsetting the gods.",
     rarity: "uncommon",
-    frames: poseidonsGiftFrames,
+    get frames() {
+      return poseidonsGiftFrames();
+    },
     equipable: true,
     equipSlot: "color",
     sellPrice: 500,
@@ -4973,7 +5036,9 @@ export const ITEMS: ItemDef[] = [
     name: "Purple Dane",
     description: "Denne her gør dig lilla.",
     rarity: "uncommon",
-    frames: purpleDaneFrames,
+    get frames() {
+      return purpleDaneFrames();
+    },
     equipable: true,
     equipSlot: "color",
     sellPrice: 100,
@@ -4983,7 +5048,9 @@ export const ITEMS: ItemDef[] = [
     name: "Thanks for all the fish!",
     description: "Get ready to leave planet earth in style.",
     rarity: "uncommon",
-    frames: thanksForAllTheFishFrames,
+    get frames() {
+      return thanksForAllTheFishFrames();
+    },
     equipable: true,
     equipSlot: "color",
     sellPrice: 100,
@@ -4994,7 +5061,9 @@ export const ITEMS: ItemDef[] = [
     // Placeholder: the user is writing the real description.
     description: "Fetches what you drop. Naps where you stop.",
     rarity: "legendary",
-    frames: sleptwellFrames,
+    get frames() {
+      return sleptwellFrames();
+    },
     equipable: true,
     equipSlot: "spirit",
     // A cat that walks after its herzie (gl/cat.ts) instead of floating.
@@ -5008,7 +5077,9 @@ export const ITEMS: ItemDef[] = [
     name: "Megabyte",
     description: "Good boy. Batteries not included.",
     rarity: "legendary",
-    frames: megabyteFrames,
+    get frames() {
+      return megabyteFrames();
+    },
     equipable: true,
     equipSlot: "spirit",
     // A late-90s robot dog that walks after its herzie (gl/robodog.ts)
@@ -5022,7 +5093,9 @@ export const ITEMS: ItemDef[] = [
     name: "Greedy Spirit",
     description: "Tired of picking up items? This little guy can help.",
     rarity: "legendary",
-    frames: spiritOrbFrames,
+    get frames() {
+      return spiritOrbFrames();
+    },
     equipable: true,
     equipSlot: "spirit",
     // Sold for money only, as a Stripe product whose metadata.item_id is
@@ -5040,7 +5113,9 @@ export const ITEMS: ItemDef[] = [
     description: "Every Bard's first love. Slightly out of tune.",
     rarity: "common",
     sellPrice: 10,
-    frames: luteFrames,
+    get frames() {
+      return luteFrames();
+    },
     equipable: true,
     equipSlot: "main_hand",
     minStage: 2,
@@ -5053,7 +5128,9 @@ export const ITEMS: ItemDef[] = [
     description: "One for each hand. Scratched, but they fly true.",
     rarity: "common",
     sellPrice: 10,
-    frames: discsFrames,
+    get frames() {
+      return discsFrames();
+    },
     equipable: true,
     equipSlot: "main_hand",
     minStage: 2,
@@ -5066,7 +5143,9 @@ export const ITEMS: ItemDef[] = [
     description: "Chipped from a thousand rimshots.",
     rarity: "common",
     sellPrice: 10,
-    frames: stickFrames,
+    get frames() {
+      return stickFrames();
+    },
     equipable: true,
     equipSlot: "main_hand",
     minStage: 2,
@@ -5079,7 +5158,9 @@ export const ITEMS: ItemDef[] = [
     description: "Dented, green at the edges, still rings.",
     rarity: "common",
     sellPrice: 10,
-    frames: cymbalFrames,
+    get frames() {
+      return cymbalFrames();
+    },
     equipable: true,
     equipSlot: "off_hand",
     minStage: 2,
@@ -5100,7 +5181,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Crafting bit from the Wilds. Crafts Wilds instruments and tunes instruments up to +3 at the Crafting Station.",
     rarity: "common",
-    frames: tonewoodFrames,
+    get frames() {
+      return tonewoodFrames();
+    },
     stackable: true,
     sellPrice: 3,
   },
@@ -5110,7 +5193,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Crafting bit from the Wilds. Crafts Wilds instruments and tunes instruments from +2 to +5 at the Crafting Station.",
     rarity: "uncommon",
-    frames: skyStringFrames,
+    get frames() {
+      return skyStringFrames();
+    },
     stackable: true,
     sellPrice: 8,
   },
@@ -5120,7 +5205,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Crafting bit from the Wilds. Crafts Wilds instruments and tunes instruments from +3 to +6 at the Crafting Station.",
     rarity: "rare",
-    frames: stormHideFrames,
+    get frames() {
+      return stormHideFrames();
+    },
     stackable: true,
     sellPrice: 25,
   },
@@ -5130,7 +5217,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Crafting bit from the Wilds. Tunes instruments from +5 to +6 at the Crafting Station.",
     rarity: "legendary",
-    frames: resoniteFrames,
+    get frames() {
+      return resoniteFrames();
+    },
     stackable: true,
     sellPrice: 80,
   },
@@ -5141,7 +5230,9 @@ export const ITEMS: ItemDef[] = [
       "Carved from Wilds tonewood and strung with sky. It's never out of tune.",
     rarity: "rare",
     sellPrice: 40,
-    frames: wildwoodLuteFrames,
+    get frames() {
+      return wildwoodLuteFrames();
+    },
     equipable: true,
     equipSlot: "main_hand",
     minStage: 2,
@@ -5154,7 +5245,9 @@ export const ITEMS: ItemDef[] = [
     description: "Pressed in a thunderstorm. They spin with a crackle.",
     rarity: "rare",
     sellPrice: 40,
-    frames: stormcutDiscsFrames,
+    get frames() {
+      return stormcutDiscsFrames();
+    },
     equipable: true,
     equipSlot: "main_hand",
     minStage: 2,
@@ -5167,7 +5260,9 @@ export const ITEMS: ItemDef[] = [
     description: "Wrapped in storm hide. Every rimshot lands like thunder.",
     rarity: "rare",
     sellPrice: 40,
-    frames: thunderhideSticksFrames,
+    get frames() {
+      return thunderhideSticksFrames();
+    },
     equipable: true,
     equipSlot: "main_hand",
     minStage: 2,
@@ -5181,7 +5276,9 @@ export const ITEMS: ItemDef[] = [
       "Hammered in the eye of a storm. Rings loud enough to turn a blow.",
     rarity: "rare",
     sellPrice: 40,
-    frames: stormCymbalFrames,
+    get frames() {
+      return stormCymbalFrames();
+    },
     equipable: true,
     equipSlot: "off_hand",
     minStage: 2,
@@ -5198,7 +5295,9 @@ export const ITEMS: ItemDef[] = [
     name: "Troubadour's Mantle",
     description: "Velvet for the long road. Billows on the high notes.",
     rarity: "legendary",
-    frames: troubadourMantleFrames,
+    get frames() {
+      return troubadourMantleFrames();
+    },
     equipable: true,
     equipSlot: "back",
     minStage: 3,
@@ -5211,7 +5310,9 @@ export const ITEMS: ItemDef[] = [
     name: "Groove Cape",
     description: "Pressed from a master copy. Every fold a B-side.",
     rarity: "legendary",
-    frames: grooveCapeFrames,
+    get frames() {
+      return grooveCapeFrames();
+    },
     equipable: true,
     equipSlot: "back",
     minStage: 3,
@@ -5224,7 +5325,9 @@ export const ITEMS: ItemDef[] = [
     name: "Drumhide Cloak",
     description: "Cut from a kick drum that never gave in.",
     rarity: "legendary",
-    frames: drumhideCloakFrames,
+    get frames() {
+      return drumhideCloakFrames();
+    },
     equipable: true,
     equipSlot: "back",
     minStage: 3,
@@ -5237,7 +5340,9 @@ export const ITEMS: ItemDef[] = [
     name: "Tailwind Cloak",
     description: "Silk that would rather be somewhere else. Takes you with it.",
     rarity: "legendary",
-    frames: tailwindCloakFrames,
+    get frames() {
+      return tailwindCloakFrames();
+    },
     equipable: true,
     equipSlot: "back",
     minStage: 3,
@@ -5255,7 +5360,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Pink, turquoise, and faintly humming. Eat one to heal 100 HP.",
     rarity: "common",
-    frames: starCandyFrames,
+    get frames() {
+      return starCandyFrames();
+    },
     stackable: true,
     sellPrice: 5,
     // Sold by Medea (MEDEA_STOCK) and never dropped (NON_DROPPABLE_ITEM_IDS).
@@ -5271,7 +5378,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Fabulous Fabian's first hat. Increases your chances of getting into a cool club.",
     rarity: "rare",
-    frames: fabianCapFrames,
+    get frames() {
+      return fabianCapFrames();
+    },
     equipable: true,
     equipSlot: "head",
     sellPrice: 250,
@@ -5282,7 +5391,9 @@ export const ITEMS: ItemDef[] = [
     name: "Fylling's Fedora",
     description: "Decreases your chances of getting into a cool club.",
     rarity: "rare",
-    frames: fedoraFrames,
+    get frames() {
+      return fedoraFrames();
+    },
     equipable: true,
     equipSlot: "head",
     sellPrice: 250,
@@ -5294,7 +5405,9 @@ export const ITEMS: ItemDef[] = [
     name: "Fylling's Necktie",
     description: "Slightly too tight. Fylling says that is the point.",
     rarity: "rare",
-    frames: fyllingsNecktieFrames,
+    get frames() {
+      return fyllingsNecktieFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -5306,7 +5419,9 @@ export const ITEMS: ItemDef[] = [
     name: "Fylling's Loafers",
     description: "Polished enough to see your own disappointment in.",
     rarity: "rare",
-    frames: fyllingsLoafersFrames,
+    get frames() {
+      return fyllingsLoafersFrames();
+    },
     equipable: true,
     equipSlot: "feet",
     sellPrice: 250,
@@ -5317,7 +5432,9 @@ export const ITEMS: ItemDef[] = [
     name: "Fylling's Cape",
     description: "For entering rooms a few seconds after everyone else.",
     rarity: "rare",
-    frames: fyllingsCapeFrames,
+    get frames() {
+      return fyllingsCapeFrames();
+    },
     equipable: true,
     equipSlot: "back",
     minStage: 3,
@@ -5329,7 +5446,9 @@ export const ITEMS: ItemDef[] = [
     name: "Fylling's Monocle",
     description: "Lets you look down on things with just the one eye.",
     rarity: "rare",
-    frames: fyllingsMonocleFrames,
+    get frames() {
+      return fyllingsMonocleFrames();
+    },
     equipable: true,
     equipSlot: "face",
     sellPrice: 250,
@@ -5340,7 +5459,9 @@ export const ITEMS: ItemDef[] = [
     name: "Fylling's Black",
     description: "Classy.",
     rarity: "rare",
-    frames: fyllingsBlackFrames,
+    get frames() {
+      return fyllingsBlackFrames();
+    },
     equipable: true,
     equipSlot: "color",
     sellPrice: 250,
@@ -5352,7 +5473,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "A pair of incredibly evasive shoes. Careful, or you'll end up in a different dimension",
     rarity: "mythic",
-    frames: evasivePairFrames,
+    get frames() {
+      return evasivePairFrames();
+    },
     equipable: true,
     equipSlot: "feet",
     minStage: 2,
@@ -5366,12 +5489,14 @@ export const ITEMS: ItemDef[] = [
     name: "Eivind's Wings",
     description: "Fly, baby. Fly!",
     rarity: "mythic",
-    frames: eivindWingsFrames,
+    get frames() {
+      return eivindWingsFrames();
+    },
     equipable: true,
     equipSlot: "back",
     minStage: 3,
     sellPrice: 1500,
-    // With the Evasive Pair, exactly MAX_MOVE_SPEED.
+    // With the Evasive Pair, +25%: +45% with both at +10.
     stats: { moveSpeed: 5, luck: 15 },
   },
   // More from Fabulous Fabian (FF), the in-game clothing brand behind the FF
@@ -5381,7 +5506,9 @@ export const ITEMS: ItemDef[] = [
     name: "FF Sneakers",
     description: "Fabulous Fabian's first sneakers",
     rarity: "rare",
-    frames: ffSneakersFrames,
+    get frames() {
+      return ffSneakersFrames();
+    },
     equipable: true,
     equipSlot: "feet",
     sellPrice: 250,
@@ -5392,7 +5519,9 @@ export const ITEMS: ItemDef[] = [
     name: "FF Cloak",
     description: "Fabulous Fabian's first cloak",
     rarity: "rare",
-    frames: ffCloakFrames,
+    get frames() {
+      return ffCloakFrames();
+    },
     equipable: true,
     equipSlot: "back",
     minStage: 3,
@@ -5404,7 +5533,9 @@ export const ITEMS: ItemDef[] = [
     name: "FF Pearls",
     description: "Fabulous Fabian's first marbled pearls",
     rarity: "rare",
-    frames: ffPearlsFrames,
+    get frames() {
+      return ffPearlsFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -5416,7 +5547,9 @@ export const ITEMS: ItemDef[] = [
     name: "FF Shades",
     description: "Fabulous Fabian first shades",
     rarity: "rare",
-    frames: ffShadesFrames,
+    get frames() {
+      return ffShadesFrames();
+    },
     equipable: true,
     equipSlot: "face",
     sellPrice: 250,
@@ -5429,7 +5562,9 @@ export const ITEMS: ItemDef[] = [
     name: "FF Pink",
     description: "Fabulous Fabian's signature pink skin",
     rarity: "rare",
-    frames: ffPinkFrames,
+    get frames() {
+      return ffPinkFrames();
+    },
     equipable: true,
     equipSlot: "color",
     sellPrice: 250,
@@ -5443,7 +5578,9 @@ export const ITEMS: ItemDef[] = [
     name: "Troubadour's Plume",
     description: "«Stooop it's tickling hhihihii»",
     rarity: "legendary",
-    frames: troubadourPlumeFrames,
+    get frames() {
+      return troubadourPlumeFrames();
+    },
     equipable: true,
     equipSlot: "head",
     minStage: 2,
@@ -5456,7 +5593,9 @@ export const ITEMS: ItemDef[] = [
     name: "Troubadour's Ruff",
     description: "just renaissance things",
     rarity: "legendary",
-    frames: troubadourRuffFrames,
+    get frames() {
+      return troubadourRuffFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -5469,7 +5608,9 @@ export const ITEMS: ItemDef[] = [
     name: "Troubadour's Slippers",
     description: "So velvety so quiet",
     rarity: "legendary",
-    frames: troubadourSlippersFrames,
+    get frames() {
+      return troubadourSlippersFrames();
+    },
     equipable: true,
     equipSlot: "feet",
     minStage: 2,
@@ -5482,7 +5623,9 @@ export const ITEMS: ItemDef[] = [
     name: "Groove Cap",
     description: "Worn backwards for more damage",
     rarity: "legendary",
-    frames: grooveCapFrames,
+    get frames() {
+      return grooveCapFrames();
+    },
     equipable: true,
     equipSlot: "head",
     minStage: 2,
@@ -5495,7 +5638,9 @@ export const ITEMS: ItemDef[] = [
     name: "Spindle Chain",
     description: "Insert into CD-ROM",
     rarity: "legendary",
-    frames: spindleChainFrames,
+    get frames() {
+      return spindleChainFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -5508,7 +5653,9 @@ export const ITEMS: ItemDef[] = [
     name: "Groove Kicks",
     description: "DJ Kicks",
     rarity: "legendary",
-    frames: grooveKicksFrames,
+    get frames() {
+      return grooveKicksFrames();
+    },
     equipable: true,
     equipSlot: "feet",
     minStage: 2,
@@ -5521,7 +5668,9 @@ export const ITEMS: ItemDef[] = [
     name: "Drumhide Helm",
     description: "Now you're a real drumhead! Hahahaha…",
     rarity: "legendary",
-    frames: drumhideHelmFrames,
+    get frames() {
+      return drumhideHelmFrames();
+    },
     equipable: true,
     equipSlot: "head",
     minStage: 2,
@@ -5534,7 +5683,9 @@ export const ITEMS: ItemDef[] = [
     name: "Drumhide Gorget",
     description: "Gotta cover your neck, percussionist!",
     rarity: "legendary",
-    frames: drumhideGorgetFrames,
+    get frames() {
+      return drumhideGorgetFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -5547,7 +5698,9 @@ export const ITEMS: ItemDef[] = [
     name: "Drumhide Boots",
     description: "Awesome for double pedalling",
     rarity: "legendary",
-    frames: drumhideBootsFrames,
+    get frames() {
+      return drumhideBootsFrames();
+    },
     equipable: true,
     equipSlot: "feet",
     minStage: 2,
@@ -5563,7 +5716,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "A walrus moustache and a briar pipe. Sea legs sold separately",
     rarity: "uncommon",
-    frames: sailorsStarterPackFrames,
+    get frames() {
+      return sailorsStarterPackFrames();
+    },
     equipable: true,
     equipSlot: "face",
     sellPrice: 100,
@@ -5578,7 +5733,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "A short red watch cap. Has never been near a boat, unlike Blåmann's.",
     rarity: "rare",
-    frames: fishermanBeanieFrames,
+    get frames() {
+      return fishermanBeanieFrames();
+    },
     equipable: true,
     equipSlot: "head",
     sellPrice: 250,
@@ -5589,7 +5746,9 @@ export const ITEMS: ItemDef[] = [
     name: "Hipster Moustache",
     description: "A handlebar, waxed daily. Grown before it was cool.",
     rarity: "rare",
-    frames: hipsterMoustacheFrames,
+    get frames() {
+      return hipsterMoustacheFrames();
+    },
     equipable: true,
     equipSlot: "face",
     sellPrice: 250,
@@ -5600,7 +5759,9 @@ export const ITEMS: ItemDef[] = [
     name: "Dollar Chain",
     description: "Gold, heavy, and worn ironically. Probably.",
     rarity: "rare",
-    frames: dollarChainFrames,
+    get frames() {
+      return dollarChainFrames();
+    },
     equipable: true,
     equipSlot: "body",
     minStage: 3,
@@ -5613,7 +5774,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "Woodland camo with a blaze-orange lining. Blends in, stands out.",
     rarity: "rare",
-    frames: camoCloakFrames,
+    get frames() {
+      return camoCloakFrames();
+    },
     equipable: true,
     equipSlot: "back",
     minStage: 3,
@@ -5625,7 +5788,9 @@ export const ITEMS: ItemDef[] = [
     name: "Shiny Loafers",
     description: "Polished oxblood penny loafers. No socks.",
     rarity: "rare",
-    frames: shinyLoafersFrames,
+    get frames() {
+      return shinyLoafersFrames();
+    },
     equipable: true,
     equipSlot: "feet",
     sellPrice: 250,
@@ -5637,7 +5802,9 @@ export const ITEMS: ItemDef[] = [
     description:
       "A light, milky coffee skin with a head of foam. Oat, obviously.",
     rarity: "rare",
-    frames: latteFrames,
+    get frames() {
+      return latteFrames();
+    },
     equipable: true,
     equipSlot: "color",
     sellPrice: 250,

@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { inSeason } from "./ambient";
+import { useCastsShadows } from "./castsShadows";
 import {
   cellCenter,
   EIGHTH,
@@ -203,6 +204,7 @@ const deckBenchMaterial = new THREE.MeshLambertMaterial(BENCH_LOOK);
 
 /** Every bench on the map, as one mesh (unseasoned on a ship's deck). */
 export function Benches({ map }: { map: TownMap }) {
+  const casts = useCastsShadows();
   const geometry = useMemo(() => {
     const benches = benchesOf(map);
     if (benches.length === 0) return null;
@@ -218,7 +220,7 @@ export function Benches({ map }: { map: TownMap }) {
     <mesh
       geometry={geometry}
       material={map.ship ? deckBenchMaterial : benchMaterial}
-      castShadow
+      castShadow={casts}
       receiveShadow
     />
   );

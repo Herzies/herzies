@@ -6,6 +6,7 @@ import {
   bridgeAxis,
   cellShade,
   elevation,
+  gridKey,
   groundBlend,
   groundHeight,
   islandRadius,
@@ -100,7 +101,25 @@ function groundGeometry(map: TownMap): THREE.BufferGeometry {
   const gravel: number[] = [];
   const a = new THREE.Color();
   const b = new THREE.Color();
+  // A point is shared by up to six triangles (the mesh isn't indexed, so
+  // each face stays flat): worked out the first time, copied after.
+  const key = gridKey(map, SUB);
+  const first = new Map<number, number>();
   const vertex = (vx: number, vz: number) => {
+    const k = key(vx, vz);
+    const at = first.get(k);
+    if (at !== undefined) {
+      pos.push(pos[at * 3], pos[at * 3 + 1], pos[at * 3 + 2]);
+      col.push(col[at * 3], col[at * 3 + 1], col[at * 3 + 2]);
+      gravelCol.push(
+        gravelCol[at * 3],
+        gravelCol[at * 3 + 1],
+        gravelCol[at * 3 + 2],
+      );
+      gravel.push(gravel[at]);
+      return;
+    }
+    first.set(k, gravel.length);
     const [x, z] = corner(map, vx, vz);
     const p = groundPoint(map, x, z, a, b);
     pos.push(x, p.y, z);
@@ -364,9 +383,23 @@ function Boards({
   );
 }
 
+/** Each map's ground, built once and kept: the same every time its island
+ * is mounted (the Town reopened, back out of the cave or the Tower), and
+ * building it is most of loading the Town. Disposing it on unmount frees
+ * only what's on the GPU; it's uploaded again when next drawn. */
+const builtGround = new WeakMap<TownMap, THREE.BufferGeometry>();
+function groundOf(map: TownMap): THREE.BufferGeometry {
+  let g = builtGround.get(map);
+  if (!g) {
+    g = groundGeometry(map);
+    builtGround.set(map, g);
+  }
+  return g;
+}
+
 /** The island's top as the map paints it: ground, ponds and bridges. */
 export function Ground({ map }: { map: TownMap }) {
-  const ground = useMemo(() => groundGeometry(map), [map]);
+  const ground = useMemo(() => groundOf(map), [map]);
   const bridges = useMemo(() => bridgeParts(map), [map]);
   useLayoutEffect(
     () => () => {

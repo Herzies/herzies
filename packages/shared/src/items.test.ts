@@ -474,11 +474,11 @@ describe("seasonal drop windows", () => {
       "feet",
     ]);
     expect(getHerzieStats({ feet: "eivinds-evasive-pair" }).moveSpeed).toBe(20);
-    // With the Tailwind Cloak it runs into the cap.
+    // With the Tailwind Cloak, the two add up.
     expect(
       getHerzieStats({ feet: "eivinds-evasive-pair", back: "tailwind-cloak" })
         .moveSpeed,
-    ).toBe(MAX_MOVE_SPEED);
+    ).toBe(28);
     // Drop-only: in the listening pool and boss loot, never in a shop.
     expect(NON_DROPPABLE_ITEM_IDS).not.toContain("eivinds-evasive-pair");
     expect(bossLootWeights().map((w) => w.itemId)).toContain(
@@ -495,7 +495,7 @@ describe("seasonal drop windows", () => {
     expect(bossLootWeights().map((w) => w.itemId)).toContain("eivinds-wings");
   });
 
-  it("makes the shoes and wings Eivind's set: +10 luck, move speed at the cap", () => {
+  it("makes the shoes and wings Eivind's set: +10 luck, +25% move speed", () => {
     const set = getItemSet("eivinds-wings");
     expect(set?.itemIds).toEqual(["eivinds-evasive-pair", "eivinds-wings"]);
     expect(getHerzieStats({ back: "eivinds-wings" }).luck).toBe(15);
@@ -503,7 +503,7 @@ describe("seasonal drop windows", () => {
       feet: "eivinds-evasive-pair",
       back: "eivinds-wings",
     });
-    expect(both.moveSpeed).toBe(MAX_MOVE_SPEED);
+    expect(both.moveSpeed).toBe(25);
     // The wings' 15, and the set's 10.
     expect(both.luck).toBe(25);
   });
@@ -2005,11 +2005,30 @@ describe("cloaks", () => {
       getHerzieStats({ back: "tailwind-cloak" }, { "tailwind-cloak": 50 })
         .moveSpeed,
     ).toBe(MAX_MOVE_SPEED);
-    // town-server rules.ts lets a mover cover TOWN_SPRINT_SPEED × 1.5 a
+    // town-server rules.ts lets a mover cover TOWN_SPRINT_SPEED × 1.8 a
     // second before it corrects them; the fastest gear must stay under it.
     expect(TOWN_SPRINT_SPEED * (1 + MAX_MOVE_SPEED / 100)).toBeLessThan(
-      TOWN_SPRINT_SPEED * 1.5,
+      TOWN_SPRINT_SPEED * 1.8,
     );
+  });
+
+  it("lets the fastest gear count in full, upgrades and all", () => {
+    // Each slot's fastest item at the top upgrade level (a die adds 1 to
+    // every stat it has), worn together: none of it held back by the cap.
+    const best = new Map<string, number>();
+    for (const item of ITEMS) {
+      const speed = item.stats?.moveSpeed;
+      if (!speed || !item.equipSlot) continue;
+      const top = speed + (item.noUpgrade ? 0 : MAX_ITEM_UPGRADE_LEVEL);
+      best.set(item.equipSlot, Math.max(best.get(item.equipSlot) ?? 0, top));
+    }
+    const fastest = [...best.values()].reduce((a, b) => a + b, 0);
+    expect(fastest).toBeLessThanOrEqual(MAX_MOVE_SPEED);
+    const upgraded = getHerzieStatsFromUnits([
+      unit("f", "eivinds-evasive-pair", MAX_ITEM_UPGRADE_LEVEL, "feet"),
+      unit("w", "eivinds-wings", MAX_ITEM_UPGRADE_LEVEL, "back"),
+    ]);
+    expect(upgraded.moveSpeed).toBe(45);
   });
 });
 

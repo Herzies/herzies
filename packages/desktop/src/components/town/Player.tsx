@@ -159,6 +159,7 @@ export function Player({
   deck = null,
   name,
   title,
+  moveSpeed,
 }: {
   /** The island it walks on: its ground's ups and downs. */
   map: TownMap;
@@ -178,6 +179,10 @@ export function Player({
   name?: string;
   /** The title you wear (a titles.ts id), under the name. */
   title?: string | null;
+  /** Its gear's move speed (percent), upgrades and all: what the app's
+   * units add up to. Without it (the sandbox, previews), the catalog's
+   * number for what it wears. */
+  moveSpeed?: number;
 }) {
   const rt = useTownRuntime();
   const frame = useShipFrame(deck);
@@ -244,23 +249,21 @@ export function Player({
   const mountedOn = useRef(townSave.map);
 
   const equippedKey = JSON.stringify(look.equipped ?? null);
-  // Its gear's move speed (the Tailwind Cloak): no die can raise it
-  // (noUpgrade), so the catalog's number off `equipped` is the whole of it.
-  // Not its ground accessories': they stay Home (and the town server, which
-  // checks the speed, never sees them).
+  // Its gear's move speed. Not its ground accessories': they stay Home.
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the look's content
   const speedScale = useMemo(
     () =>
       1 +
-      getHerzieStats(
-        look.equipped && {
-          ...look.equipped,
-          ground_left: undefined,
-          ground_right: undefined,
-        },
-      ).moveSpeed /
+      (moveSpeed ??
+        getHerzieStats(
+          look.equipped && {
+            ...look.equipped,
+            ground_left: undefined,
+            ground_right: undefined,
+          },
+        ).moveSpeed) /
         100,
-    [equippedKey],
+    [equippedKey, moveSpeed],
   );
   // Rebuilt when its gear changes; the new one carries on from the last
   // (see carryOver), so putting a hat on doesn't reset it or its cat.

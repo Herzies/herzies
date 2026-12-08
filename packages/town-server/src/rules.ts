@@ -13,15 +13,19 @@ import {
   type TownMapId,
 } from "@herzies/shared/town-net";
 
-/** How much faster than sprinting a herzie may seem to go. Packets arrive
+/** The fastest a herzie really goes: a sprint with the most its gear can
+ * add (MAX_MOVE_SPEED, +50%; shared items.test.ts keeps the gear inside
+ * it). */
+const TOP_SPEED = TOWN_SPRINT_SPEED * 1.5;
+/** How much faster than that a herzie may seem to go. Packets arrive
  * bunched up, so some slack is needed on top of the real top speed. */
-const SPEED_SLACK = 1.5;
+const SPEED_SLACK = 1.2;
 /** Distance a herzie may build up while its packets are delayed. */
-const MAX_BUDGET = TOWN_SPRINT_SPEED * SPEED_SLACK * 2;
+const MAX_BUDGET = TOP_SPEED * 2;
 /** In a fight (the boss room, the Tower, a duel) less: a whole budget
  * there is a step out of a telegraph and back, or across the arena to a
  * boss. A lag spike longer than this is corrected, as fighting games do. */
-const FIGHT_BUDGET = TOWN_SPRINT_SPEED * SPEED_SLACK * 1.25;
+const FIGHT_BUDGET = TOP_SPEED * 1.25;
 
 function fightRules(map: TownMapId, g?: MoveGuard): boolean {
   return TOWN_TICKETED_MAPS.has(map) || !!g?.fight;
@@ -72,10 +76,7 @@ export function checkMove(
   if (!inTownBounds(map, x, z, EDGE_TOLERANCE)) return false;
   const cap = budgetFor(map, g);
   const elapsed = Math.max(0, now - g.at) / 1000;
-  const budget = Math.min(
-    cap,
-    g.budget + elapsed * TOWN_SPRINT_SPEED * SPEED_SLACK,
-  );
+  const budget = Math.min(cap, g.budget + elapsed * TOP_SPEED * SPEED_SLACK);
   const distance = Math.hypot(x - g.x, z - g.z);
   // Anywhere peaceful, a jump onto the spawn is a respawn. In a fight it
   // must be one the server sent (or anyone could hop out of a slam).

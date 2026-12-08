@@ -5,11 +5,13 @@ import {
   type SkillId,
   skillValue,
 } from "@herzies/shared";
+import { towerBoonTotals } from "@herzies/shared/tower";
 import { useSyncExternalStore } from "react";
 import { notify } from "../../../lib/notices";
 import { offerSkillSlot } from "../hotbarSlots";
 import { clearBleeds } from "./bleeds";
 import { addDome, clearDomes } from "./domes";
+import { bossFight } from "./fight";
 import { clearSlams } from "./slams";
 import { clearStuns } from "./stuns";
 import { clearTraps } from "./traps";
@@ -200,11 +202,20 @@ export function skillReady(id: SkillId, now: number): boolean {
   );
 }
 
+/** How long your skill `id` takes to come back: its cooldown, less the
+ * Tower climb's Tempo boons, as the server counts it (town-server
+ * fight.ts). Predicted without them, a press waited out the whole cooldown
+ * and the boon did nothing. */
+export function cooldownMs(id: SkillId): number {
+  const boons = bossFight.tower?.boons;
+  const tempo = boons?.length ? towerBoonTotals(boons).tempo : 0;
+  return SKILL_DEFS[id].cooldownMs * (1 - tempo);
+}
+
 /** You used `id`: start its predicted cooldown (a resurrect's channel is
  * all it blocks until it lands). Returns the seq to send. */
 export function startCooldown(id: SkillId, now: number): number {
-  const def = SKILL_DEFS[id];
-  const span = def.channelMs ?? def.cooldownMs;
+  const span = SKILL_DEFS[id].channelMs ?? cooldownMs(id);
   skills.readyAt.set(id, now + span);
   skills.spanMs.set(id, span);
   skills.seq++;
@@ -222,10 +233,7 @@ export function setReadyAt(id: SkillId, at: number): void {
   skills.readyAt.set(id, at);
   // A cooldown already under way: its whole length, so the shade shows
   // what's left of it, not a fresh full bar.
-  skills.spanMs.set(
-    id,
-    Math.max(at - performance.now(), SKILL_DEFS[id].cooldownMs),
-  );
+  skills.spanMs.set(id, Math.max(at - performance.now(), cooldownMs(id)));
   emitSkills();
 }
 

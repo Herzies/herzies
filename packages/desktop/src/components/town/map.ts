@@ -1053,11 +1053,27 @@ export const BLEND_RADIUS = 0.6;
 export type GroundBlend = { grass: number; gravel: number; wet: number };
 
 export function groundBlend(map: TownMap, x: number, z: number): GroundBlend {
+  // The spot nudged by noise, so edges wander: the same noise for both
+  // blurs, only scaled differently.
+  const coarseX = wobble(x * 0.22, z * 0.22, 1);
+  const fineX = wobble(x * 0.9, z * 0.9, 2);
+  const coarseZ = wobble(x * 0.22, z * 0.22, 3);
+  const fineZ = wobble(x * 0.9, z * 0.9, 4);
   // Grass and gravel keep a tight look (a 1-wide path must survive); the
   // water's edge is taken from a much wider blur, so a painted staircase
   // of cells becomes one long, gently wandering curve.
-  const tight = kernel(map, x, z, 1.2, 0.15, 0.05);
-  const wide = kernel(map, x, z, WIDE_REACH, 0.3, 0.08);
+  const tight = kernel(
+    map,
+    x + 0.15 * coarseX + 0.05 * fineX,
+    z + 0.15 * coarseZ + 0.05 * fineZ,
+    1.2,
+  );
+  const wide = kernel(
+    map,
+    x + 0.3 * coarseX + 0.08 * fineX,
+    z + 0.3 * coarseZ + 0.08 * fineZ,
+    WIDE_REACH,
+  );
   // Steepen the wide field back to the usual bank width, around its 0.5
   // contour (where the painted shore is).
   const wet = Math.min(1, Math.max(0, 0.5 + (wide.wet - 0.5) * WIDE_GAIN));
@@ -1072,25 +1088,15 @@ export const WIDE_REACH = 2;
 const WIDE_GAIN = 1.65;
 
 /** The terrain round a point averaged by a round, smooth kernel over the
- * cell centres, the spot nudged by noise so edges wander. */
+ * cell centres. */
 function kernel(
   map: TownMap,
-  x: number,
-  z: number,
+  wx: number,
+  wz: number,
   reach: number,
-  big: number,
-  small: number,
 ): GroundBlend {
   const out = { grass: 0, gravel: 0, wet: 0 };
   const half = map.size / 2;
-  const wx =
-    x +
-    big * wobble(x * 0.22, z * 0.22, 1) +
-    small * wobble(x * 0.9, z * 0.9, 2);
-  const wz =
-    z +
-    big * wobble(x * 0.22, z * 0.22, 3) +
-    small * wobble(x * 0.9, z * 0.9, 4);
   const [c0, r0] = cellAt(map, wx - reach, wz - reach);
   const [c1, r1] = cellAt(map, wx + reach, wz + reach);
   let total = 0;
@@ -1129,6 +1135,20 @@ function wobble(x: number, z: number, seed: number): number {
     (h(i, j) * (1 - ux) + h(i + 1, j) * ux) * (1 - uz) +
     (h(i, j + 1) * (1 - ux) + h(i + 1, j + 1) * ux) * uz
   );
+}
+
+/** Names a point on a grid of 1/`per` steps over the map, as one number.
+ * The mesh builders' vertices sit on cell corners split `per` ways, and
+ * each is shared by several triangles: keyed by this, it's worked out
+ * once. */
+export function gridKey(
+  map: Grid,
+  per: number,
+): (x: number, z: number) => number {
+  const half = map.size / 2;
+  const stride = map.size * per + 1;
+  return (x, z) =>
+    Math.round((x + half) * per) * stride + Math.round((z + half) * per);
 }
 
 /** Whether a cell's ground is the same all over: it and every cell round

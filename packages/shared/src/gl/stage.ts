@@ -28,15 +28,16 @@ export type StageView = {
 /** The longest frame step animations are allowed to take: coming back to a
  * hidden page shouldn't fast-forward everything. */
 const MAX_DT = 0.1;
-/** How often (in frames) to look again for the elements that clip a view. */
-const CLIP_REFRESH_FRAMES = 60;
+/** How often (ms) to look again for the elements that clip a view. */
+const CLIP_REFRESH_MS = 1000;
 
 type Entry = {
   view: StageView;
   clips: HTMLElement[];
   /** The element `clips` were found for: the view's, or the bleed box. */
   clipsOf: HTMLElement | null;
-  clipAge: number;
+  /** When `clips` were last looked for (performance.now()). */
+  clipsAt: number;
 };
 
 /**
@@ -157,7 +158,7 @@ export class HerzieStage {
       view,
       clips: [],
       clipsOf: null,
-      clipAge: CLIP_REFRESH_FRAMES,
+      clipsAt: Number.NEGATIVE_INFINITY,
     };
     this.entries.add(entry);
     this.lastLayout = "";
@@ -267,6 +268,7 @@ export class HerzieStage {
     let layout = `${width}x${height}`;
     let idle = true;
     const bleedBox = this.bleedBox?.isConnected ? this.bleedBox : null;
+    const now = performance.now();
     for (const entry of this.entries) {
       const { view } = entry;
       const el = view.element;
@@ -293,8 +295,8 @@ export class HerzieStage {
         const b = bleedBox.getBoundingClientRect();
         area = new DOMRect(b.left - ox, b.top - oy, b.width, b.height);
       }
-      if (++entry.clipAge >= CLIP_REFRESH_FRAMES || entry.clipsOf !== from) {
-        entry.clipAge = 0;
+      if (now - entry.clipsAt >= CLIP_REFRESH_MS || entry.clipsOf !== from) {
+        entry.clipsAt = now;
         entry.clips = clippingAncestors(from);
         entry.clipsOf = from;
       }

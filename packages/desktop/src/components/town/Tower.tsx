@@ -11,6 +11,7 @@ import {
   windowGlow,
 } from "./Buildings";
 import { CLOUD } from "./Clouds";
+import { useCastsShadows } from "./castsShadows";
 import { SKY_GRADIENT_GLSL, skyUniforms } from "./Islands";
 import { buildingsOf, type TownMap } from "./map";
 import {
@@ -820,6 +821,7 @@ const shadowOnly = new THREE.MeshBasicMaterial({
 
 /** Every Tower on the map (the home island has one). */
 export function Tower({ map }: { map: TownMap }) {
+  const casts = useCastsShadows();
   const towers = useMemo(
     () =>
       buildingsOf(map)
@@ -842,7 +844,11 @@ export function Tower({ map }: { map: TownMap }) {
           <mesh geometry={parts.body} material={bodyMaterial} receiveShadow />
           <mesh geometry={parts.glow} material={glassMaterial} />
           <mesh geometry={parts.collar} material={collarMaterial} />
-          <mesh geometry={parts.shadow} material={shadowOnly} castShadow />
+          <mesh
+            geometry={parts.shadow}
+            material={shadowOnly}
+            castShadow={casts}
+          />
         </group>
       ))}
     </>

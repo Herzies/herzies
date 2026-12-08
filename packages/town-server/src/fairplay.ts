@@ -63,8 +63,8 @@ export const BLINK_SPEED = 12;
 /** A warning shorter than this (ms from appearing to landing) is short. */
 export const SHORT_WARNING_MS = 700;
 /** The fastest a herzie runs: a sprint with the most gear can add
- * (MAX_MOVE_SPEED, 25%; a test keeps the two in step). */
-export const FASTEST = TOWN_SPRINT_SPEED * 1.25;
+ * (MAX_MOVE_SPEED, 50%; a test keeps the two in step). */
+export const FASTEST = TOWN_SPRINT_SPEED * 1.5;
 /** Leaving this long or less before an attack the herzie stands in lands
  * is leaving mid-attack. */
 export const LEFT_MID_ATTACK_MS = 1_000;

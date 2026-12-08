@@ -3,6 +3,8 @@ mod artwork;
 mod auth;
 mod collects;
 mod enrichment;
+#[cfg(target_os = "macos")]
+mod frame_rate;
 mod game;
 mod hatch;
 #[cfg(target_os = "macos")]
@@ -1243,12 +1245,9 @@ async fn collect_drop(
     }
     if matches!(outcome, Ok(CollectOutcome::BagFull)) {
         // We thought there was room and the server didn't: our copy of the
-        // bag is off. Take the server's, now, rather than at the next sync.
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let state = app.state::<SharedState>();
-            let _ = fetch_inventory(app.clone(), state).await;
-        });
+        // bag is off. Take the server's before answering, so the app weighs
+        // the refusal against the real count (LootDrops' refusals).
+        let _ = fetch_inventory(app.clone(), app.state::<SharedState>()).await;
     }
     outcome.map(CollectOutcome::as_str)
 }
@@ -1429,6 +1428,18 @@ fn set_ghost_mode(enabled: bool) {
 #[tauri::command]
 fn get_ghost_mode() -> bool {
     tray::is_ghost_mode()
+}
+
+/// Which kinds of player count toward listening (Settings > Privacy).
+#[tauri::command]
+fn set_listening_sources(sources: ListeningSources) {
+    nowplaying::set_listening_sources(sources);
+    storage::save_listening_sources(sources);
+}
+
+#[tauri::command]
+fn get_listening_sources() -> ListeningSources {
+    nowplaying::listening_sources()
 }
 
 #[tauri::command]
@@ -2375,6 +2386,16 @@ async fn flush_before_relaunch(app: AppHandle) {
     flush_pending_sync(&app).await;
 }
 
+/// A notification as one line of the activity log: "Title: body", or
+/// "Title! body" when the title already ends a sentence.
+fn activity_line(title: &str, body: &str) -> String {
+    if title.ends_with(['!', '?', '.']) {
+        format!("{} {}", title, body)
+    } else {
+        format!("{}: {}", title, body)
+    }
+}
+
 fn send_notification(app: &AppHandle, title: &str, body: &str, deep_link: Option<&str>) {
     // Store deep link so RunEvent::Reopen (notification click) and on_focus
     // (tray re-open) can deliver it once the user surfaces the window.
@@ -2680,7 +2701,7 @@ async fn events_watch_loop(app: AppHandle) {
                     if mins == 1 { "minute" } else { "minutes" }
                 );
                 send_notification(&app, &title, &body, Some("events"));
-                let _ = app.emit("activity", format!("{}: {}", title, body));
+                let _ = app.emit("activity", activity_line(&title, &body));
                 continue;
             }
             let fallback_body = if event.event_type == "song_hunt" {
@@ -2703,7 +2724,7 @@ async fn events_watch_loop(app: AppHandle) {
                     .unwrap_or(fallback_body)
             };
             send_notification(&app, &title, body, Some("events"));
-            let _ = app.emit("activity", format!("{}: {}", title, body));
+            let _ = app.emit("activity", activity_line(&title, body));
         }
 
         // Forget events that have ended so the set stays bounded (and a future
@@ -3072,7 +3093,7 @@ async fn sync_tick_with(
             let title = "Your resonance is full";
             let body = "Attune at the Crystal in Town to collect it. Past full, it only charges at a quarter speed.";
             send_notification(app, title, body, None);
-            let _ = app.emit("activity", format!("{}: {}", title, body));
+            let _ = app.emit("activity", activity_line(title, body));
         }
 
         // Show server-sent notifications (item drops, etc.)
@@ -3081,7 +3102,7 @@ async fn sync_tick_with(
                 let _ = app.emit("activity", &notif.message);
             } else {
                 send_notification(app, &notif.title, &notif.message, notif.item_id.as_deref());
-                let _ = app.emit("activity", format!("{}: {}", notif.title, notif.message));
+                let _ = app.emit("activity", activity_line(&notif.title, &notif.message));
             }
         }
 
@@ -3301,6 +3322,8 @@ pub fn run() {
             set_town_expanded,
             set_ghost_mode,
             get_ghost_mode,
+            set_listening_sources,
+            get_listening_sources,
             fetch_active_events,
             fetch_town_ticket,
             town_vitals,
@@ -3379,6 +3402,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 tray::use_native_corners(&window);
+                frame_rate::unlock(&window);
             }
 
             // Set up tray icon
@@ -3389,6 +3413,9 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(storage::load_always_on_top());
             }
+            // Restore which players count toward listening — before the
+            // poll loop below makes its first read.
+            nowplaying::set_listening_sources(storage::load_listening_sources());
 
             // Closing the window (red button, Cmd-W) keeps Herzies running in
             // the menu bar, listening; Quit is in the tray menu and Cmd-Q.

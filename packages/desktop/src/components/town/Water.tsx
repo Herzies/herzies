@@ -7,6 +7,7 @@ import {
   BLEND_RADIUS,
   cellCenter,
   elevation,
+  gridKey,
   groundBlend,
   inland,
   isOpenWater,
@@ -56,7 +57,19 @@ export function waterGeometry(map: TownMap): THREE.BufferGeometry {
   const shore: number[] = [];
   const step = 1 / SPLIT;
   const HALF = map.size / 2;
+  // A point is shared by up to six triangles: worked out once, copied
+  // after (see the ground's).
+  const key = gridKey(map, SPLIT);
+  const first = new Map<number, number>();
   const vertex = (x: number, z: number) => {
+    const k = key(x, z);
+    const at = first.get(k);
+    if (at !== undefined) {
+      pos.push(pos[at * 3], pos[at * 3 + 1], pos[at * 3 + 2]);
+      shore.push(shore[at]);
+      return;
+    }
+    first.set(k, shore.length);
     pos.push(x, elevation(map, x, z) + SURFACE, z);
     shore.push(shoreDistance(map, x, z));
   };
@@ -309,9 +322,20 @@ function FishRings({ map }: { map: TownMap }) {
   );
 }
 
+/** Each map's water, built once and kept (see the ground's). */
+const builtWater = new WeakMap<TownMap, THREE.BufferGeometry>();
+function waterOf(map: TownMap): THREE.BufferGeometry {
+  let g = builtWater.get(map);
+  if (!g) {
+    g = waterGeometry(map);
+    builtWater.set(map, g);
+  }
+  return g;
+}
+
 /** The ponds and streams' surface, and the odd fish. */
 export function Water({ map }: { map: TownMap }) {
-  const geometry = useMemo(() => waterGeometry(map), [map]);
+  const geometry = useMemo(() => waterOf(map), [map]);
   useLayoutEffect(() => () => geometry.dispose(), [geometry]);
   const material = useMemo(waterMaterial, []);
   useLayoutEffect(() => () => material.dispose(), [material]);

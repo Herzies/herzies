@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ambient, inSeason, seeThrough } from "./ambient";
+import { useCastsShadows } from "./castsShadows";
 import type { Bulb } from "./fairyLights";
 import {
   type Building,
@@ -1375,6 +1376,7 @@ export const lanternMaterial = glassLighting(
  * Tower), fading into the sky as no other building does.
  */
 export function Buildings({ map }: { map: TownMap }) {
+  const casts = useCastsShadows();
   const built = useMemo(() => {
     const parts = buildingsOf(map)
       .filter((b) => b.kind !== "tower")
@@ -1402,7 +1404,7 @@ export function Buildings({ map }: { map: TownMap }) {
       <mesh
         geometry={built.body}
         material={bodyMaterial}
-        castShadow
+        castShadow={casts}
         receiveShadow
       />
       {built.glow && <mesh geometry={built.glow} material={windowMaterial} />}

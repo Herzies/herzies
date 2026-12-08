@@ -1,6 +1,7 @@
 import { mulberry32 } from "@herzies/shared";
 import { useLayoutEffect, useRef } from "react";
 import * as THREE from "three";
+import { useCastsShadows } from "./castsShadows";
 
 // What the Town's instanced scenery is made of: a thing placed on the
 // ground, the parts it's drawn with, and one draw call per part.
@@ -62,6 +63,7 @@ export function PartMesh({
   things: Placed[];
   cast: boolean;
 }) {
+  const casts = useCastsShadows();
   const ref = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
     const mesh = ref.current;
@@ -116,7 +118,7 @@ export function PartMesh({
       ref={ref}
       args={[part.geometry, part.material, count]}
       customDepthMaterial={part.shadow}
-      castShadow={cast}
+      castShadow={cast && casts}
       receiveShadow
     />
   );

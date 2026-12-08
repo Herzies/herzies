@@ -105,10 +105,12 @@ function OneCrystal({ spot }: { spot: CrystalSpot }) {
     }),
     [],
   );
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, dt) => {
     const t = clock.elapsedTime;
-    // Ease the charge toward the live value so a sync's jump glides.
-    uCharge.value += (crystalLive.charge - uCharge.value) * 0.05;
+    // Ease the charge toward the live value so a sync's jump glides (5% of
+    // the way per 60th of a second, at any frame rate).
+    uCharge.value +=
+      (crystalLive.charge - uCharge.value) * (1 - 0.95 ** (dt * 60));
     const since = performance.now() / 1000 - crystalLive.burstAt;
     const burst =
       since >= 0 && since < BURST_SECONDS
