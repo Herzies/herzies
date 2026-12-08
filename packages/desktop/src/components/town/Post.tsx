@@ -22,8 +22,8 @@ import { WEATHER_ON } from "./weather";
 
 /** How many frames the world's drawn, unseen, to warm it (see Post). */
 const WARM_FRAMES = 3;
-/** How often (frames) the world's looked at to see whether it's grown. */
-const WARM_CHECK_FRAMES = 90;
+/** How often (seconds) the world's looked at to see whether it's grown. */
+const WARM_CHECK_SECONDS = 1.5;
 /** Frames the world runs before the loading screen lifts, when the app
  * opens out in it rather than at Home: past the first ones, which compile
  * and upload. */
@@ -100,7 +100,7 @@ export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
      * world loads in pieces (the island, its physics, who's about), and
      * each new piece is warmed in turn. */
     things: -1,
-    /** Frames until it's next counted. */
+    /** Seconds until it's next counted. */
     countIn: 0,
     /** Frames drawn out in the world (not at Home). */
     worldFrames: 0,
@@ -112,7 +112,7 @@ export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
     };
   }, []);
   // Before the composer draws (it draws at priority 1).
-  useFrame(() => {
+  useFrame((_, delta) => {
     const w = warm.current;
     const settled = homeMode.full;
     // Out in the world (where the app opens), there's no Home to warm it
@@ -121,8 +121,9 @@ export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
     if (!settled && ++w.worldFrames === WORLD_SETTLE_FRAMES) markWorldSettled();
     // Now and then, settled at Home: has the world grown since?
     if (settled && w.state !== "compiling" && w.state !== "drawing") {
-      if (--w.countIn <= 0) {
-        w.countIn = WARM_CHECK_FRAMES;
+      w.countIn -= delta;
+      if (w.countIn <= 0) {
+        w.countIn = WARM_CHECK_SECONDS;
         let things = 0;
         scene.traverse((o) => {
           if ((o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints)

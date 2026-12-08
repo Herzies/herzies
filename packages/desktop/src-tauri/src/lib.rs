@@ -3,6 +3,8 @@ mod artwork;
 mod auth;
 mod collects;
 mod enrichment;
+#[cfg(target_os = "macos")]
+mod frame_rate;
 mod game;
 mod hatch;
 #[cfg(target_os = "macos")]
@@ -3386,6 +3388,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 tray::use_native_corners(&window);
+                frame_rate::unlock(&window);
             }
 
             // Set up tray icon

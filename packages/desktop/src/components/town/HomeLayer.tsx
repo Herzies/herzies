@@ -36,9 +36,9 @@ type Lit = THREE.Light & { shadow?: THREE.LightShadow };
 const WHITE = new THREE.Color(1, 1, 1);
 const BLACK = new THREE.Color(0, 0, 0);
 
-/** How often (frames) the lights are looked for again: the day cycle and
+/** How often (seconds) the lights are looked for again: the day cycle and
  * the lamps come and go with the island. */
-const LIGHTS_EVERY = 30;
+const LIGHTS_EVERY = 0.5;
 
 /**
  * Draws Home's layer over the finished frame, after the composer (which
@@ -53,7 +53,8 @@ export function HomeLayer() {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const camera = useThree((s) => s.camera);
-  const frames = useRef(0);
+  /** Seconds until the lights are looked for again. */
+  const lightsIn = useRef(0);
   const clear = useMemo(() => new THREE.Color(), []);
   /** The world's lights (the day cycle's, the lamps'), found now and then. */
   const lights = useRef<Lit[]>([]);
@@ -88,9 +89,11 @@ export function HomeLayer() {
     [],
   );
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     if (!homeMode.overlay) return;
-    if (frames.current++ % LIGHTS_EVERY === 0) {
+    lightsIn.current -= delta;
+    if (lightsIn.current <= 0) {
+      lightsIn.current = LIGHTS_EVERY;
       const found: Lit[] = [];
       scene.traverse((o) => {
         if (!(o as THREE.Light).isLight || o.userData.homeStudio) return;
