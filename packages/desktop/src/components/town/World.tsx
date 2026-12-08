@@ -5,6 +5,7 @@ import { Dock } from "./airship/Dock";
 import { Birds } from "./Birds";
 import { Bunting } from "./Bunting";
 import { Clouds } from "./Clouds";
+import { CastsShadows } from "./castsShadows";
 import { type Champions, useChampions } from "./champion";
 import type { Hour } from "./DayCycle";
 import { DayLight, type ShadowFocus } from "./DayLight";
@@ -189,19 +190,21 @@ function Island({
   champions: Champions;
 }) {
   return (
-    <group position={map.origin}>
-      <HomeIsland radius={islandRadius(map)} />
-      <Ground map={map} />
-      <Props map={map} champions={champions} backdrop={!full} />
-      <Dock map={map} />
-      {full && (
-        <>
-          <Bunting map={map} />
-          <Birds map={map} />
-          {WEATHER_ON && <Weather map={map} />}
-          <Particles map={map} />
-        </>
-      )}
-    </group>
+    <CastsShadows.Provider value={full}>
+      <group position={map.origin}>
+        <HomeIsland radius={islandRadius(map)} />
+        <Ground map={map} />
+        <Props map={map} champions={champions} backdrop={!full} />
+        <Dock map={map} />
+        {full && (
+          <>
+            <Bunting map={map} />
+            <Birds map={map} />
+            {WEATHER_ON && <Weather map={map} />}
+            <Particles map={map} />
+          </>
+        )}
+      </group>
+    </CastsShadows.Provider>
   );
 }

@@ -1,5 +1,7 @@
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
+import type { Object3D } from "three";
+import { useCastsShadows } from "../castsShadows";
 import type { TownMap } from "../map";
 import { berthOf } from "./berth";
 import { dockOf } from "./boarding";
@@ -15,6 +17,18 @@ export function Dock({ map }: { map: TownMap }) {
     return b ? new DockModel(b) : null;
   }, [map]);
   useEffect(() => () => model?.dispose(), [model]);
+  // What of it casts shadows: only while its island does.
+  const casters = useMemo(() => {
+    const out: Object3D[] = [];
+    model?.root.traverse((o) => {
+      if (o.castShadow) out.push(o);
+    });
+    return out;
+  }, [model]);
+  const casts = useCastsShadows();
+  useLayoutEffect(() => {
+    for (const o of casters) o.castShadow = casts;
+  }, [casters, casts]);
   const dock = dockOf(map);
   const bell = useMemo(
     () => ({ bell: Number.POSITIVE_INFINITY, strikes: 0 }),

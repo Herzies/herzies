@@ -3,6 +3,7 @@ import { CylinderCollider } from "@react-three/rapier";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { useCastsShadows } from "../castsShadows";
 import type { TownMap } from "../map";
 import { DUMMY, type DummyState, dummiesOf, stepDummy } from "./dummy";
 
@@ -161,6 +162,7 @@ const baseMaterial = new THREE.MeshLambertMaterial({
 
 /** One dummy: its own material, so it can flash on its own. */
 function Dummy({ state, ground }: { state: DummyState; ground: number }) {
+  const casts = useCastsShadows();
   const rock = useRef<THREE.Group>(null);
   const bobble = useRef<THREE.Group>(null);
   const material = useMemo(
@@ -196,21 +198,21 @@ function Dummy({ state, ground }: { state: DummyState; ground: number }) {
       <mesh
         geometry={geometries.base}
         material={baseMaterial}
-        castShadow
+        castShadow={casts}
         receiveShadow
       />
       <group ref={rock} position-y={DUMMY.pivot}>
         <mesh
           geometry={geometries.body}
           material={material}
-          castShadow
+          castShadow={casts}
           receiveShadow
         />
         <group ref={bobble} position-y={NECK - DUMMY.pivot}>
           <mesh
             geometry={geometries.head}
             material={material}
-            castShadow
+            castShadow={casts}
             receiveShadow
           />
         </group>

@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { inSeason } from "./ambient";
+import { useCastsShadows } from "./castsShadows";
 import {
   cellCenter,
   EIGHTH,
@@ -210,6 +211,7 @@ const boardMaterial = inSeason(
 
 /** Every board on the map, as one mesh. */
 export function Boards({ map }: { map: TownMap }) {
+  const casts = useCastsShadows();
   const geometry = useMemo(() => {
     const boards = boardsOf(map);
     if (boards.length === 0) return null;
@@ -225,7 +227,7 @@ export function Boards({ map }: { map: TownMap }) {
     <mesh
       geometry={geometry}
       material={boardMaterial}
-      castShadow
+      castShadow={casts}
       receiveShadow
     />
   );

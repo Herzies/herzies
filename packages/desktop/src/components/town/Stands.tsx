@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { inSeason } from "./ambient";
+import { useCastsShadows } from "./castsShadows";
 import {
   cellCenter,
   EIGHTH,
@@ -185,6 +186,7 @@ const standMaterial = inSeason(
 
 /** Every stand on the map, as one mesh. */
 export function Stands({ map }: { map: TownMap }) {
+  const casts = useCastsShadows();
   const geometry = useMemo(() => {
     const stands = standsOf(map);
     if (stands.length === 0) return null;
@@ -200,7 +202,7 @@ export function Stands({ map }: { map: TownMap }) {
     <mesh
       geometry={geometry}
       material={standMaterial}
-      castShadow
+      castShadow={casts}
       receiveShadow
     />
   );
