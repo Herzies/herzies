@@ -361,6 +361,7 @@ export default function TownCanvas(props: TownCanvasProps) {
               name={props.playerName}
               title={props.playerTitle}
               deck={aboard}
+              moveSpeed={props.stats?.moveSpeed}
             />
             {aboard === null &&
               spots.map((s) => (

@@ -903,11 +903,13 @@ export const STAT_LABELS: Record<StatKey, string> = {
 };
 
 /** The most a herzie's gear can add to its walking and running speed, in
- * percent: room for Eivind's Evasive Pair (+20%) and a little more. The Town
- * server lets a mover go up to TOWN_SPRINT_SPEED × 1.5 before it corrects
- * them (town-server rules.ts); a test keeps this cap's sprint under that, so
- * faster gear never needs the server to know. */
-export const MAX_MOVE_SPEED = 25;
+ * percent: room for the fastest gear fully upgraded, Eivind's Evasive Pair
+ * (+20%) and Wings (+5%) at +10 each, and a little more (a test keeps every
+ * slot's fastest inside it). The Town server lets a mover go up to
+ * TOWN_SPRINT_SPEED × 1.8 before it corrects them (town-server rules.ts); a
+ * test keeps this cap's sprint under that, so faster gear never needs the
+ * server to know. */
+export const MAX_MOVE_SPEED = 50;
 
 /** Stats counted in percent (a 5 reads "5%"). */
 const PERCENT_STATS = new Set<StatKey>([
@@ -5371,7 +5373,7 @@ export const ITEMS: ItemDef[] = [
     equipSlot: "back",
     minStage: 3,
     sellPrice: 1500,
-    // With the Evasive Pair, exactly MAX_MOVE_SPEED.
+    // With the Evasive Pair, +25%: +45% with both at +10.
     stats: { moveSpeed: 5, luck: 15 },
   },
   // More from Fabulous Fabian (FF), the in-game clothing brand behind the FF
