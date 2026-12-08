@@ -1,4 +1,4 @@
-use crate::types::{ActiveMultiplier, Herzie, HerzieProfile, SessionData};
+use crate::types::{ActiveMultiplier, Herzie, HerzieProfile, ListeningSources, SessionData};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::collections::HashMap;
@@ -477,6 +477,9 @@ struct SettingsFile {
     /// Off unless the user turns it on.
     #[serde(default)]
     always_on_top: bool,
+    /// Which kinds of player count toward listening.
+    #[serde(default)]
+    listening_sources: ListeningSources,
 }
 
 fn default_pin_window() -> bool {
@@ -488,6 +491,7 @@ impl Default for SettingsFile {
         Self {
             pin_window: default_pin_window(),
             always_on_top: false,
+            listening_sources: ListeningSources::default(),
         }
     }
 }
@@ -524,6 +528,16 @@ pub fn load_always_on_top() -> bool {
 pub fn save_always_on_top(on: bool) {
     let mut settings = load_settings();
     settings.always_on_top = on;
+    save_settings(&settings);
+}
+
+pub fn load_listening_sources() -> ListeningSources {
+    load_settings().listening_sources
+}
+
+pub fn save_listening_sources(sources: ListeningSources) {
+    let mut settings = load_settings();
+    settings.listening_sources = sources;
     save_settings(&settings);
 }
 
@@ -710,5 +724,12 @@ mod tests {
                 fs::remove_file(&path).ok();
             }
         }
+    }
+
+    #[test]
+    fn settings_from_before_listening_sources_count_every_player() {
+        let settings: SettingsFile = serde_json::from_str(r#"{"pinWindow":false}"#).unwrap();
+        assert!(settings.listening_sources.music_apps);
+        assert!(settings.listening_sources.other_apps);
     }
 }

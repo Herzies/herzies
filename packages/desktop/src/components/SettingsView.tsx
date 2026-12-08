@@ -3,7 +3,7 @@ import type { Update } from "@tauri-apps/plugin-updater";
 import { useEffect, useState } from "react";
 import { IS_MAC } from "../lib/platform";
 import { cn } from "../lib/utils";
-import type { AppState } from "../tauri-bridge";
+import type { AppState, ListeningSources } from "../tauri-bridge";
 import { herzies, useGhostMode, useWindowPinned } from "../tauri-bridge";
 
 import { Checkbox } from "./Checkbox";
@@ -142,6 +142,21 @@ export function SettingsView({
       .then(setAlwaysOnTop)
       .catch(() => {});
   }, []);
+  const [sources, setSources] = useState<ListeningSources>({
+    musicApps: true,
+    otherApps: true,
+  });
+  useEffect(() => {
+    herzies
+      .getListeningSources()
+      .then(setSources)
+      .catch(() => {});
+  }, []);
+  const setSource = (key: keyof ListeningSources, on: boolean) => {
+    const next = { ...sources, [key]: on };
+    setSources(next);
+    herzies.setListeningSources(next).catch(() => setSources(sources));
+  };
 
   const shortcuts: { key: string; label: string }[] = [
     { key: "H", label: "Home" },
@@ -224,6 +239,38 @@ export function SettingsView({
               </span>
             </span>
           </Checkbox>
+          <div>
+            <div className="mb-1.5 text-ui">Count listening from</div>
+            <div className="flex flex-col gap-2">
+              <Checkbox
+                checked={sources.musicApps}
+                onChange={(on) => setSource("musicApps", on)}
+                className="items-start"
+              >
+                <span className="min-w-0">
+                  <span className="block text-ui">Music apps</span>
+                  <span className="block text-ui-sm text-text-dim">
+                    {IS_MAC
+                      ? "Apple Music, Spotify, Tidal and Qobuz."
+                      : "Spotify, Qobuz and Media Player."}
+                  </span>
+                </span>
+              </Checkbox>
+              <Checkbox
+                checked={sources.otherApps}
+                onChange={(on) => setSource("otherApps", on)}
+                className="items-start"
+              >
+                <span className="min-w-0">
+                  <span className="block text-ui">Browsers &amp; other apps</span>
+                  <span className="block text-ui-sm text-text-dim">
+                    YouTube, SoundCloud and any other player. A song counts
+                    once MusicBrainz knows it.
+                  </span>
+                </span>
+              </Checkbox>
+            </div>
+          </div>
           {state.herzie && (
             <div>
               <Checkbox

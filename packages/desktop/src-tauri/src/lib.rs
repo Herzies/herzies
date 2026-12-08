@@ -1430,6 +1430,18 @@ fn get_ghost_mode() -> bool {
     tray::is_ghost_mode()
 }
 
+/// Which kinds of player count toward listening (Settings > Privacy).
+#[tauri::command]
+fn set_listening_sources(sources: ListeningSources) {
+    nowplaying::set_listening_sources(sources);
+    storage::save_listening_sources(sources);
+}
+
+#[tauri::command]
+fn get_listening_sources() -> ListeningSources {
+    nowplaying::listening_sources()
+}
+
 #[tauri::command]
 async fn fetch_leaderboard(board: Option<String>) -> Result<serde_json::Value, String> {
     let client = api::http();
@@ -3310,6 +3322,8 @@ pub fn run() {
             set_town_expanded,
             set_ghost_mode,
             get_ghost_mode,
+            set_listening_sources,
+            get_listening_sources,
             fetch_active_events,
             fetch_town_ticket,
             town_vitals,
@@ -3399,6 +3413,9 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(storage::load_always_on_top());
             }
+            // Restore which players count toward listening — before the
+            // poll loop below makes its first read.
+            nowplaying::set_listening_sources(storage::load_listening_sources());
 
             // Closing the window (red button, Cmd-W) keeps Herzies running in
             // the menu bar, listening; Quit is in the tray menu and Cmd-Q.

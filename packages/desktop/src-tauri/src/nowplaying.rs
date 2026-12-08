@@ -1,4 +1,5 @@
-use crate::types::NowPlayingInfo;
+use crate::types::{ListeningSources, NowPlayingInfo};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 #[cfg(target_os = "macos")]
@@ -39,15 +40,43 @@ tell application "Spotify"
 end tell
 "#;
 
+/// The Settings > Privacy choice of which players count, mirrored from
+/// settings.json at startup so the poll loop never reads the file.
+static COUNT_MUSIC_APPS: AtomicBool = AtomicBool::new(true);
+static COUNT_OTHER_APPS: AtomicBool = AtomicBool::new(true);
+
+pub fn set_listening_sources(sources: ListeningSources) {
+    COUNT_MUSIC_APPS.store(sources.music_apps, Ordering::Relaxed);
+    COUNT_OTHER_APPS.store(sources.other_apps, Ordering::Relaxed);
+}
+
+pub fn listening_sources() -> ListeningSources {
+    ListeningSources {
+        music_apps: COUNT_MUSIC_APPS.load(Ordering::Relaxed),
+        other_apps: COUNT_OTHER_APPS.load(Ordering::Relaxed),
+    }
+}
+
 pub async fn get_now_playing() -> Option<NowPlayingInfo> {
     #[cfg(target_os = "macos")]
     {
+        let sources = listening_sources();
+
+        // MediaRemote only reports the most recent player. When that kind is
+        // switched off, fall through: Music or Spotify may still be playing
+        // behind, say, a YouTube tab.
         if crate::media_remote_adapter::is_configured() {
             if let Some(info) = crate::media_remote_adapter::get_now_playing().await {
-                return Some(info);
+                if sources.allows(&info) {
+                    return Some(info);
+                }
             }
         }
 
+        // Everything below is a music app.
+        if !sources.music_apps {
+            return None;
+        }
         if let Some(info) = query_app(MUSIC_SCRIPT, "Music").await {
             return Some(info);
         }
@@ -59,10 +88,12 @@ pub async fn get_now_playing() -> Option<NowPlayingInfo> {
 
     #[cfg(windows)]
     {
+        let sources = listening_sources();
         return tokio::task::spawn_blocking(crate::smtc_adapter::get_now_playing)
             .await
             .ok()
-            .flatten();
+            .flatten()
+            .filter(|info| sources.allows(info));
     }
 
     #[allow(unreachable_code)]

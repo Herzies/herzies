@@ -133,6 +133,14 @@ export interface LoadoutSwitchReply {
   report: LoadoutSwitchReport;
 }
 
+/** Which kinds of player count toward listening (Settings > Privacy). */
+export interface ListeningSources {
+  /** Apple Music, Spotify and other known players. */
+  musicApps: boolean;
+  /** Browsers and every other app; their songs count once MusicBrainz knows them. */
+  otherApps: boolean;
+}
+
 export interface AppState {
   herzie: Herzie | null;
   nowPlaying: {
@@ -595,6 +603,10 @@ export const herzies = {
   /** Float the window above all other windows. */
   setAlwaysOnTop: (on: boolean) => invoke<void>("set_always_on_top", { on }),
   getAlwaysOnTop: () => invoke<boolean>("get_always_on_top"),
+
+  setListeningSources: (sources: ListeningSources) =>
+    invoke<void>("set_listening_sources", { sources }),
+  getListeningSources: () => invoke<ListeningSources>("get_listening_sources"),
 
   /** "Ghost mode" — pause all listening tracking (no XP, minutes, or now playing). */
   setGhostMode: (enabled: boolean) => {
