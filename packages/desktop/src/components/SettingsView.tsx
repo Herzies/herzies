@@ -262,10 +262,12 @@ export function SettingsView({
                 className="items-start"
               >
                 <span className="min-w-0">
-                  <span className="block text-ui">Browsers &amp; other apps</span>
+                  <span className="block text-ui">
+                    Browsers &amp; other apps
+                  </span>
                   <span className="block text-ui-sm text-text-dim">
-                    YouTube, SoundCloud and any other player. A song counts
-                    once MusicBrainz knows it.
+                    YouTube, SoundCloud and any other player. A song counts once
+                    MusicBrainz knows it.
                   </span>
                 </span>
               </Checkbox>

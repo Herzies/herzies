@@ -59,8 +59,7 @@ unsafe fn disable_60fps_cap(webview: *mut AnyObject) -> bool {
     // An unknown selector raises an Objective-C exception, which can't
     // unwind through Rust: ask first.
     let lists: bool = unsafe { msg_send![class, respondsToSelector: sel!(_features)] };
-    let sets: bool =
-        unsafe { msg_send![prefs, respondsToSelector: sel!(_setEnabled:forFeature:)] };
+    let sets: bool = unsafe { msg_send![prefs, respondsToSelector: sel!(_setEnabled:forFeature:)] };
     if !lists || !sets {
         return false;
     }
