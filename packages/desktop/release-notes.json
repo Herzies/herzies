@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.1.0-beta.81",
+    "highlights": [
+      "better performance",
+      "settings to toggle music sources"
+    ]
+  },
+  {
     "version": "0.1.0-beta.80",
     "highlights": [
       "pip now has five dailies every day: something new, ten songs, five artists, a song from a decade, and half an hour of listening",
