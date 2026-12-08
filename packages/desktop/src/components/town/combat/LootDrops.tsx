@@ -94,9 +94,10 @@ const scratchV = new THREE.Vector3();
 /** The drop the spirit is on its way to or taking in, across every batch on
  * the ground: one at a time. */
 let errand: Drop | null = null;
-/** What it's been sent for and not got yet (on its way, taking it in):
- * counted against the bag before it goes for more, so it never goes for
- * what there's no room for. */
+/** What's on its way to the bag and not in it yet: what the spirit's been
+ * sent for, and what's flying to you as you walk up. Counted against the
+ * bag before anything else goes, so neither takes what there's no room
+ * for. */
 const claimed = new Set<Drop>();
 /** What it put in the bag that the bag doesn't show yet (the app's update
  * is on its way): counted too, until the bag next changes (`roomVersion`
@@ -109,8 +110,8 @@ let out = false;
 /** Drops the server turned down, by drop id (HomeDrops makes a new Drop when
  * one goes back on the ground, so not on the Drop). Neither the spirit nor
  * walking up tries one again by itself until the bag has more room than it
- * had then, or a while has passed: our idea of the bag was wrong once, and
- * going round again would just be refused again. */
+ * had once the refusal settled, or a while has passed: our idea of the bag
+ * was wrong once, and going round again would just be refused again. */
 const refusals = new Map<
   string,
   { free: number; until: number; tries: number; settleUntil: number }
@@ -120,15 +121,18 @@ const REFUSED_FULL_MS = 60_000;
 /** The call failed: tried again after this, doubling, up to a minute. */
 const RETRY_MS = 4_000;
 /** Right after a refusal the bag's count is still settling: the pickup's
- * undo, then the server's own count, land as updates of their own. Room
- * that turns up meanwhile is that, not a slot freed. */
+ * undo, the server's own count, and the other pickups of a burst land as
+ * updates of their own. The count it settles on is the one to beat. */
 const SETTLE_MS = 2_500;
 
 function refused(dropId: string, now: number): boolean {
   const r = refusals.get(dropId);
   if (!r) return false;
   if (now < r.settleUntil) {
-    r.free = Math.max(r.free, bagFree());
+    // The latest, not the most: the refusal came because our count was
+    // too high, and a slot freed later must beat the server's count, not
+    // ours from before it landed.
+    r.free = bagFree();
     return now < r.until;
   }
   if (now >= r.until || bagFree() > r.free) {
@@ -674,7 +678,8 @@ export function useDropLoop(
     // Anything taken off it some other way (a batch closed, the ground
     // changed under it) is no longer its business, or it would hold up the
     // hand-over and count against the bag for good.
-    for (const d of claimed) if (d.phase !== "fetching") claimed.delete(d);
+    for (const d of claimed)
+      if (d.phase !== "fetching" && d.phase !== "pulled") claimed.delete(d);
     const onFoot = herzie?.companionKind === "walker";
 
     const drops = source();
@@ -724,14 +729,20 @@ export function useDropLoop(
             claimed.delete(d);
             if (errand === d) errand = null;
           }
-          // Something that dropped while you listened is only taken with room
-          // in the bag for it; otherwise it stays lying there, and says why
-          // when you walk up to it. (Only asked in reach: it copies the bag.)
+          // Taken only with room in the bag for it, on top of what's already
+          // on its way; otherwise it stays lying there, and says why when you
+          // walk up to it. (Only asked in reach: it copies the bag.) One the
+          // server's already put in the bag, or a test drop, always comes.
           const reach = !held && flat < LOOT.magnetRadius;
-          const room = reach && (!d.home || hasLootRoom(d.item.id));
+          const room =
+            reach &&
+            (d.taken ||
+              d.dropId === "" ||
+              hasLootRoom(d.item.id, alsoTaking(now, d)));
           if (
             reach &&
             !room &&
+            !refusedHere &&
             !bagOpen() &&
             now - (d.fullNoticeAt ?? 0) > FULL_NOTICE_MS
           ) {
@@ -745,6 +756,7 @@ export function useDropLoop(
             d.phase = "pulled";
             d.since = now;
             d.from.copy(d.pos);
+            claimed.add(d);
             break;
           }
           if (d.phase === "fetching" && spirit) {

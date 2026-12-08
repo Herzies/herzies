@@ -1243,12 +1243,9 @@ async fn collect_drop(
     }
     if matches!(outcome, Ok(CollectOutcome::BagFull)) {
         // We thought there was room and the server didn't: our copy of the
-        // bag is off. Take the server's, now, rather than at the next sync.
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let state = app.state::<SharedState>();
-            let _ = fetch_inventory(app.clone(), state).await;
-        });
+        // bag is off. Take the server's before answering, so the app weighs
+        // the refusal against the real count (LootDrops' refusals).
+        let _ = fetch_inventory(app.clone(), app.state::<SharedState>()).await;
     }
     outcome.map(CollectOutcome::as_str)
 }
