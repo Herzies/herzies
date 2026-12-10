@@ -17,6 +17,10 @@ export type ShowcaseOptions = {
   onReady?: () => void;
 };
 
+/** What index.ts mounts it with: told too once the world's built, before
+ * its first frame. */
+type MountOptions = ShowcaseOptions & { onBuilt?: () => void };
+
 const NOBODY: Champions = {
   dps: {
     look: {
@@ -46,7 +50,7 @@ const NOBODY: Champions = {
 
 export function mountTownShowcase(
   el: HTMLElement,
-  opts: ShowcaseOptions = {},
+  opts: MountOptions = {},
 ): () => void {
   const net = opts.server
     ? new WatchConnection(
@@ -65,6 +69,7 @@ export function mountTownShowcase(
       champions={opts.champions ?? NOBODY}
       still={still}
       lite={lite}
+      onBuilt={opts.onBuilt}
       onReady={opts.onReady}
     />,
   );

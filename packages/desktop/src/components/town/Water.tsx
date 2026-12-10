@@ -50,16 +50,20 @@ function underWater(map: TownMap, col: number, row: number): boolean {
   return false;
 }
 
-/** The water's surface over the ponds, finely split so it can ripple,
- * each vertex knowing how far it is from the bank (for foam). */
-export function waterGeometry(map: TownMap): THREE.BufferGeometry {
+/** The water's surface over the ponds, each cell split `split` quads a
+ * side so it can ripple (1: left whole, for an island only ever seen from
+ * far off), each vertex knowing how far it is from the bank (for foam). */
+export function waterGeometry(
+  map: TownMap,
+  split = SPLIT,
+): THREE.BufferGeometry {
   const pos: number[] = [];
   const shore: number[] = [];
-  const step = 1 / SPLIT;
+  const step = 1 / split;
   const HALF = map.size / 2;
   // A point is shared by up to six triangles: worked out once, copied
   // after (see the ground's).
-  const key = gridKey(map, SPLIT);
+  const key = gridKey(map, split);
   const first = new Map<number, number>();
   const vertex = (x: number, z: number) => {
     const k = key(x, z);
@@ -76,8 +80,8 @@ export function waterGeometry(map: TownMap): THREE.BufferGeometry {
   for (let row = 0; row < map.size; row++) {
     for (let col = 0; col < map.size; col++) {
       if (!underWater(map, col, row)) continue;
-      for (let i = 0; i < SPLIT; i++) {
-        for (let j = 0; j < SPLIT; j++) {
+      for (let i = 0; i < split; i++) {
+        for (let j = 0; j < split; j++) {
           const x0 = col - HALF + i * step;
           const z0 = row - HALF + j * step;
           vertex(x0, z0);
@@ -322,20 +326,34 @@ function FishRings({ map }: { map: TownMap }) {
   );
 }
 
-/** Each map's water, built once and kept (see the ground's). */
-const builtWater = new WeakMap<TownMap, THREE.BufferGeometry>();
-function waterOf(map: TownMap): THREE.BufferGeometry {
-  let g = builtWater.get(map);
+/** Each map's water, built once and kept, at each split asked for (see
+ * the ground's). */
+const builtWater = new WeakMap<TownMap, Map<number, THREE.BufferGeometry>>();
+function waterOf(map: TownMap, split: number): THREE.BufferGeometry {
+  let bySplit = builtWater.get(map);
+  if (!bySplit) {
+    bySplit = new Map();
+    builtWater.set(map, bySplit);
+  }
+  let g = bySplit.get(split);
   if (!g) {
-    g = waterGeometry(map);
-    builtWater.set(map, g);
+    g = waterGeometry(map, split);
+    bySplit.set(split, g);
   }
   return g;
 }
 
-/** The ponds and streams' surface, and the odd fish. */
-export function Water({ map }: { map: TownMap }) {
-  const geometry = useMemo(() => waterOf(map), [map]);
+/** The ponds and streams' surface, and the odd fish. `coarse`: its cells
+ * left whole, for an island only ever seen from far off (see Ground). */
+export function Water({
+  map,
+  coarse = false,
+}: {
+  map: TownMap;
+  coarse?: boolean;
+}) {
+  const split = coarse ? 1 : SPLIT;
+  const geometry = useMemo(() => waterOf(map, split), [map, split]);
   useLayoutEffect(() => () => geometry.dispose(), [geometry]);
   const material = useMemo(waterMaterial, []);
   useLayoutEffect(() => () => material.dispose(), [material]);

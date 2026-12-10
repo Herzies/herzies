@@ -1487,13 +1487,13 @@ function EventsViewImpl({
           </TabButton>
         </div>
 
-        {/* No flex-1: the box is only as tall as the clues, and scrolls once
-          they'd push past the window. The clues always lay out (just hidden
-          on the Finders tab) and the finders sit over them at the same
-          height, scrolling if they run longer — so switching tabs never
-          moves the tab row. */}
-        <div className="mt-2 min-h-0 cursor-default overflow-y-auto">
-          <div className="relative">
+        {/* The box fills the panel down to its bottom, and scrolls once the
+          clues would push past it. The clues always lay out (just hidden on
+          the Finders tab) and the finders sit over the box's whole height
+          (the clues' if they run longer), scrolling if the list runs longer
+          still. */}
+        <div className="mt-2 flex min-h-0 flex-1 cursor-default flex-col overflow-y-auto">
+          <div className="relative shrink-0 grow">
             <div className={huntTab === "clues" ? undefined : "invisible"}>
               {config.hints.map((hint, i) => (
                 <div

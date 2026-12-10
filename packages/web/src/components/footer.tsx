@@ -1,9 +1,9 @@
-import Link from "@/components/page-loader/Link";
+import Link from "next/link";
 import Container from "./container";
 
 export default function Footer() {
   return (
-    <footer className="w-full py-6 mt-6 lg:mt-8">
+    <footer className="w-full py-(--footer-pad) mt-(--footer-gap)">
       <Container>
         <div className="chrome flex justify-between items-center text-xs text-text-dim">
           <span>&copy; {new Date().getFullYear()} Herzies</span>

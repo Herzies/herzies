@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { hold, isCovering } from "@/components/page-loader/store";
-import { afterPaint } from "@/components/page-loader/useLoaderHold";
 import type { ShowcaseChampions } from "@/lib/town-champion";
 
 /** Built by `pnpm showcase` (the desktop app's Town, see
@@ -16,16 +14,26 @@ type ShowcaseModule = {
       server?: string;
       /** The statue's herzies, by the award each won. */
       champions?: ShowcaseChampions;
+      /** Building it waits for this; the download starts at once. */
+      start?: Promise<unknown>;
+      /** How far along it is, 0 to 1. */
+      onProgress?: (done: number) => void;
       onReady?: () => void;
     },
   ) => Promise<() => void>;
 };
 
+/** The longest building the Town waits for the browser to be idle once
+ * the page has loaded. */
+const IDLE_WAIT_MS = 1000;
+
 /**
  * The live Town behind the front page: the home island, the camera
  * circling its statue, and whoever is in Town right now walking about. A
- * still of it shows first (and stays, without WebGL or the build); the
- * Town fades in over it once it has drawn.
+ * still of it shows first (and stays, without WebGL or the build). The
+ * Town downloads straight away, at low priority, and is built once the
+ * page has loaded, a progress bar showing how far it's got; it fades in
+ * over the still once it has drawn.
  */
 export function TownBackdrop({
   server,
@@ -37,30 +45,29 @@ export function TownBackdrop({
   champions: ShowcaseChampions;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const [ready, setReady] = useState(false);
-  // Drawn while the page loader still covered the page: no fade of its
-  // own, it's simply there when the loader lifts.
-  const [instant, setInstant] = useState(false);
+  const fill = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<"still" | "loading" | "ready">("still");
 
   useEffect(() => {
     const el = host.current;
     if (!el || !hasWebGL2()) return;
     let unmount: (() => void) | null = null;
     let cancelled = false;
-    // The page loader stays up until the Town has drawn (or gives up
-    // waiting, and the still shows meanwhile).
-    const release = hold();
-    let cancelPaint = () => {};
+    const loaded = pageLoaded();
+    setState("loading");
     import(/* webpackIgnore: true */ SHOWCASE_URL)
       .then((m: ShowcaseModule) =>
         m.mountTownShowcase(el, {
           server,
           champions,
+          start: loaded.promise,
+          // Straight to the line, not through React: it moves with every
+          // piece of the download.
+          onProgress: (done) => {
+            if (fill.current) fill.current.style.transform = `scaleX(${done})`;
+          },
           onReady: () => {
-            if (cancelled) return;
-            setInstant(isCovering());
-            setReady(true);
-            cancelPaint = afterPaint(release);
+            if (!cancelled) setState("ready");
           },
         }),
       )
@@ -70,12 +77,11 @@ export function TownBackdrop({
       })
       .catch(() => {
         // Not built (local dev) or failed to load: the still stays.
-        release();
+        if (!cancelled) setState("still");
       });
     return () => {
       cancelled = true;
-      cancelPaint();
-      release();
+      loaded.cancel();
       unmount?.();
     };
   }, [server, champions]);
@@ -97,7 +103,7 @@ export function TownBackdrop({
         />
         <div
           ref={host}
-          className={`absolute inset-0 ${instant ? "" : "transition-opacity duration-1000"} ${ready ? "opacity-100" : "opacity-0"}`}
+          className={`absolute inset-0 transition-opacity duration-1000 ${state === "ready" ? "opacity-100" : "opacity-0"}`}
         />
         {/* The world fades into sky blue at the top and black at the
             bottom, the colours Safari paints behind its bars here. */}
@@ -105,8 +111,42 @@ export function TownBackdrop({
         <div className="town-fade-bottom absolute inset-x-0 bottom-0" />
       </div>
       <div aria-hidden="true" className="town-ground-edge" />
+      {/* How far the Town has got: a hairline along the top, until it's
+          drawn. */}
+      <div aria-hidden="true" data-state={state} className="town-progress">
+        <div ref={fill} className="town-progress-fill" />
+      </div>
     </>
   );
+}
+
+/**
+ * Settles once the page has loaded (its own images and fonts first) and
+ * the browser has a moment to spare: building the Town holds the page up
+ * while it runs. Can be called off.
+ */
+function pageLoaded(): { promise: Promise<void>; cancel: () => void } {
+  let cancel = () => {};
+  const promise = new Promise<void>((resolve) => {
+    const idle = () => {
+      if (typeof requestIdleCallback === "function") {
+        const id = requestIdleCallback(() => resolve(), {
+          timeout: IDLE_WAIT_MS,
+        });
+        cancel = () => cancelIdleCallback(id);
+      } else {
+        const id = setTimeout(resolve);
+        cancel = () => clearTimeout(id);
+      }
+    };
+    if (document.readyState === "complete") {
+      idle();
+    } else {
+      window.addEventListener("load", idle, { once: true });
+      cancel = () => window.removeEventListener("load", idle);
+    }
+  });
+  return { promise, cancel };
 }
 
 function hasWebGL2(): boolean {

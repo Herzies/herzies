@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useLoaderHold } from "@/components/page-loader/useLoaderHold";
 import { createSupabaseClient } from "@/lib/supabase";
 import { fetchLeaderboard, type HerzieRow } from "./data";
 import { LeaderboardEntry } from "./LeaderboardEntry";
@@ -41,11 +40,7 @@ export function Leaderboard({
     return () => clearInterval(interval);
   }, [refresh]);
 
-  // The page loader stays up until the first rows are in.
-  const loading = rows === null;
-  useLoaderHold(loading);
-
-  if (loading) {
+  if (rows === null) {
     return (
       <div className="bg-bg-panel border border-border rounded-2xl p-8 text-center text-text-dim text-[13px]">
         loading...

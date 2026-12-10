@@ -12,9 +12,17 @@ import {
   ITEMS,
 } from "@herzies/shared";
 import { HerzieView, type IslandLayout } from "@herzies/shared/gl";
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useWide } from "@/components/landing/useWide";
-import Link from "@/components/page-loader/Link";
 import { cn } from "@/lib/utils";
 import { CollectScene } from "./CollectScene";
 import { GrowScene } from "./GrowScene";
@@ -179,6 +187,40 @@ function IslandHerzie({
   );
 }
 
+/** The herzies' cell size (px; HerzieView's `size`) on phones and on wide
+ * screens, and the box each island is drawn in at it. */
+const PHONE_SIZE = 3.9;
+const WIDE_SIZE = 5.4;
+const SLOT_SIZE = {
+  "--w": `${islandBox(PHONE_SIZE).width}px`,
+  "--h": `${islandBox(PHONE_SIZE).height}px`,
+  "--w-md": `${islandBox(WIDE_SIZE).width}px`,
+  "--h-md": `${islandBox(WIDE_SIZE).height}px`,
+} as CSSProperties;
+
+/**
+ * The box an island is drawn in, sized by CSS for phones and wide screens
+ * alike, so it holds its place from the server's HTML on. What's drawn in
+ * it comes once the screen's width is known (after the first render) and
+ * is that size from the start: nothing on the page moves when it does.
+ */
+function IslandSlot({
+  wide,
+  children,
+}: {
+  wide: boolean | null;
+  children: (size: number) => ReactNode;
+}) {
+  return (
+    <div
+      className="h-(--h) w-(--w) shrink-0 md:h-(--h-md) md:w-(--w-md)"
+      style={SLOT_SIZE}
+    >
+      {wide !== null && children(wide ? WIDE_SIZE : PHONE_SIZE)}
+    </div>
+  );
+}
+
 function pick<T>(list: readonly T[]): T {
   return list[Math.floor(Math.random() * list.length)];
 }
@@ -270,7 +312,7 @@ const CLASS_GEAR = CLASS_IDS.map((id) => {
 
 /** The stage 3 herzie as each class in turn, in its class set with its
  * class's gear in hand, the class named underneath. */
-function Classes({ active, size }: { active: boolean; size: number }) {
+function Classes({ active, wide }: { active: boolean; wide: boolean | null }) {
   const [index, setIndex] = useState(0);
   useEffect(() => {
     if (!active) return;
@@ -283,17 +325,21 @@ function Classes({ active, size }: { active: boolean; size: number }) {
   const { def, equipped, body } = CLASS_GEAR[index];
   return (
     <div className="flex flex-col items-center gap-2">
-      <IslandHerzie
-        island={ISLANDS.classes}
-        stage={3}
-        size={size}
-        equipped={equipped}
-        body={body}
-        armed
-        defaultAngle={-0.8}
-        paused={!active}
-        label={`A stage 3 herzie as a ${def.name}, in its class set`}
-      />
+      <IslandSlot wide={wide}>
+        {(size) => (
+          <IslandHerzie
+            island={ISLANDS.classes}
+            stage={3}
+            size={size}
+            equipped={equipped}
+            body={body}
+            armed
+            defaultAngle={-0.8}
+            paused={!active}
+            label={`A stage 3 herzie as a ${def.name}, in its class set`}
+          />
+        )}
+      </IslandSlot>
       <p className="text-sm text-text">
         {def.name}{" "}
         <span className="text-text-dim">· {CLASS_ROLE_LABELS[def.role]}</span>
@@ -327,14 +373,15 @@ function Wardrobe({ active, size }: { active: boolean; size: number }) {
 
 export function AboutSections() {
   const wide = useWide();
-  const size = wide ? 5.4 : 3.9;
   return (
     <div className="flex flex-col gap-24 md:gap-32">
       <Section
         eyebrow="Listen and grow"
         text="Listen to music on your favourite player or streaming service to grow your herzie"
         media={(active) => (
-          <GrowScene seed={SEED} size={size} active={active} />
+          <IslandSlot wide={wide}>
+            {(size) => <GrowScene seed={SEED} size={size} active={active} />}
+          </IslandSlot>
         )}
       />
       <Section
@@ -342,19 +389,25 @@ export function AboutSections() {
         flip
         text="Items drop while you listen to music. Collect them, use them, or trade them with other herzies"
         media={(active) => (
-          <CollectScene seed={SEED} size={size} active={active} />
+          <IslandSlot wide={wide}>
+            {(size) => <CollectScene seed={SEED} size={size} active={active} />}
+          </IslandSlot>
         )}
       />
       <Section
         eyebrow="Customize"
         text="Make your herzie unique. Items give different stats and effects"
-        media={(active) => <Wardrobe active={active} size={size} />}
+        media={(active) => (
+          <IslandSlot wide={wide}>
+            {(size) => <Wardrobe active={active} size={size} />}
+          </IslandSlot>
+        )}
       />
       <Section
         eyebrow="Pick a class"
         flip
         text="Heal your friends as a Bard, deal damage as a Record Slinger, or take the hits as a Percussionist. Each class plays its own instrument and has its own skills."
-        media={(active) => <Classes active={active} size={size} />}
+        media={(active) => <Classes active={active} wide={wide} />}
       />
       <Section
         eyebrow="Join events"
@@ -373,12 +426,16 @@ export function AboutSections() {
         eyebrow="Hang out"
         text="Relax, listen to music, and chat with others"
         media={(active) => (
-          <HangOutScene
-            listenerSeed={SEED}
-            visitorSeed={FRIEND_SEED}
-            size={size}
-            active={active}
-          />
+          <IslandSlot wide={wide}>
+            {(size) => (
+              <HangOutScene
+                listenerSeed={SEED}
+                visitorSeed={FRIEND_SEED}
+                size={size}
+                active={active}
+              />
+            )}
+          </IslandSlot>
         )}
       />
     </div>

@@ -90,10 +90,11 @@ function groundPoint(
 /**
  * The island's top, from the map: one merged, flat-shaded mesh coloured
  * by what's painted — grass and gravel at ground level, water sunk into a
- * bed with sloping banks. Cells where the ground changes are split finer,
- * so its edges come out round instead of in steps.
+ * bed with sloping banks. Cells where the ground changes are split `sub`
+ * quads a side, so their edges come out round instead of in steps (1: no
+ * cell split, for an island only ever seen from far off).
  */
-function groundGeometry(map: TownMap): THREE.BufferGeometry {
+function groundGeometry(map: TownMap, sub: number): THREE.BufferGeometry {
   const HALF = map.size / 2;
   const pos: number[] = [];
   const col: number[] = [];
@@ -103,7 +104,7 @@ function groundGeometry(map: TownMap): THREE.BufferGeometry {
   const b = new THREE.Color();
   // A point is shared by up to six triangles (the mesh isn't indexed, so
   // each face stays flat): worked out the first time, copied after.
-  const key = gridKey(map, SUB);
+  const key = gridKey(map, sub);
   const first = new Map<number, number>();
   const vertex = (vx: number, vz: number) => {
     const k = key(vx, vz);
@@ -131,7 +132,7 @@ function groundGeometry(map: TownMap): THREE.BufferGeometry {
   const split = (cl: number, row: number) =>
     onIsland(map, cl, row) &&
     (!blendsFlat(map, cl, row) || !levelCell(map, cl, row))
-      ? SUB
+      ? sub
       : 1;
   for (let row = 0; row < map.size; row++) {
     for (let cl = 0; cl < map.size; cl++) {
@@ -383,23 +384,38 @@ function Boards({
   );
 }
 
-/** Each map's ground, built once and kept: the same every time its island
- * is mounted (the Town reopened, back out of the cave or the Tower), and
- * building it is most of loading the Town. Disposing it on unmount frees
- * only what's on the GPU; it's uploaded again when next drawn. */
-const builtGround = new WeakMap<TownMap, THREE.BufferGeometry>();
-function groundOf(map: TownMap): THREE.BufferGeometry {
-  let g = builtGround.get(map);
+/** Each map's ground, built once and kept (at each fineness asked for):
+ * the same every time its island is mounted (the Town reopened, back out
+ * of the cave or the Tower), and building it is most of loading the Town.
+ * Disposing it on unmount frees only what's on the GPU; it's uploaded
+ * again when next drawn. */
+const builtGround = new WeakMap<TownMap, Map<number, THREE.BufferGeometry>>();
+function groundOf(map: TownMap, sub: number): THREE.BufferGeometry {
+  let bySub = builtGround.get(map);
+  if (!bySub) {
+    bySub = new Map();
+    builtGround.set(map, bySub);
+  }
+  let g = bySub.get(sub);
   if (!g) {
-    g = groundGeometry(map);
-    builtGround.set(map, g);
+    g = groundGeometry(map, sub);
+    bySub.set(sub, g);
   }
   return g;
 }
 
-/** The island's top as the map paints it: ground, ponds and bridges. */
-export function Ground({ map }: { map: TownMap }) {
-  const ground = useMemo(() => groundOf(map), [map]);
+/** The island's top as the map paints it: ground, ponds and bridges.
+ * `coarse`: its cells left whole, for an island only ever seen from far
+ * off (the website's sky), a fraction of the building. */
+export function Ground({
+  map,
+  coarse = false,
+}: {
+  map: TownMap;
+  coarse?: boolean;
+}) {
+  const sub = coarse ? 1 : SUB;
+  const ground = useMemo(() => groundOf(map, sub), [map, sub]);
   const bridges = useMemo(() => bridgeParts(map), [map]);
   useLayoutEffect(
     () => () => {
@@ -411,7 +427,7 @@ export function Ground({ map }: { map: TownMap }) {
   return (
     <>
       <mesh geometry={ground} material={groundMaterial} receiveShadow />
-      <Water map={map} />
+      <Water map={map} coarse={coarse} />
       <Boards
         boards={bridges.planks}
         geometry={plankGeometry}
