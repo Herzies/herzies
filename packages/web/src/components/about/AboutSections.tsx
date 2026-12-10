@@ -12,9 +12,9 @@ import {
   ITEMS,
 } from "@herzies/shared";
 import { HerzieView, type IslandLayout } from "@herzies/shared/gl";
+import Link from "next/link";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useWide } from "@/components/landing/useWide";
-import Link from "@/components/page-loader/Link";
 import { cn } from "@/lib/utils";
 import { CollectScene } from "./CollectScene";
 import { GrowScene } from "./GrowScene";

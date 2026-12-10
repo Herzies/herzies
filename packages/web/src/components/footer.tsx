@@ -1,4 +1,4 @@
-import Link from "@/components/page-loader/Link";
+import Link from "next/link";
 import Container from "./container";
 
 export default function Footer() {

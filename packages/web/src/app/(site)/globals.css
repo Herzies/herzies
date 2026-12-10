@@ -233,6 +233,25 @@ body:has([data-town]) > nav .chrome a span {
   }
 }
 
+/* How far the Town behind the front page has loaded (TownBackdrop): over
+   the still, above the players it works with (the Hero's, at 4.5rem). In
+   segments, as the app's bars are (SegmentBar): 40 of 3px, 2px apart. */
+.town-progress {
+  bottom: calc(env(safe-area-inset-bottom) + 7rem);
+}
+
+.town-progress-bar {
+  width: 198px;
+  height: 6px;
+  overflow: hidden;
+  background: rgb(0 0 0 / 0.3);
+  mask-image: repeating-linear-gradient(
+    to right,
+    #000 0 3px,
+    transparent 3px 5px
+  );
+}
+
 /* The front page's download button: white glass over the Town (as the
    header's and footer's boxes), with a light that sweeps across it now and
    then and a small hop with a halo, on two clocks that don't line up, so it

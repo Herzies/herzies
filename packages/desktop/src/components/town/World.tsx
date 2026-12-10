@@ -62,6 +62,7 @@ export function World({
   hour,
   season,
   shadows,
+  coarseSky = false,
 }: {
   /** Show the world at this hour of the day (default: the local clock). */
   hour?: Hour;
@@ -77,6 +78,10 @@ export function World({
   /** Where the sun's shadows fall, frame by frame (default: all of the
    * island; see DayLight). Given, the light isn't remounted per island. */
   shadows?: ShadowFocus;
+  /** The other islands' ground built coarse: for a sky that's only ever
+   * seen from far off (the website's), where it's a fraction of the
+   * building and looks the same. */
+  coarseSky?: boolean;
 }) {
   const live = useChampions();
   const champions = given ?? live;
@@ -142,6 +147,7 @@ export function World({
             map={m}
             full={m.id === map.id}
             champions={champions}
+            coarse={coarseSky}
           />
         ))}
       </group>
@@ -184,16 +190,19 @@ function Island({
   map,
   full,
   champions,
+  coarse,
 }: {
   map: TownMap;
   full: boolean;
   champions: Champions;
+  /** Its ground built coarse when it's across the sky (see World). */
+  coarse: boolean;
 }) {
   return (
     <CastsShadows.Provider value={full}>
       <group position={map.origin}>
         <HomeIsland radius={islandRadius(map)} />
-        <Ground map={map} />
+        <Ground map={map} coarse={coarse && !full} />
         <Props map={map} champions={champions} backdrop={!full} />
         <Dock map={map} />
         {full && (

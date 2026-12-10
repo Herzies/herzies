@@ -10,7 +10,14 @@ import {
 } from "@herzies/shared";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ambient } from "../components/town/ambient";
 import type { Champions } from "../components/town/champion";
 import { driftClouds } from "../components/town/depth";
@@ -39,6 +46,9 @@ export type ShowcaseProps = {
   still?: boolean;
   /** Skip ambient occlusion (small or slow screens). */
   lite?: boolean;
+  /** Called once the world's built, before it's drawn. */
+  onBuilt?: () => void;
+  /** Called once the first frame is on screen. */
   onReady?: () => void;
 };
 
@@ -65,6 +75,7 @@ export function Showcase({
   champions,
   still,
   lite,
+  onBuilt,
   onReady,
 }: ShowcaseProps) {
   const runtime = useMemo<TownRuntime>(
@@ -80,6 +91,20 @@ export function Showcase({
     [],
   );
   const hidden = usePageHidden();
+  // Built, then drawn: a paint between, so the page can show the step
+  // before the first frame (its shaders) holds everything up again.
+  const [built, setBuilt] = useState(false);
+  const build = useCallback(() => {
+    onBuilt?.();
+    return afterPaint(() => setBuilt(true));
+  }, [onBuilt]);
+  // The residents come once the first frame's on screen: they're a good
+  // part of building it, and the Town is still fading in.
+  const [drawn, setDrawn] = useState(false);
+  const ready = useCallback(() => {
+    setDrawn(true);
+    onReady?.();
+  }, [onReady]);
   // Supersampled (see pixelSize.ts): the orbiting camera never stops, so
   // distant things would flicker the whole time. Not on a phone, already
   // drawn at twice the resolution.
@@ -94,30 +119,33 @@ export function Showcase({
       shadows="percentage"
       style={{ imageRendering: "pixelated" }}
       camera={{ fov: 50, near: 0.1, far: 400 }}
-      frameloop={hidden ? "never" : "always"}
+      frameloop={hidden || !built ? "never" : "always"}
     >
       <TownRuntimeContext.Provider value={runtime}>
         {/* The map's colliders want a physics world: in the website's build
             it's a stand-in that holds nothing (see rapier-stub.tsx). */}
         <Suspense fallback={null}>
           <Physics paused>
-            <World map={HOME_MAP} champions={champions} />
-            {residentSpots(HOME_MAP).map((s) => (
-              <Visitor
-                key={s.key}
-                spot={s}
-                ground={groundY(HOME_MAP, s.at.x, s.at.z)}
-                map={HOME_MAP}
-                onOpen={noop}
-                bare
-              />
-            ))}
+            {/* The other islands are only ever seen far off here. */}
+            <World map={HOME_MAP} champions={champions} coarseSky />
+            <Built onBuilt={build} />
+            {drawn &&
+              residentSpots(HOME_MAP).map((s) => (
+                <Visitor
+                  key={s.key}
+                  spot={s}
+                  ground={groundY(HOME_MAP, s.at.x, s.at.z)}
+                  map={HOME_MAP}
+                  onOpen={noop}
+                  bare
+                />
+              ))}
           </Physics>
         </Suspense>
         {net && <WatchedHerzies map={HOME_MAP} net={net} />}
         <Orbit still={still} />
         <Uniforms />
-        {onReady && <FirstFrame onReady={onReady} />}
+        <FirstFrame onReady={ready} />
         <Post ao={!lite} distort={false} />
         {supersample && <Supersample />}
       </TownRuntimeContext.Provider>
@@ -220,6 +248,27 @@ function FirstFrame({ onReady }: { onReady: () => void }) {
     requestAnimationFrame(() => onReady());
   });
   return null;
+}
+
+/** Tells, once what comes before it is built, then hands on to whatever
+ * `onBuilt` returns as its cancel. */
+function Built({ onBuilt }: { onBuilt: () => () => void }) {
+  useEffect(() => onBuilt(), [onBuilt]);
+  return null;
+}
+
+/** Runs `fn` after the next paint (a frame, then a task after it), so what
+ * was just shown is on screen before more work holds it up. Returns a
+ * cancel. */
+function afterPaint(fn: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const frame = requestAnimationFrame(() => {
+    timer = setTimeout(fn);
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
 }
 
 /** Whether the tab is out of sight: no drawing then. */
