@@ -23,11 +23,6 @@ type ShowcaseModule = {
   ) => Promise<() => void>;
 };
 
-/** The progress bar's segments, and how far apart they start in px: 3px
- * each and 2px between (see .town-progress-bar in globals.css). */
-const SEGMENTS = 40;
-const SEGMENT_PX = 5;
-
 /** The longest building the Town waits for the browser to be idle once
  * the page has loaded. */
 const IDLE_WAIT_MS = 1000;
@@ -66,12 +61,10 @@ export function TownBackdrop({
           server,
           champions,
           start: loaded.promise,
-          // Straight to the bar, not through React: it moves with every
+          // Straight to the line, not through React: it moves with every
           // piece of the download.
           onProgress: (done) => {
-            if (fill.current) {
-              fill.current.style.width = `${Math.round(done * SEGMENTS) * SEGMENT_PX}px`;
-            }
+            if (fill.current) fill.current.style.transform = `scaleX(${done})`;
           },
           onReady: () => {
             if (!cancelled) setState("ready");
@@ -118,17 +111,10 @@ export function TownBackdrop({
         <div className="town-fade-bottom absolute inset-x-0 bottom-0" />
       </div>
       <div aria-hidden="true" className="town-ground-edge" />
-      {/* How far the Town has got, over the still, until it's drawn. */}
-      <div
-        aria-hidden="true"
-        className={`town-progress pointer-events-none fixed inset-x-0 flex flex-col items-center gap-1.5 text-[11px] text-white/85 transition-opacity duration-500 [text-shadow:0_1px_3px_rgb(0_0_0/0.55)] ${state === "loading" ? "opacity-100" : "opacity-0"}`}
-      >
-        <p>Loading the Town</p>
-        <div className="drop-shadow-[0_1px_2px_rgb(0_0_0/0.45)]">
-          <div className="town-progress-bar">
-            <div ref={fill} className="h-full w-0 bg-white" />
-          </div>
-        </div>
+      {/* How far the Town has got: a hairline along the top, until it's
+          drawn. */}
+      <div aria-hidden="true" data-state={state} className="town-progress">
+        <div ref={fill} className="town-progress-fill" />
       </div>
     </>
   );

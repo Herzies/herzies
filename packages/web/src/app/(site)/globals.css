@@ -233,23 +233,50 @@ body:has([data-town]) > nav .chrome a span {
   }
 }
 
-/* How far the Town behind the front page has loaded (TownBackdrop): over
-   the still, above the players it works with (the Hero's, at 4.5rem). In
-   segments, as the app's bars are (SegmentBar): 40 of 3px, 2px apart. */
+/* How far the Town behind the front page has loaded (TownBackdrop): a
+   glowing hairline along the top of the screen (under the notch), out of
+   everything's way. It eases to each new reading, and a transform runs
+   off the main thread, so it glides on even while building the Town holds
+   the page up. Once the Town is drawn it fills, then fades. */
 .town-progress {
-  bottom: calc(env(safe-area-inset-bottom) + 7rem);
+  position: fixed;
+  inset-inline: 0;
+  top: env(safe-area-inset-top);
+  z-index: 20;
+  height: 2px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms ease;
 }
 
-.town-progress-bar {
-  width: 198px;
-  height: 6px;
-  overflow: hidden;
-  background: rgb(0 0 0 / 0.3);
-  mask-image: repeating-linear-gradient(
+.town-progress[data-state="loading"] {
+  opacity: 1;
+}
+
+.town-progress[data-state="ready"] {
+  transition: opacity 700ms ease 400ms;
+}
+
+/* Brightest at its leading edge, fading out behind it; the glow follows
+   (a drop-shadow keeps to what's drawn, where a box-shadow wouldn't). */
+.town-progress-fill {
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: left;
+  background-image: linear-gradient(
     to right,
-    #000 0 3px,
-    transparent 3px 5px
+    rgb(255 255 255 / 0),
+    rgb(255 255 255 / 0.95)
   );
+  filter: drop-shadow(0 0 3px rgb(255 255 255 / 0.9))
+    drop-shadow(0 1px 1px rgb(0 0 0 / 0.15));
+  transition: transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .town-progress-fill {
+    transition: none;
+  }
 }
 
 /* The front page's download button: white glass over the Town (as the
