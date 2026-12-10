@@ -47,6 +47,28 @@
   }
 }
 
+/* The site footer's spacing (footer.tsx), and so the room it takes below a
+   page, margin included: its row is as tall as its 16px icons (one line,
+   never wrapped). A page whose last screen fits round it (the about page's
+   download section) leaves --footer-space, right from the server's HTML. */
+:root {
+  --footer-gap: 1.5rem;
+  --footer-pad: 1.5rem;
+  --footer-row: 16px;
+  --footer-space: calc(
+    var(--footer-gap) +
+    2 *
+    var(--footer-pad) +
+    var(--footer-row)
+  );
+}
+
+@media (width >= 64rem) {
+  :root {
+    --footer-gap: 2rem;
+  }
+}
+
 /* A page whose first section fills the screen on its own (the homepage
    hero) marks it with data-overlay-header, and the header lies over it
    instead of pushing it down. */
