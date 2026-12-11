@@ -3,7 +3,8 @@ import { cellAt, groundBlend, type TownMap, terrainAt } from "./map";
 
 // Prints in the snow: each herzie walking through it leaves a trail (its
 // own Trail), dropped into one shared pool that's drawn in one go (see
-// Particles). Each print stays a second, then fades.
+// Particles). Each print stays a second, then fades: in real time (see
+// printNow), so none is left when the Town's back from a pause.
 
 /** Ground covered between a walker's prints, in world units. */
 export const FOOTPRINT_EVERY = 0.42;
@@ -12,6 +13,17 @@ export const FOOTPRINT_LIFE = 2.4;
 /** Further than this in one step is a jump (a respawn, a portal): no
  * prints in between. */
 const TELEPORT = 2;
+/** Longer than this between two steps and the Town wasn't being drawn
+ * (paused, behind another tab): no prints for the way walked meanwhile. */
+const UNSEEN = 0.5;
+
+/** Now, on the clock prints are made and fade on: real time, in seconds.
+ * Not the Town's own (`ambient.uTime`), which stops while the Town's paused:
+ * on that, prints would wait out the pause and show again after it, their
+ * herzies gone. */
+export function printNow(): number {
+  return performance.now() / 1000;
+}
 
 export type Footprint = {
   x: number;
@@ -23,6 +35,7 @@ export type Footprint = {
   size: number;
   /** How deep: how much snow there was. */
   depth: number;
+  /** When it was made (see printNow). */
   born: number;
 };
 
@@ -74,6 +87,8 @@ export class Trail {
   private last: { x: number; z: number } | null = null;
   /** Where its walk cycle was at `last` (see HerzieModel's anim). */
   private lastPhase = 0;
+  /** When it last stepped (see printNow). */
+  private lastAt = 0;
   private yaw = 0;
   private foot = 1;
   /** How far either side of its path its feet come down (see HerzieModel's
@@ -85,7 +100,7 @@ export class Trail {
    * HerzieModel's anim.walkPhase): a walker drops a print into `prints`
    * every so far walked, a hopper one each time it lands (twice a cycle,
    * see HerzieModel's animateBody); either only where snow's lying, as
-   * deep as `snow` (0–1). */
+   * deep as `snow` (0–1). `t`: now (see printNow). */
   step(
     map: TownMap,
     prints: Footprints,
@@ -98,8 +113,10 @@ export class Trail {
   ) {
     const last = this.last;
     const lastPhase = this.lastPhase;
+    const unseen = t - this.lastAt > UNSEEN;
     this.lastPhase = phase;
-    if (!last || snow <= 0) {
+    this.lastAt = t;
+    if (!last || snow <= 0 || unseen) {
       this.last = { x, z };
       return;
     }

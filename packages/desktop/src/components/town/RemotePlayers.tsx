@@ -68,7 +68,7 @@ import {
   ringOf,
   useDuelValue,
 } from "./duel/store";
-import { footprints, Trail } from "./footprints";
+import { footprints, printNow, Trail } from "./footprints";
 import { HeadBubble } from "./HeadBubble";
 import { groundY, type TownMap, worldRadius } from "./map";
 import { onIce, petFooting } from "./movement";
@@ -391,7 +391,7 @@ function RemoteHerzie({
         ground,
         s.z,
         seasonNow.look.snow,
-        ambient.uTime.value,
+        printNow(),
         herzie.anim.walkPhase,
       );
     }
