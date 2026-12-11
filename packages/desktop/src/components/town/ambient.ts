@@ -9,6 +9,8 @@ import { dayOfYear, type SeasonLook, seasonLook } from "./Seasons";
  * frame by <AmbientClock> (TownCanvas).
  */
 export const ambient = {
+  /** Seconds the Town has been drawn for: stopped while it's paused, on
+   * from there after (see useSteadyClock). */
   uTime: { value: 0 },
   uPlayer: { value: new THREE.Vector3() },
   uWindDir: { value: new THREE.Vector2(0.8, 0.6).normalize() },

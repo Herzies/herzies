@@ -109,6 +109,7 @@ import {
 } from "./runtime";
 import type { Champions } from "./Statues";
 import { Supersample } from "./Supersample";
+import { useSteadyClock } from "./steadyClock";
 import { chestInReach, openChest, TowerChest } from "./TowerChest";
 import { Visitor, VisitorBody } from "./Visitor";
 import { BleedVFX } from "./vfx/BleedVFX";
@@ -492,14 +493,13 @@ const NO_STATS: HerzieStats = {
   moveSpeed: 0,
 };
 
-/** The Town's clock doesn't run while it's paused (window closed to the
- * menu bar): the first frame back would carry the whole gap in `elapsedTime`
- * and everything swaying on it (trees, bunting, clouds) would jump to a new
- * phase. Takes the gap back out, ahead of every other frame callback. */
+/** Ahead of every other frame callback: the Town's clock kept on from where
+ * it stopped when it's back from a pause (the window closed to the menu bar;
+ * see useSteadyClock), and the frame counted (see fps.ts). */
 function ClockGap() {
-  useFrame((state, delta) => {
+  useSteadyClock();
+  useFrame(() => {
     drawn.frames++;
-    if (delta > 0.5) state.clock.elapsedTime -= delta;
   }, -1000);
   return null;
 }
