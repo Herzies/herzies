@@ -7,6 +7,7 @@ import {
   cellShade,
   elevation,
   gridKey,
+  gridPoints,
   groundBlend,
   groundHeight,
   islandRadius,
@@ -17,6 +18,7 @@ import {
   type TownMap,
   terrainAt,
 } from "./map";
+import { type Build, mapGeometry, useCoarse } from "./mapGeometry";
 import { Water } from "./Water";
 
 const BED_COLOR = new THREE.Color("#1b2f45");
@@ -92,41 +94,36 @@ function groundPoint(
  * by what's painted — grass and gravel at ground level, water sunk into a
  * bed with sloping banks. Cells where the ground changes are split `sub`
  * quads a side, so their edges come out round instead of in steps (1: no
- * cell split, for an island only ever seen from far off).
+ * cell split, for an island seen from far off). Built a cell a piece (see
+ * mapGeometry's Build).
  */
-function groundGeometry(map: TownMap, sub: number): THREE.BufferGeometry {
+function* groundBuild(map: TownMap, sub: number): Build {
   const HALF = map.size / 2;
   const pos: number[] = [];
   const col: number[] = [];
   const gravelCol: number[] = [];
   const gravel: number[] = [];
+  const index: number[] = [];
   const a = new THREE.Color();
   const b = new THREE.Color();
-  // A point is shared by up to six triangles (the mesh isn't indexed, so
-  // each face stays flat): worked out the first time, copied after.
+  // A point is shared by up to six triangles: worked out the first time,
+  // only named after (the mesh is indexed; its faces stay flat all the
+  // same, each shaded by its own slope: see groundMaterial).
   const key = gridKey(map, sub);
-  const first = new Map<number, number>();
+  const made = new Int32Array(gridPoints(map, sub)).fill(-1);
   const vertex = (vx: number, vz: number) => {
     const k = key(vx, vz);
-    const at = first.get(k);
-    if (at !== undefined) {
-      pos.push(pos[at * 3], pos[at * 3 + 1], pos[at * 3 + 2]);
-      col.push(col[at * 3], col[at * 3 + 1], col[at * 3 + 2]);
-      gravelCol.push(
-        gravelCol[at * 3],
-        gravelCol[at * 3 + 1],
-        gravelCol[at * 3 + 2],
-      );
-      gravel.push(gravel[at]);
-      return;
+    let at = made[k];
+    if (at < 0) {
+      at = made[k] = gravel.length;
+      const [x, z] = corner(map, vx, vz);
+      const p = groundPoint(map, x, z, a, b);
+      pos.push(x, p.y, z);
+      col.push(a.r, a.g, a.b);
+      gravelCol.push(b.r, b.g, b.b);
+      gravel.push(p.gravel);
     }
-    first.set(k, gravel.length);
-    const [x, z] = corner(map, vx, vz);
-    const p = groundPoint(map, x, z, a, b);
-    pos.push(x, p.y, z);
-    col.push(a.r, a.g, a.b);
-    gravelCol.push(b.r, b.g, b.b);
-    gravel.push(p.gravel);
+    index.push(at);
   };
 
   const split = (cl: number, row: number) =>
@@ -136,6 +133,7 @@ function groundGeometry(map: TownMap, sub: number): THREE.BufferGeometry {
       : 1;
   for (let row = 0; row < map.size; row++) {
     for (let cl = 0; cl < map.size; cl++) {
+      yield;
       if (!onIsland(map, cl, row)) continue;
       const x0 = cl - HALF;
       const z0 = row - HALF;
@@ -211,12 +209,56 @@ function groundGeometry(map: TownMap, sub: number): THREE.BufferGeometry {
   }
 
   const g = new THREE.BufferGeometry();
+  g.setIndex(index);
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute("gravelColor", new THREE.Float32BufferAttribute(gravelCol, 3));
   g.setAttribute("gravel", new THREE.Float32BufferAttribute(gravel, 1));
-  g.computeVertexNormals();
+  yield;
+  g.setAttribute(
+    "normal",
+    new THREE.BufferAttribute(pointNormals(pos, index), 3),
+  );
   return g;
+}
+
+/**
+ * Each point's normal: its faces' together, the bigger the face the more
+ * it counts. Nothing's lit by them (each face is, by its own slope); only
+ * the shadows read them, for how far off the ground they look themselves
+ * up (the sun's normalBias). What BufferGeometry's computeVertexNormals
+ * makes, straight from the lists: in a tenth of the time, on a mesh this
+ * size.
+ */
+function pointNormals(pos: number[], index: number[]): Float32Array {
+  const normals = new Float32Array(pos.length);
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i] * 3;
+    const b = index[i + 1] * 3;
+    const c = index[i + 2] * 3;
+    const ux = pos[c] - pos[b];
+    const uy = pos[c + 1] - pos[b + 1];
+    const uz = pos[c + 2] - pos[b + 2];
+    const vx = pos[a] - pos[b];
+    const vy = pos[a + 1] - pos[b + 1];
+    const vz = pos[a + 2] - pos[b + 2];
+    const x = uy * vz - uz * vy;
+    const y = uz * vx - ux * vz;
+    const z = ux * vy - uy * vx;
+    for (const p of [a, b, c]) {
+      normals[p] += x;
+      normals[p + 1] += y;
+      normals[p + 2] += z;
+    }
+  }
+  for (let p = 0; p < normals.length; p += 3) {
+    const length = Math.hypot(normals[p], normals[p + 1], normals[p + 2]);
+    if (length === 0) continue;
+    normals[p] /= length;
+    normals[p + 1] /= length;
+    normals[p + 2] /= length;
+  }
+  return normals;
 }
 
 type Board = { x: number; y: number; z: number; yaw: number; shade: number };
@@ -286,6 +328,8 @@ function bridgeParts(map: TownMap) {
  * crisp border that still curves round corners, rather than a fade. */
 const groundMaterial = new THREE.MeshLambertMaterial({
   vertexColors: true,
+  // Each face lit by its own slope, though it shares its points with the
+  // faces round it (see groundBuild).
   flatShading: true,
   side: THREE.DoubleSide,
 });
@@ -384,38 +428,27 @@ function Boards({
   );
 }
 
-/** Each map's ground, built once and kept (at each fineness asked for):
- * the same every time its island is mounted (the Town reopened, back out
- * of the cave or the Tower), and building it is most of loading the Town.
- * Disposing it on unmount frees only what's on the GPU; it's uploaded
- * again when next drawn. */
-const builtGround = new WeakMap<TownMap, Map<number, THREE.BufferGeometry>>();
-function groundOf(map: TownMap, sub: number): THREE.BufferGeometry {
-  let bySub = builtGround.get(map);
-  if (!bySub) {
-    bySub = new Map();
-    builtGround.set(map, bySub);
-  }
-  let g = bySub.get(sub);
-  if (!g) {
-    g = groundGeometry(map, sub);
-    bySub.set(sub, g);
-  }
-  return g;
-}
+/** Each map's ground, built once and kept (see mapGeometry). */
+const grounds = mapGeometry("ground", (map, coarse) =>
+  groundBuild(map, coarse ? 1 : SUB),
+);
 
 /** The island's top as the map paints it: ground, ponds and bridges.
  * `coarse`: its cells left whole, for an island only ever seen from far
- * off (the website's sky), a fraction of the building. */
+ * off (the website's sky), a fraction of the building. `far`: across the
+ * sky from the island you're on, so coarse to begin with, then as fine as
+ * any once that's been built ahead (see useCoarse). */
 export function Ground({
   map,
   coarse = false,
+  far = false,
 }: {
   map: TownMap;
   coarse?: boolean;
+  far?: boolean;
 }) {
-  const sub = coarse ? 1 : SUB;
-  const ground = useMemo(() => groundOf(map, sub), [map, sub]);
+  const whole = useCoarse(grounds, map, coarse, far);
+  const ground = useMemo(() => grounds.of(map, whole), [map, whole]);
   const bridges = useMemo(() => bridgeParts(map), [map]);
   useLayoutEffect(
     () => () => {
@@ -427,7 +460,7 @@ export function Ground({
   return (
     <>
       <mesh geometry={ground} material={groundMaterial} receiveShadow />
-      <Water map={map} coarse={coarse} />
+      <Water map={map} coarse={coarse} far={far} />
       <Boards
         boards={bridges.planks}
         geometry={plankGeometry}

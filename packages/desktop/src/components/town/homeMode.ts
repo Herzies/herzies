@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { startupMark } from "../../lib/startup";
 
 /**
  * Home, as a way of looking at the Town rather than a screen of its own: the
@@ -296,6 +297,7 @@ const settledListeners = new Set<() => void>();
 export function markWorldSettled(): void {
   if (worldSettled) return;
   worldSettled = true;
+  startupMark("settled");
   for (const l of settledListeners) l();
 }
 

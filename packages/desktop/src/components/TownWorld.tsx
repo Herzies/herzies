@@ -19,9 +19,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { startupMark } from "../lib/startup";
 import { cn } from "../lib/utils";
 import type { AppState, ChatMessage } from "../tauri-bridge";
-import { LoadingSplash } from "./LoadingSplash";
 import { NowPlayingBox } from "./NowPlayingBox";
 import {
   observePlayerCard,
@@ -69,7 +69,12 @@ import { WildsHud } from "./town/wilds/WildsHud";
 
 // three.js, Rapier's WASM and friends: loaded the first time someone opens
 // the Town, not at app start.
-const TownCanvas = lazy(() => import("./town/TownCanvas"));
+const TownCanvas = lazy(() =>
+  import("./town/TownCanvas").then((town) => {
+    startupMark("town-code");
+    return town;
+  }),
+);
 
 const spotKey = (card: EventCard) =>
   `${card.type}-${card.eventId ?? card.status}`;
@@ -84,7 +89,6 @@ const PINNED: ReadonlySet<string> = new Set([TOWER_GUARD_KEY, MADAS_KEY]);
  * town and press E (or click their name) to open their screen.
  */
 export function TownWorld({
-  loading = false,
   chatMessages,
   cards,
   paused,
@@ -130,8 +134,6 @@ export function TownWorld({
   };
   /** The chat, for lines over the speakers' heads. */
   chatMessages?: ChatMessage[];
-  /** The Town's events are still loading: keep the splash up. */
-  loading?: boolean;
   /** The chat floats over the bottom of the world: keep the prompt above
    * it. */
   chatOverlay?: boolean;
@@ -186,12 +188,11 @@ export function TownWorld({
   useEffect(() => {
     if (!paused || backdrop) setOpened(true);
   }, [paused, backdrop]);
-  // One splash from opening until the world has drawn its first frame —
-  // not one per thing that loads (the code, Rapier, the events), which
-  // blinked as each handed over to the next.
+  // The world's first frame is up.
   const [ready, setReady] = useState(false);
   const onReady = useCallback(() => {
     setReady(true);
+    startupMark("first-frame");
     // Home can now be shown in the world, rather than the app's stand-in.
     homeMode.setReady(true);
   }, []);
@@ -510,9 +511,6 @@ export function TownWorld({
           </div>
           <BossResults interactive={!windowOpen} />
         </>
-      ) : null}
-      {!hudHidden && (loading || !ready) ? (
-        <LoadingSplash overlay label="loading town" />
       ) : null}
 
       {/* At Home nothing's in reach: the world's faded away round you. */}

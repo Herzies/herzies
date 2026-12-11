@@ -126,8 +126,9 @@ export function Showcase({
             it's a stand-in that holds nothing (see rapier-stub.tsx). */}
         <Suspense fallback={null}>
           <Physics paused>
-            {/* The other islands are only ever seen far off here. */}
-            <World map={HOME_MAP} champions={champions} coarseSky />
+            {/* The other islands are only ever seen far off here; this one
+                whole, with nobody on it for its lamps to be near. */}
+            <World map={HOME_MAP} champions={champions} coarseSky everyLight />
             <Built onBuilt={build} />
             {drawn &&
               residentSpots(HOME_MAP).map((s) => (

@@ -40,10 +40,12 @@ import {
 } from "@herzies/shared";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { version as APP_VERSION } from "../../package.json";
 import { usePoll } from "../hooks/usePoll";
 import { useEscape } from "../lib/escapeStack";
 import { HerzieStageContext, visitorHerzieStage } from "../lib/overlayStage";
 import { useQuestBoard } from "../lib/quests";
+import { startupMark } from "../lib/startup";
 import { cn } from "../lib/utils";
 import {
   type AppState,
@@ -136,6 +138,52 @@ type SongHuntConfig = {
     claimedAt: string;
   }>;
 };
+
+/** Where the events poll's last answer is kept between launches. */
+const EVENTS_KEY = "herzies:events-active";
+
+type ActiveEvents = Awaited<ReturnType<typeof herzies.fetchActiveEvents>>;
+
+/**
+ * The events poll's last answer, from the launch before: the Town opens
+ * on who was in it then instead of waiting for the server (a cold
+ * function, often behind a token refresh), and the poll's first answer
+ * replaces it a moment later.
+ *
+ * Kept for one herzie (part of what an event holds is the player's own:
+ * their finds, what they've bought) and one version of the app (what's
+ * saved is whatever that version was sent). Events that have ended since
+ * aren't brought back, nor those that were still to start and should have
+ * by now: the poll says what became of them.
+ */
+function restoreEvents(who: string | undefined): ActiveEvents | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(EVENTS_KEY) ?? "null");
+    if (!saved || saved.who !== who || saved.version !== APP_VERSION) {
+      return null;
+    }
+    const { events, upcoming, week }: ActiveEvents = saved.active;
+    const now = Date.now();
+    return {
+      events: events.filter((e) => new Date(e.endsAt).getTime() > now),
+      upcoming: upcoming?.filter((e) => new Date(e.startsAt).getTime() > now),
+      week,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveEvents(who: string | undefined, active: ActiveEvents): void {
+  try {
+    localStorage.setItem(
+      EVENTS_KEY,
+      JSON.stringify({ who, version: APP_VERSION, active }),
+    );
+  } catch {
+    // Storage full or switched off: the next launch waits for the server.
+  }
+}
 
 const EVENTS_POLL_MS = 10_000;
 /** ...and at Home, where the world's faded away and nobody's seen: just
@@ -295,6 +343,7 @@ function EventsViewImpl({
   debugForceTreatTrader = false,
   onScreenChange,
   onEventsRunning,
+  onLoaded,
   equipped,
   units = [],
   currency = 0,
@@ -382,6 +431,10 @@ function EventsViewImpl({
   /** How many events are on (not the monthly Tower), for the app's Events
    * button: from this view's own poll, so the app needn't fetch them too. */
   onEventsRunning?: (running: number) => void;
+  /** Told once who's in town is known: as the last launch left it, or as
+   * the server answers (or fails to). The app's loading screen waits for
+   * it, so nobody arrives in town after it's lifted. */
+  onLoaded?: () => void;
   /** Current deck, used to show set progress in the reward preview. */
   equipped?: Equipped | null;
   /** Every owned copy, for George's "N owned" counts. */
@@ -390,9 +443,17 @@ function EventsViewImpl({
   currency?: number;
   onLog?: (msg: string) => void;
 }) {
-  const [events, setEvents] = useState<GameEvent[]>([]);
-  const [upcoming, setUpcoming] = useState<GameEvent[]>([]);
-  const [week, setWeek] = useState<GameEvent[]>([]);
+  // The events as the last launch left them (restoreEvents): what the Town
+  // opens on, until the poll's first answer.
+  const [restored] = useState(() => restoreEvents(playerSeed));
+  useEffect(() => {
+    if (restored) startupMark("events-cached");
+  }, [restored]);
+  const [events, setEvents] = useState<GameEvent[]>(restored?.events ?? []);
+  const [upcoming, setUpcoming] = useState<GameEvent[]>(
+    restored?.upcoming ?? [],
+  );
+  const [week, setWeek] = useState<GameEvent[]>(restored?.week ?? []);
   // The Tower's door in Town is open while its event is on.
   const towerEnds = events.find((e) => e.type === "tower")?.endsAt;
   useEffect(() => {
@@ -434,6 +495,10 @@ function EventsViewImpl({
   const [activeLoaded, setActiveLoaded] = useState(false);
   const [previousLoaded, setPreviousLoaded] = useState(false);
   const [previousKey, setPreviousKey] = useState(0);
+  const eventsIn = activeLoaded || restored !== null;
+  useEffect(() => {
+    if (eventsIn) onLoaded?.();
+  }, [eventsIn, onLoaded]);
   const liveIdsRef = useRef<string | null>(null);
   // The sky ship runs while a Wilds event is on. Re-fed on every poll (each
   // brings fresh arrays), which is also what lets an ended service's last
@@ -564,6 +629,8 @@ function EventsViewImpl({
           setUpcoming(active.upcoming ?? []);
           setWeek(active.week ?? []);
           setActiveLoaded(true);
+          startupMark("events");
+          saveEvents(playerSeed, active);
           // A visit started or ended: the previous hunt / next hunt may have
           // moved too. The first load just records the set.
           const ids = active.events.map((e) => e.id).join(",");
@@ -609,6 +676,7 @@ function EventsViewImpl({
     if (!active || !activeLoaded) return;
     if (!previousNeeded) {
       setPreviousLoaded(true);
+      startupMark("previous-hunt");
       return;
     }
     let cancelled = false;
@@ -619,6 +687,7 @@ function EventsViewImpl({
         setPreviousEvent(previous.events[0] ?? null);
         setNextHunt(previous.next);
         setPreviousLoaded(true);
+        startupMark("previous-hunt");
       })
       .catch(() => {
         if (!cancelled) setPreviousLoaded(true);
@@ -934,7 +1003,6 @@ function EventsViewImpl({
       // No title: the world fills the window (see onScreenChange "world").
       <TownWorld
         onLog={onLog}
-        loading={loading}
         chatMessages={chatMessages}
         chatOverlay={chatOverlay}
         expanded={expanded}
@@ -986,14 +1054,15 @@ function EventsViewImpl({
         </ScreenView>
       );
     }
-    // The Town draws its own splash while it loads (the world and the events
-    // together, so there's one splash rather than one per stage). Over Home
-    // there's no Town to load, only the events.
+    // A visitor's screen opened before its events are in. Over the Town it
+    // reads as the app's loading screen does, so a launch straight into one
+    // shows one label, not two; over Home there's no world to load, only
+    // the events.
     if (loading)
       return (
         <LoadingSplash
           overlay
-          label={eventsTabVisible ? "loading town" : "loading events"}
+          label={eventsTabVisible ? "loading world" : "loading events"}
         />
       );
 

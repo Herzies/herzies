@@ -20,7 +20,6 @@ import {
   objectJitter,
   type TownMap,
 } from "./map";
-import { TOWN_MAPS_LOCAL } from "./maps";
 
 // Old-school lamp posts — an iron pole, a lantern on top — and the light
 // the town gives off at night: from the lamps, and from lit windows.
@@ -81,6 +80,17 @@ const WINDOW_CONE = 0.8;
 const LAMP_ON_HERZIES = 0.6;
 const WINDOW_ON_HERZIES = 0.3;
 const WINDOW_ON_HERZIES_OUT = 1.2;
+/** How many lamp posts (Christmas trees among them) are alight at once,
+ * and how many windows: the ones nearest the player, the rest dark. Every
+ * light is in every lit material's shader, and the first time a shader is
+ * drawn the webview asks where each light's every setting is, a call at a
+ * time: with a light at every lamp post and window, that was most of the
+ * launch's first frame, seconds of it. */
+const LIT_LAMPS = 8;
+const LIT_WINDOWS = 4;
+/** A plain light fades in over this last stretch before it's as near as
+ * the nearest one left dark, and out again: they change places unlit. */
+const LIGHT_FADE = 6;
 /** How many lamp posts cast shadows: the ones nearest the player. Each is
  * the scene drawn six more times a frame (a cube of shadow), so only a
  * few, and only at night. */
@@ -136,12 +146,12 @@ function glowLevel(g: Glow, level: number, t: number): number {
 }
 
 /**
- * How strongly each of the `count` nearest lights casts its shadow, given
- * every light's distance, nearest first: fully, fading to nothing as the
- * next one along (which doesn't cast) comes as near — so when the two
- * swap, neither shadow is showing.
+ * How strongly each of the `count` nearest lights shows (a caster's
+ * shadow, a plain light's light), given every light's distance, nearest
+ * first: fully, fading to nothing as the next one along (which doesn't
+ * show) comes as near — so when the two swap, neither is showing.
  */
-export function casterFades(
+export function nearestFades(
   distances: number[],
   count: number,
   fade = SHADOW_FADE,
@@ -216,45 +226,27 @@ function countGlows(glows: Glow[]): GlowCounts {
   return { lamps, windows: glows.length - lamps };
 }
 
-/** The most lamp posts, and the most lit windows, of any island among
- * `islands` that floats in the sky (not a room, not a deck). */
-function mostGlows(islands: Iterable<TownMap>): GlowCounts {
-  const most = { lamps: 0, windows: 0 };
-  for (const m of islands) {
-    if (m.room || m.ship) continue;
-    const n = countGlows(glowsOf(m));
-    most.lamps = Math.max(most.lamps, n.lamps);
-    most.windows = Math.max(most.windows, n.windows);
-  }
-  return most;
-}
-
-/** mostGlows of every island there is, worked out the first time it's
- * asked for. */
-let skyMost: GlowCounts | null = null;
-function skyMostGlows(): GlowCounts {
-  if (!skyMost) skyMost = mostGlows(TOWN_MAPS_LOCAL.values());
-  return skyMost;
-}
-
 /** How many lights of each kind NightLights keeps on `map` (with these
- * `glows`): lamp posts' (point lights) and windows' (spot lights). An
- * island in the sky keeps as many of each as the one with the most, the
- * spares dark: how many lights there are is part of every lit material's
- * shader, so a different count recompiles them all — on a sky ship, half
- * way over, where the island drawn in full changes, that was the scene
- * stopping for a second or two. A room (the cave, the Tower's hall) keeps
- * its own: going in is a fade, and its few lights are cheaper. */
+ * `glows`): lamp posts' (point lights) and windows' (spot lights), the
+ * casting ones among them. An island in the sky keeps LIT_LAMPS and
+ * LIT_WINDOWS whatever it has, the spares dark: how many lights there are
+ * is part of every lit material's shader, so a different count recompiles
+ * them all — on a sky ship, half way over, where the island drawn in full
+ * changes, that was the scene stopping for a second or two. A room (the
+ * cave, the Tower's hall) keeps its own, where they're fewer: going in is
+ * a fade, and its few lights are cheaper. `every`: one for each lamp post
+ * and window it has, however many (see NightLights' `everyLight`). */
 export function lightPools(
   map: TownMap,
   glows: Glow[] = glowsOf(map),
-  most: GlowCounts = skyMostGlows(),
+  every = false,
 ): GlowCounts {
   const own = countGlows(glows);
-  if (map.room || map.ship) return own;
+  if (every) return own;
+  if (!map.room && !map.ship) return { lamps: LIT_LAMPS, windows: LIT_WINDOWS };
   return {
-    lamps: Math.max(own.lamps, most.lamps),
-    windows: Math.max(own.windows, most.windows),
+    lamps: Math.min(own.lamps, LIT_LAMPS),
+    windows: Math.min(own.windows, LIT_WINDOWS),
   };
 }
 
@@ -301,39 +293,67 @@ function idleShadow(
 const byDistance = (a: { d: number }, b: { d: number }) => a.d - b.d;
 
 /**
- * The town's little lights at night: a warm point light at every lamp
- * post, and a cone of light out of every lit window onto the ground in
- * front — so the glow spills onto the ground, the walls and trees nearby,
- * and (through `ambient.uLamps`, which their own shader reads) onto
- * herzies. Off by day; as many lights at noon as at midnight, so nothing
- * recompiles as the day turns — and as many on every island in the sky
- * (see lightPools), so nothing recompiles when another is drawn in full.
+ * The town's little lights at night: a warm point light at the lamp posts
+ * nearest the player, and a cone of light out of the nearest lit windows
+ * onto the ground in front — so the glow spills onto the ground, the walls
+ * and trees nearby. (Herzies are lit by every lamp and window, near or
+ * far, through `ambient.uLamps`, which their own shader reads.) Off by
+ * day; as many lights at noon as at midnight, so nothing recompiles as
+ * the day turns — and as many on every island in the sky (see
+ * lightPools), so nothing recompiles when another is drawn in full.
  *
- * The few lamp posts and windows nearest the player cast shadows: small
- * pools of shadow-casting lights that move to them (the plain light there
- * going dark meanwhile). They only cast at night — turning that on and off
- * recompiles the materials, once at dusk and once at dawn. A caster with
- * nothing to stand at (an island with fewer) still casts, for the count,
- * an empty shadow (see idleShadow).
+ * Only the nearest are alight: small pools of lights that move to them as
+ * the player walks, each fading in as it comes among the nearest and out
+ * as it leaves (LIGHT_FADE), so none pops. The very nearest cast shadows:
+ * pools of shadow-casting lights, moved the same way. They only cast at
+ * night — turning that on and off recompiles the materials, once at dusk
+ * and once at dawn. A caster with nothing to stand at (an island with
+ * fewer) still casts, for the count, an empty shadow (see idleShadow).
+ *
+ * `everyLight`: every lamp post and window alight instead, for a town
+ * looked at whole with nobody walking it (the website's, where the camera
+ * circles the statue and the player is nowhere): the nearest few there
+ * would be one corner of the island, the rest of it dark.
  */
-export function NightLights({ map }: { map: TownMap }) {
+export function NightLights({
+  map,
+  everyLight = false,
+}: {
+  map: TownMap;
+  everyLight?: boolean;
+}) {
   const glows = useMemo(() => glowsOf(map), [map]);
   const aims = useMemo(
     () => glows.map((g) => (g.out ? aimOf(g) : null)),
     [glows],
   );
-  const lights = useRef<(THREE.Light | null)[]>([]);
-  const casters = useRef<(THREE.PointLight | null)[]>([]);
-  const windowCasters = useRef<(THREE.SpotLight | null)[]>([]);
-  // Where each window caster aims (moved with it).
+  const pool = useMemo(
+    () => lightPools(map, glows, everyLight),
+    [map, glows, everyLight],
+  );
+  // Of the pool: the lights that cast, and the plain ones.
+  const lampCasters = Math.min(SHADOW_LIGHTS, pool.lamps);
+  const windowCasters = Math.min(WINDOW_SHADOWS, pool.windows);
+  const plainLamps = pool.lamps - lampCasters;
+  const plainWindows = pool.windows - windowCasters;
+  const lights = useRef({
+    lamps: [] as (THREE.PointLight | null)[],
+    windows: [] as (THREE.SpotLight | null)[],
+    casters: [] as (THREE.PointLight | null)[],
+    windowCasters: [] as (THREE.SpotLight | null)[],
+  });
+  // Where each window's light aims (moved with it).
   const windowAims = useMemo(
-    () => Array.from({ length: WINDOW_SHADOWS }, () => new THREE.Object3D()),
-    [],
+    () => ({
+      plain: Array.from({ length: plainWindows }, () => new THREE.Object3D()),
+      casting: Array.from(
+        { length: windowCasters },
+        () => new THREE.Object3D(),
+      ),
+    }),
+    [plainWindows, windowCasters],
   );
   const shown = useRef({ level: -1, x: Number.NaN, z: Number.NaN });
-  const lampCount = glows.filter((g) => !g.out).length;
-  const windowCount = glows.length - lampCount;
-  const pool = useMemo(() => lightPools(map, glows), [map, glows]);
 
   useLayoutEffect(() => {
     const lamps = ambient.uLamps.value;
@@ -348,15 +368,22 @@ export function NightLights({ map }: { map: TownMap }) {
     };
   }, [glows]);
 
-  /** Which lights cast right now (the rest are plain): kept between
-   * frames, so the flicker can be written every frame without sorting. */
-  const casting = useRef<{ lamps: number[]; windows: number[] }>({
-    lamps: [],
-    windows: [],
+  /** Which glow each light stands at right now (a plain one with how far
+   * it's faded in): kept between frames, so the flicker can be written
+   * every frame without sorting. */
+  const placed = useRef({
+    lamps: [] as number[],
+    windows: [] as number[],
+    lampFades: [] as number[],
+    windowFades: [] as number[],
+    casters: [] as number[],
+    windowCasters: [] as number[],
   });
   /** Scratch for the re-placing, kept so walking about allocates nothing:
    * every glow with its distance (`order` re-sorted from `byIndex` each
-   * time, so ties go as ever), and the lamps' and windows' distances. */
+   * time, so ties go as ever), and the distances, nearest first, of the
+   * lamps and windows that may cast and of those left to the plain
+   * lights. */
   const near = useMemo(() => {
     const byIndex = glows.map((g, i) => ({ i, g, d: 0 }));
     return {
@@ -364,6 +391,8 @@ export function NightLights({ map }: { map: TownMap }) {
       order: byIndex.slice(),
       lamps: [] as number[],
       windows: [] as number[],
+      plainLamps: [] as number[],
+      plainWindows: [] as number[],
     };
   }, [glows]);
 
@@ -372,31 +401,35 @@ export function NightLights({ map }: { map: TownMap }) {
     const t = ambient.uTime.value;
     const { x, z } = ambient.uPlayer.value;
     const s = shown.current;
+    const p = placed.current;
+    const l = lights.current;
     const moved = level !== s.level || Math.hypot(x - s.x, z - s.z) >= 0.05;
+    /** How bright the light at glow `i` is: dark with none to stand at. */
+    const bright = (i: number) => {
+      const g = glows[i];
+      return g ? g.intensity * glowLevel(g, level, t) : 0;
+    };
     // Every frame: the lamps flicker, and the windows come on in turn.
     if (level > 0 || s.level !== 0) {
-      const { lamps: nearest, windows: nearestWindows } = casting.current;
       glows.forEach((g, i) => {
-        const light = lights.current[i];
-        const lit = glowLevel(g, level, t);
-        const cast =
-          level > 0 && (nearest.includes(i) || nearestWindows.includes(i));
-        if (light) light.intensity = cast ? 0 : g.intensity * lit;
-        ambient.uLamps.value[i].w = g.onHerzies * lit;
+        ambient.uLamps.value[i].w = g.onHerzies * glowLevel(g, level, t);
       });
-      casters.current.forEach((light, k) => {
-        const g = glows[nearest[k]];
-        if (light && g && level > 0)
-          light.intensity = g.intensity * glowLevel(g, level, t);
+      l.lamps.forEach((light, k) => {
+        if (light) light.intensity = bright(p.lamps[k]) * (p.lampFades[k] ?? 0);
       });
-      windowCasters.current.forEach((light, k) => {
-        const g = glows[nearestWindows[k]];
-        if (light && g && level > 0)
-          light.intensity = g.intensity * glowLevel(g, level, t);
+      l.windows.forEach((light, k) => {
+        if (light)
+          light.intensity = bright(p.windows[k]) * (p.windowFades[k] ?? 0);
+      });
+      l.casters.forEach((light, k) => {
+        if (light) light.intensity = bright(p.casters[k]);
+      });
+      l.windowCasters.forEach((light, k) => {
+        if (light) light.intensity = bright(p.windowCasters[k]);
       });
     }
     // Re-placed when the light changes or the player has moved a little
-    // (little enough that the shadows' fades move smoothly).
+    // (little enough that the fades move smoothly).
     if (!moved) return;
     // Dark, and dark already: nothing to move till dusk (which re-places
     // everything).
@@ -409,7 +442,8 @@ export function NightLights({ map }: { map: TownMap }) {
     s.x = x;
     s.z = z;
 
-    // The lamp posts and windows nearest the player cast shadows.
+    // The lamp posts and windows nearest the player are the ones alight:
+    // the very nearest casting shadows, the next few plain.
     const { byIndex, order } = near;
     for (let i = 0; i < byIndex.length; i++) {
       const n = byIndex[i];
@@ -417,121 +451,134 @@ export function NightLights({ map }: { map: TownMap }) {
       order[i] = n;
     }
     order.sort(byDistance);
-    const nearest = casting.current.lamps;
-    const nearestWindows = casting.current.windows;
-    nearest.length = nearestWindows.length = 0;
+    p.lamps.length = p.windows.length = 0;
+    p.casters.length = p.windowCasters.length = 0;
     near.lamps.length = near.windows.length = 0;
+    near.plainLamps.length = near.plainWindows.length = 0;
     for (const n of order) {
-      if (n.g.festive) continue;
-      if (n.g.out) {
-        near.windows.push(n.d);
-        if (nearestWindows.length < WINDOW_SHADOWS) nearestWindows.push(n.i);
-      } else {
-        near.lamps.push(n.d);
-        if (nearest.length < SHADOW_LIGHTS) nearest.push(n.i);
+      const isWindow = n.g.out !== undefined;
+      // A Christmas tree never casts.
+      if (!n.g.festive) {
+        (isWindow ? near.windows : near.lamps).push(n.d);
+        const cast = isWindow ? p.windowCasters : p.casters;
+        if (cast.length < (isWindow ? windowCasters : lampCasters)) {
+          cast.push(n.i);
+          continue;
+        }
+      }
+      // Nor does a plain light stand where it's dark anyway: at a tree
+      // out of season, at a window before its turn at dusk.
+      if (glowLevel(n.g, level, t) <= 0) continue;
+      (isWindow ? near.plainWindows : near.plainLamps).push(n.d);
+      const plain = isWindow ? p.windows : p.lamps;
+      if (plain.length < (isWindow ? plainWindows : plainLamps)) {
+        plain.push(n.i);
       }
     }
-    const fades = casterFades(near.lamps, SHADOW_LIGHTS);
-    const windowFades = casterFades(near.windows, WINDOW_SHADOWS);
-    glows.forEach((g, i) => {
-      const light = lights.current[i];
-      const lit = glowLevel(g, level, t);
-      const cast =
-        level > 0 && (nearest.includes(i) || nearestWindows.includes(i));
-      if (light) light.intensity = cast ? 0 : g.intensity * lit;
-      ambient.uLamps.value[i].w = g.onHerzies * lit;
-    });
-    casters.current.forEach((light, k) => {
+    const shadowFades = nearestFades(near.lamps, lampCasters);
+    const windowShadowFades = nearestFades(near.windows, windowCasters);
+    p.lampFades = nearestFades(near.plainLamps, plainLamps, LIGHT_FADE);
+    p.windowFades = nearestFades(near.plainWindows, plainWindows, LIGHT_FADE);
+    l.lamps.forEach((light, k) => {
       if (!light) return;
-      const g = glows[nearest[k]];
-      light.castShadow = level > 0;
-      idleShadow(light, !g);
-      if (!g || level === 0) {
+      const i = p.lamps[k];
+      const g = glows[i];
+      if (!g) {
         light.intensity = 0;
         return;
       }
       light.position.set(...g.at);
-      light.intensity = g.intensity * glowLevel(g, level, t);
-      light.shadow.intensity = fades[k];
+      light.distance = g.reach;
+      light.intensity = bright(i) * p.lampFades[k];
     });
-    windowCasters.current.forEach((light, k) => {
+    l.windows.forEach((light, k) => {
       if (!light) return;
-      const g = glows[nearestWindows[k]];
-      light.castShadow = level > 0;
-      idleShadow(light, !g);
-      if (!g || level === 0) {
+      const i = p.windows[k];
+      const g = glows[i];
+      if (!g) {
         light.intensity = 0;
         return;
       }
       light.position.set(...g.at);
       // Its own aim, made once (this runs most frames while walking).
-      const aim = aims[nearestWindows[k]];
-      if (aim) windowAims[k].position.copy(aim.position);
-      windowAims[k].updateMatrixWorld();
-      light.intensity = g.intensity * glowLevel(g, level, t);
-      light.shadow.intensity = windowFades[k];
+      const aim = aims[i];
+      if (aim) windowAims.plain[k].position.copy(aim.position);
+      windowAims.plain[k].updateMatrixWorld();
+      light.intensity = bright(i) * p.windowFades[k];
+    });
+    l.casters.forEach((light, k) => {
+      if (!light) return;
+      const i = p.casters[k];
+      const g = glows[i];
+      light.castShadow = level > 0;
+      idleShadow(light, !g);
+      if (!g || level === 0) {
+        light.intensity = 0;
+        return;
+      }
+      light.position.set(...g.at);
+      light.intensity = bright(i);
+      light.shadow.intensity = shadowFades[k];
+    });
+    l.windowCasters.forEach((light, k) => {
+      if (!light) return;
+      const i = p.windowCasters[k];
+      const g = glows[i];
+      light.castShadow = level > 0;
+      idleShadow(light, !g);
+      if (!g || level === 0) {
+        light.intensity = 0;
+        return;
+      }
+      light.position.set(...g.at);
+      const aim = aims[i];
+      if (aim) windowAims.casting[k].position.copy(aim.position);
+      windowAims.casting[k].updateMatrixWorld();
+      light.intensity = bright(i);
+      light.shadow.intensity = windowShadowFades[k];
     });
   });
 
   return (
     <>
-      {glows.map((g, i) => {
-        const keep = (l: THREE.Light | null) => {
-          lights.current[i] = l;
-        };
-        const aim = aims[i];
-        return aim ? (
-          <group
-            // biome-ignore lint/suspicious/noArrayIndexKey: fixed per map
-            key={i}
-          >
-            <primitive object={aim} />
-            <spotLight
-              ref={keep}
-              position={g.at}
-              target={aim}
-              color={LAMP_COLOR}
-              intensity={0}
-              distance={g.reach}
-              decay={2}
-              angle={WINDOW_CONE}
-              penumbra={0.75}
-            />
-          </group>
-        ) : (
-          <pointLight
-            // biome-ignore lint/suspicious/noArrayIndexKey: fixed per map
-            key={i}
-            ref={keep}
-            position={g.at}
-            color={LAMP_COLOR}
-            intensity={0}
-            distance={g.reach}
-            decay={2}
-          />
-        );
-      })}
-      {/* The spares, dark (see lightPools). */}
-      {Array.from({ length: pool.lamps - lampCount }, (_, k) => (
+      {Array.from({ length: plainLamps }, (_, k) => (
         <pointLight
           // biome-ignore lint/suspicious/noArrayIndexKey: a fixed pool
-          key={`spare${k}`}
+          key={`lamp${k}`}
+          ref={(light) => {
+            lights.current.lamps[k] = light;
+          }}
+          color={LAMP_COLOR}
           intensity={0}
+          decay={2}
         />
       ))}
-      {Array.from({ length: pool.windows - windowCount }, (_, k) => (
-        <spotLight
+      {windowAims.plain.map((aim, k) => (
+        <group
           // biome-ignore lint/suspicious/noArrayIndexKey: a fixed pool
-          key={`wspare${k}`}
-          intensity={0}
-        />
+          key={`window${k}`}
+        >
+          <primitive object={aim} />
+          <spotLight
+            ref={(light) => {
+              lights.current.windows[k] = light;
+            }}
+            target={aim}
+            color={LAMP_COLOR}
+            intensity={0}
+            distance={LAMP_REACH}
+            decay={2}
+            angle={WINDOW_CONE}
+            penumbra={0.75}
+          />
+        </group>
       ))}
-      {Array.from({ length: Math.min(SHADOW_LIGHTS, pool.lamps) }, (_, k) => (
+      {Array.from({ length: lampCasters }, (_, k) => (
         <pointLight
           // biome-ignore lint/suspicious/noArrayIndexKey: a fixed pool
           key={`cast${k}`}
-          ref={(l) => {
-            casters.current[k] = l;
+          ref={(light) => {
+            lights.current.casters[k] = light;
           }}
           color={LAMP_COLOR}
           intensity={0}
@@ -545,34 +592,32 @@ export function NightLights({ map }: { map: TownMap }) {
           shadow-camera-far={LAMP_POST_REACH}
         />
       ))}
-      {windowAims
-        .slice(0, Math.min(WINDOW_SHADOWS, pool.windows))
-        .map((aim, k) => (
-          <group
-            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed pool
-            key={`wcast${k}`}
-          >
-            <primitive object={aim} />
-            <spotLight
-              ref={(l) => {
-                windowCasters.current[k] = l;
-              }}
-              target={aim}
-              color={LAMP_COLOR}
-              intensity={0}
-              distance={LAMP_REACH}
-              decay={2}
-              angle={WINDOW_CONE}
-              penumbra={0.75}
-              shadow-mapSize={[LAMP_SHADOW_MAP, LAMP_SHADOW_MAP]}
-              shadow-bias={-0.002}
-              shadow-normalBias={0.03}
-              shadow-radius={LAMP_SHADOW_SOFTNESS}
-              shadow-camera-near={0.1}
-              shadow-camera-far={LAMP_REACH}
-            />
-          </group>
-        ))}
+      {windowAims.casting.map((aim, k) => (
+        <group
+          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed pool
+          key={`wcast${k}`}
+        >
+          <primitive object={aim} />
+          <spotLight
+            ref={(light) => {
+              lights.current.windowCasters[k] = light;
+            }}
+            target={aim}
+            color={LAMP_COLOR}
+            intensity={0}
+            distance={LAMP_REACH}
+            decay={2}
+            angle={WINDOW_CONE}
+            penumbra={0.75}
+            shadow-mapSize={[LAMP_SHADOW_MAP, LAMP_SHADOW_MAP]}
+            shadow-bias={-0.002}
+            shadow-normalBias={0.03}
+            shadow-radius={LAMP_SHADOW_SOFTNESS}
+            shadow-camera-near={0.1}
+            shadow-camera-far={LAMP_REACH}
+          />
+        </group>
+      ))}
     </>
   );
 }

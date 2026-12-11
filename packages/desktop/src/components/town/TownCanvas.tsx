@@ -13,7 +13,15 @@ import {
   useThree,
 } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
-import { Suspense, useMemo, useRef } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { startupMark } from "../../lib/startup";
 import type { Look } from "../TownScene";
 import { berthOf } from "./airship/berth";
 import {
@@ -239,6 +247,14 @@ export default function TownCanvas(props: TownCanvasProps) {
     }),
     [],
   );
+  // At launch nothing's drawn till the world's shaders are compiled (World
+  // tells when): the first frame then doesn't stop at each one it comes
+  // to, the loading screen frozen over it (see Post's `hold`).
+  const [compiled, setCompiled] = useState(false);
+  const onCompiled = useCallback(() => {
+    startupMark("shaders");
+    setCompiled(true);
+  }, []);
   const current = useTownMap();
   const map = props.map ?? current;
   // Aboard a sky ship: physics is its deck's (in its own frame), and the
@@ -288,7 +304,10 @@ export default function TownCanvas(props: TownCanvasProps) {
       style={{ imageRendering: "pixelated", isolation: "isolate" }}
       camera={{ fov: 55, near: 0.1, far: 400 }}
       frameloop={props.paused ? "never" : "always"}
-      onCreated={props.onCreated}
+      onCreated={(state) => {
+        startupMark("canvas");
+        props.onCreated?.(state);
+      }}
     >
       <TownRuntimeContext.Provider value={runtime}>
         <ClockGap />
@@ -312,6 +331,7 @@ export default function TownCanvas(props: TownCanvasProps) {
             hour={props.hour}
             season={props.season}
             shadows={shadows}
+            onCompiled={onCompiled}
           />
           {!view.room && <SkyShips origin={view.origin} />}
           {/* What stands on the island, drawn with it: seen from a sky ship
@@ -342,7 +362,11 @@ export default function TownCanvas(props: TownCanvasProps) {
             paused={props.paused}
             updatePriority={-3}
           >
-            {props.onReady && <FirstFrame onReady={props.onReady} />}
+            <StartupMarks />
+            {/* Once it's drawn: not while it's held for its shaders. */}
+            {props.onReady && compiled && (
+              <FirstFrame onReady={props.onReady} />
+            )}
             {map.ship ? (
               <DeckColliders />
             ) : (
@@ -447,7 +471,7 @@ export default function TownCanvas(props: TownCanvasProps) {
         <SlashVFX />
         <CombatOverlay />
         {/* Sound waves bend light, and aim mode works on every island. */}
-        <Post ao={props.ao !== false} distort />
+        <Post ao={props.ao !== false} distort hold={!compiled} />
         {/* Home's things, over the world fading on the way Home. */}
         <HomeLayer />
         {supersample && <Supersample />}
@@ -886,5 +910,14 @@ function FirstFrame({ onReady }: { onReady: () => void }) {
     // After this frame reaches the screen, not before it's drawn.
     requestAnimationFrame(() => onReady());
   });
+  return null;
+}
+
+/** The launch's timeline (lib/startup), from inside the physics: first
+ * rendered once Rapier's WASM is in (till then the physics shows nothing
+ * of what's in it), and mounted with the world built round it. */
+function StartupMarks() {
+  startupMark("rapier");
+  useEffect(() => startupMark("world"), []);
   return null;
 }

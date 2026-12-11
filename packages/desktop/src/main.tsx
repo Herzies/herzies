@@ -19,7 +19,7 @@ import {
 import { herzieStage } from "@herzies/shared/gl";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { attachConsole } from "@tauri-apps/plugin-log";
+import { attachConsole, info } from "@tauri-apps/plugin-log";
 import {
   isPermissionGranted,
   requestPermission,
@@ -92,6 +92,7 @@ import { notify } from "./lib/notices";
 import { announcePickup } from "./lib/pickups";
 import { IS_MAC } from "./lib/platform";
 import { stableMerge } from "./lib/stableMerge";
+import { startupLineTo, startupMark } from "./lib/startup";
 import { cn } from "./lib/utils";
 import { RELEASE_NOTES } from "./release-notes";
 import {
@@ -291,14 +292,23 @@ function App() {
   // loads behind a loading screen, until the world's been warmed and stopped
   // growing (useWorldSettled), rather than showing a stand-in that freezes
   // while the world compiles and uploads. Once only; a long load gives up
-  // after WORLD_LOAD_MAX_MS and shows the app anyway.
+  // after WORLD_LOAD_MAX_MS and shows the app anyway — of the window being
+  // up, that is: closed to the menu bar (as it launches at login) nothing
+  // loads, and the loading screen is for when it's first opened.
   const worldSettled = useWorldSettled();
+  const visible = useWindowVisible();
   const [loadGaveUp, setLoadGaveUp] = useState(false);
   useEffect(() => {
+    if (!visible) return;
     const t = setTimeout(() => setLoadGaveUp(true), WORLD_LOAD_MAX_MS);
     return () => clearTimeout(t);
-  }, []);
+  }, [visible]);
   const worldLoading = !worldSettled && !loadGaveUp;
+  // ...and until who's in town is known (EventsView tells), so nobody
+  // arrives there after the loading screen's lifted.
+  const [eventsIn, setEventsIn] = useState(false);
+  const onEventsIn = useCallback(() => setEventsIn(true), []);
+  const launching = worldLoading || (!eventsIn && !loadGaveUp);
   // The update and what's-new notices wait out any loading splash.
   const splashShowing = useSplashShowing();
   useEffect(() => {
@@ -596,6 +606,7 @@ function App() {
     herzies.getState().then((next) => {
       applyState(next);
       setHydrated(true);
+      startupMark("hydrated");
     });
     const unlistenState = herzies.onStateUpdate(applyState);
     // Pushes are skipped while the page is hidden: catch up once on return.
@@ -688,7 +699,6 @@ function App() {
   // CSS keyframe loops (marquees, floating drops) can't read the hook, so
   // flag the root and let globals.css pause them while the window is off
   // screen. Unfocused but visible, they keep going.
-  const visible = useWindowVisible();
   const waking = useWindowWaking();
   useEffect(() => {
     document.documentElement.toggleAttribute("data-window-hidden", !visible);
@@ -1340,8 +1350,8 @@ function App() {
         ghostMode && "grayscale",
       )}
     >
-      {(worldLoading || waking) && (
-        <LoadingSplash overlay label="loading the world" />
+      {(launching || waking) && (
+        <LoadingSplash overlay label="loading world" launch={launching} />
       )}
       {/* Across the top, past the padding: a strip to drag the window by. */}
       <TitleBar className="absolute inset-x-0 top-0" />
@@ -1398,6 +1408,7 @@ function App() {
             debugForceTreatTrader={debugTreatTraderOverride}
             onScreenChange={setEventsScreen}
             onEventsRunning={setEventsRunning}
+            onLoaded={onEventsIn}
             equipped={
               classOverride
                 ? withClassGear(state.equipped, classOverride)
@@ -2089,6 +2100,16 @@ if (import.meta.env.DEV) {
     // Logging is a debugging aid, never a reason to fail startup.
   });
 }
+
+// The launch's timeline (lib/startup), into the app's log beside the
+// backend's lines. Not for a launch into the menu bar (at login): with no
+// window, nothing loads that's worth timing.
+if (isTauri() && !document.hidden) {
+  startupLineTo((line) => {
+    info(line).catch(() => {});
+  });
+}
+startupMark("js");
 
 const root = createRoot(document?.getElementById("root") ?? document.body);
 root.render(<App />);
