@@ -24,9 +24,14 @@ import { WEATHER_ON } from "./weather";
 const WARM_FRAMES = 3;
 /** How often (seconds) the world's looked at to see whether it's grown. */
 const WARM_CHECK_SECONDS = 1.5;
-/** Frames the world runs before the loading screen lifts, when the app
- * opens out in it rather than at Home: past the first ones, which compile
- * and upload. */
+/** Out in the world at launch (rather than at Home), the loading screen
+ * lifts once this many frames in a row have been drawn without a stall:
+ * past the first ones, which upload (and compile what couldn't be ahead). */
+const SETTLE_STEADY_FRAMES = 5;
+/** A frame that takes longer than this (seconds) is a stall. */
+const STALL_SECONDS = 0.04;
+/** ...or once this many have been drawn, however they went: a machine
+ * that never draws the world that steadily still gets in. */
 const WORLD_SETTLE_FRAMES = 30;
 
 /** How dark the occlusion gets by day. */
@@ -59,7 +64,18 @@ type AOPass = NonNullable<
  * out; the materials do it themselves meanwhile (see depth.ts), so the
  * fog and sky come out exactly as they do without it.
  */
-export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
+export function Post({
+  ao,
+  distort,
+  hold = false,
+}: {
+  ao: boolean;
+  distort: boolean;
+  /** Nothing's drawn yet: the world's shaders are still compiling (see
+   * TownCanvas). Drawn before they're ready, each stops the frame to
+   * finish, one after another. */
+  hold?: boolean;
+}) {
   const aoPass = useRef<AOPass>(null);
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
@@ -104,6 +120,8 @@ export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
     countIn: 0,
     /** Frames drawn out in the world (not at Home). */
     worldFrames: 0,
+    /** How many of them in a row, up to now, went without a stall. */
+    steady: 0,
   });
   useEffect(() => {
     townLook.z = 1;
@@ -116,9 +134,17 @@ export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
     const w = warm.current;
     const settled = homeMode.full;
     // Out in the world (where the app opens), there's no Home to warm it
-    // under: it's drawn for real, so once it's run a moment the app's
-    // loading screen can go.
-    if (!settled && ++w.worldFrames === WORLD_SETTLE_FRAMES) markWorldSettled();
+    // under: it's drawn for real, so the app's loading screen goes once
+    // it's drawing steadily. `delta` is what the frame before this took.
+    if (!settled && !hold) {
+      w.worldFrames++;
+      w.steady = w.worldFrames > 1 && delta < STALL_SECONDS ? w.steady + 1 : 0;
+      if (
+        w.steady === SETTLE_STEADY_FRAMES ||
+        w.worldFrames === WORLD_SETTLE_FRAMES
+      )
+        markWorldSettled();
+    }
     // Now and then, settled at Home: has the world grown since?
     if (settled && w.state !== "compiling" && w.state !== "drawing") {
       w.countIn -= delta;
@@ -139,7 +165,8 @@ export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
         }
       }
     }
-    if (settled && w.state === "cold") {
+    // (Held: the world's own compiling comes first.)
+    if (settled && w.state === "cold" && !hold) {
       w.state = "compiling";
       // As the composer draws it: off-screen, in half floats (three builds
       // a shader per kind of target), not to the screen.
@@ -163,7 +190,7 @@ export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
     if (warming && --w.frames <= 0) w.state = "warm";
     const full = settled && !warming;
     if (full !== atHome) setAtHome(full);
-    if (full) return;
+    if (full || hold) return;
     if (aoPass.current) {
       const night = ambient.uNight.value;
       // Gone first on the way Home: the herzie drawn again over the fading
@@ -198,7 +225,7 @@ export function Post({ ao, distort }: { ao: boolean; distort: boolean }) {
     look.vignette = VIGNETTE * (1 - homeMode.aoFade);
   });
   return (
-    <EffectComposer multisampling={0} enabled={!atHome}>
+    <EffectComposer multisampling={0} enabled={!atHome && !hold}>
       {ao && (
         <N8AO
           ref={aoPass}

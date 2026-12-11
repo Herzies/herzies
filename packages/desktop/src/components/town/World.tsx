@@ -63,6 +63,8 @@ export function World({
   season,
   shadows,
   coarseSky = false,
+  everyLight = false,
+  onCompiled,
 }: {
   /** Show the world at this hour of the day (default: the local clock). */
   hour?: Hour;
@@ -82,6 +84,14 @@ export function World({
    * seen from far off (the website's), where it's a fraction of the
    * building and looks the same. */
   coarseSky?: boolean;
+  /** Every lamp post and window on `map` alight at night, not only the
+   * ones nearest the player: for a town looked at whole, with nobody
+   * walking it (the website's). Each is paid for in the first frame (see
+   * NightLights). */
+  everyLight?: boolean;
+  /** Told once what's here has its shaders compiled, and can be drawn
+   * without stopping for them (see Precompile). */
+  onCompiled?: () => void;
 }) {
   const live = useChampions();
   const champions = given ?? live;
@@ -114,6 +124,8 @@ export function World({
         )}
         <Props map={map} champions={champions} />
         <Particles map={map} />
+        {/* (Not the light's key: they're side by side.) */}
+        <Precompile key={`shaders:${map.id}`} onCompiled={onCompiled} />
       </>
     );
   }
@@ -148,32 +160,50 @@ export function World({
             full={m.id === map.id}
             champions={champions}
             coarse={coarseSky}
+            everyLight={everyLight}
           />
         ))}
       </group>
-      <Precompile key={islands.map((m) => m.id).join()} />
+      <Precompile
+        key={islands.map((m) => m.id).join()}
+        onCompiled={onCompiled}
+      />
     </>
   );
 }
 
-/** Every material in the sky compiled when its islands come up — in the
- * background, where the GPU allows (compileAsync) — rather than each the
- * first time it's in view: everything's in the scene, but what's off
+/** How long (ms) `onCompiled` waits on the compiling, at most. */
+const COMPILE_MAX_MS = 5000;
+
+/** Every material in the sky (or the room) compiled when it comes up — in
+ * the background, where the GPU allows (compileAsync) — rather than each
+ * the first time it's in view: everything's in the scene, but what's off
  * screen isn't drawn, so isn't compiled, until it's on screen. From a sky
  * ship, that was the other island's things, one stall after another on
  * the way over. On the second frame, once the first has set the lights
  * as they'll be (the lamps' shadows, at night: part of every shader);
- * again (keyed) for another sky. */
-function Precompile() {
+ * again (keyed) for another sky. `onCompiled`: told, once, when they're
+ * ready to draw with — or after COMPILE_MAX_MS, should one never say it
+ * is: a launch draws nothing till then (see TownCanvas). */
+function Precompile({ onCompiled }: { onCompiled?: () => void }) {
   const frames = useRef(0);
   useFrame(({ gl, scene, camera }) => {
     if (++frames.current !== 2) return;
     const was = gl.getRenderTarget();
     gl.setRenderTarget(OFFSCREEN);
-    gl.compileAsync(scene, camera);
+    const compiled = gl.compileAsync(scene, camera);
     // And what isn't in the scene yet: effects, telegraphs, loot pillars.
     compileUnseen(gl, scene, camera);
     gl.setRenderTarget(was);
+    if (!onCompiled) return;
+    let told = false;
+    const tell = () => {
+      if (told) return;
+      told = true;
+      onCompiled();
+    };
+    compiled.then(tell);
+    setTimeout(tell, COMPILE_MAX_MS);
   });
   return null;
 }
@@ -185,25 +215,35 @@ const OFFSCREEN = new THREE.WebGLRenderTarget(1, 1);
 
 /** An island where it floats. `full`: the one you're on (or nearest),
  * with its lights and life; else as seen across the sky — its rock,
- * ground and what stands on it, the little things left out, nothing lit. */
+ * ground and what stands on it, the little things left out, nothing lit,
+ * and its ground coarse until the fine one's been built ahead (see
+ * Ground's `far`). */
 function Island({
   map,
   full,
   champions,
   coarse,
+  everyLight,
 }: {
   map: TownMap;
   full: boolean;
   champions: Champions;
   /** Its ground built coarse when it's across the sky (see World). */
   coarse: boolean;
+  /** Every lamp post and window alight at night (see World). */
+  everyLight: boolean;
 }) {
   return (
     <CastsShadows.Provider value={full}>
       <group position={map.origin}>
         <HomeIsland radius={islandRadius(map)} />
-        <Ground map={map} coarse={coarse && !full} />
-        <Props map={map} champions={champions} backdrop={!full} />
+        <Ground map={map} coarse={coarse && !full} far={!full} />
+        <Props
+          map={map}
+          champions={champions}
+          backdrop={!full}
+          everyLight={everyLight}
+        />
         <Dock map={map} />
         {full && (
           <>

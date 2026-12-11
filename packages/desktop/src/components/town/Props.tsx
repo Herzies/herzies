@@ -521,6 +521,7 @@ export function Props({
   map,
   champions,
   backdrop = false,
+  everyLight = false,
 }: {
   map: TownMap;
   /** Who the statues show. */
@@ -528,6 +529,8 @@ export function Props({
   /** Another island, seen across the sky: no lamps lighting this one, and
    * no statues (their plaques would float over it). */
   backdrop?: boolean;
+  /** Every lamp post and window alight at night (see NightLights). */
+  everyLight?: boolean;
 }) {
   const { placed, trees, species } = useMemo(() => placeAll(map), [map]);
   return (
@@ -566,7 +569,7 @@ export function Props({
       </InSeason>
       <Buildings map={map} />
       <Tower map={map} />
-      {!backdrop && <NightLights map={map} />}
+      {!backdrop && <NightLights map={map} everyLight={everyLight} />}
       <Benches map={map} />
       <Stands map={map} />
       <Boards map={map} />

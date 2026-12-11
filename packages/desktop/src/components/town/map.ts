@@ -1151,6 +1151,12 @@ export function gridKey(
     Math.round((x + half) * per) * stride + Math.round((z + half) * per);
 }
 
+/** How many names gridKey gives out: every one is under this. */
+export function gridPoints(map: Grid, per: number): number {
+  const stride = map.size * per + 1;
+  return stride * stride;
+}
+
 /** Whether a cell's ground is the same all over: it and every cell round
  * it (within the blend) are one kind, so it needs no finer mesh. */
 export function blendsFlat(map: TownMap, col: number, row: number): boolean {

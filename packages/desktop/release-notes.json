@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.1.0-beta.82",
+    "highlights": [
+      "the app opens a lot faster",
+      "a loading bar while the world loads",
+      "bug fixes, UI improvements++"
+    ]
+  },
+  {
     "version": "0.1.0-beta.81",
     "highlights": [
       "better performance",

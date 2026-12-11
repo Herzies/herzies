@@ -17,6 +17,7 @@ import {
   terrainAt,
   wetAtHeight,
 } from "./map";
+import { type Build, mapGeometry, useCoarse } from "./mapGeometry";
 
 /** Where the water's surface sits (the ground is at 0, ponds' beds lower). */
 export const SURFACE = -0.15;
@@ -51,12 +52,10 @@ function underWater(map: TownMap, col: number, row: number): boolean {
 }
 
 /** The water's surface over the ponds, each cell split `split` quads a
- * side so it can ripple (1: left whole, for an island only ever seen from
- * far off), each vertex knowing how far it is from the bank (for foam). */
-export function waterGeometry(
-  map: TownMap,
-  split = SPLIT,
-): THREE.BufferGeometry {
+ * side so it can ripple (1: left whole, for an island seen from far off),
+ * each vertex knowing how far it is from the bank (for foam). Built a row
+ * of cells a piece (see mapGeometry's Build). */
+function* waterBuild(map: TownMap, split: number): Build {
   const pos: number[] = [];
   const shore: number[] = [];
   const step = 1 / split;
@@ -93,10 +92,12 @@ export function waterGeometry(
         }
       }
     }
+    yield;
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("shore", new THREE.Float32BufferAttribute(shore, 1));
+  yield;
   g.computeVertexNormals();
   return g;
 }
@@ -326,34 +327,25 @@ function FishRings({ map }: { map: TownMap }) {
   );
 }
 
-/** Each map's water, built once and kept, at each split asked for (see
- * the ground's). */
-const builtWater = new WeakMap<TownMap, Map<number, THREE.BufferGeometry>>();
-function waterOf(map: TownMap, split: number): THREE.BufferGeometry {
-  let bySplit = builtWater.get(map);
-  if (!bySplit) {
-    bySplit = new Map();
-    builtWater.set(map, bySplit);
-  }
-  let g = bySplit.get(split);
-  if (!g) {
-    g = waterGeometry(map, split);
-    bySplit.set(split, g);
-  }
-  return g;
-}
+/** Each map's water, built once and kept (see mapGeometry). */
+const waters = mapGeometry("water", (map, coarse) =>
+  waterBuild(map, coarse ? 1 : SPLIT),
+);
 
 /** The ponds and streams' surface, and the odd fish. `coarse`: its cells
- * left whole, for an island only ever seen from far off (see Ground). */
+ * left whole, for an island only ever seen from far off; `far`: to begin
+ * with, for one across the sky (see Ground). */
 export function Water({
   map,
   coarse = false,
+  far = false,
 }: {
   map: TownMap;
   coarse?: boolean;
+  far?: boolean;
 }) {
-  const split = coarse ? 1 : SPLIT;
-  const geometry = useMemo(() => waterOf(map, split), [map, split]);
+  const whole = useCoarse(waters, map, coarse, far);
+  const geometry = useMemo(() => waters.of(map, whole), [map, whole]);
   useLayoutEffect(() => () => geometry.dispose(), [geometry]);
   const material = useMemo(waterMaterial, []);
   useLayoutEffect(() => () => material.dispose(), [material]);
