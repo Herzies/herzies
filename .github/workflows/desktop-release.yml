@@ -185,6 +185,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      HAS_ITCH: ${{ secrets.ITCH_BUTLER_API_KEY != '' && vars.ITCH_PROJECT != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -273,3 +275,25 @@ jobs:
             --title "Herzies Desktop v${VERSION}" \
             --notes-file release-notes-body.txt \
             --target main
+
+      # The same installers on itch.io (see marketing/itch-io.md). Runs after
+      # the GitHub release, so a failure here never holds back the updater.
+      # Skipped until the ITCH_BUTLER_API_KEY secret and the ITCH_PROJECT
+      # variable (user/slug) are set. butler tags each channel's platform
+      # from its name.
+      - name: Push to itch.io
+        if: env.HAS_ITCH == 'true'
+        env:
+          BUTLER_API_KEY: ${{ secrets.ITCH_BUTLER_API_KEY }}
+          ITCH_PROJECT: ${{ vars.ITCH_PROJECT }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler
+          chmod +x butler/butler
+          mkdir -p itch/mac itch/windows
+          cp artifacts/macos/*.dmg itch/mac/
+          cp artifacts/windows/*.exe itch/windows/
+          butler/butler push itch/mac "$ITCH_PROJECT:mac" --userversion "$VERSION"
+          butler/butler push itch/windows "$ITCH_PROJECT:windows" --userversion "$VERSION"
