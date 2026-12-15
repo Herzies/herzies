@@ -16,7 +16,7 @@ import { nightLights } from "./Lamps";
 import { hash01, type RoomKind } from "./map";
 import { ISLAND_RADIUS } from "./runtime";
 import { dayOfYear, type Season, seasonLook } from "./Seasons";
-import { lightning } from "./weather";
+import { lightning, snowShowerAt } from "./weather";
 
 /** The sun's shadow covers the whole island, from a fixed box: no edge
  * where shadows stop, and nothing shimmers as the player walks. A sphere
@@ -334,6 +334,10 @@ export function DayLight({
       ambient.uRain.value = 0;
       ambient.uWet.value = 0;
     }
+    // Under the calendar's sky, the season's snow falls in showers, most
+    // of the time not (snowShowerAt). A time of year being looked at (the
+    // sandbox, the map editor) shows its snow falling.
+    else if (season == null) year.snowfall *= snowShowerAt(Date.now());
     applySeason(year);
     look.sun.multiply(year.light);
     look.hemiSky.multiply(year.light);
