@@ -249,6 +249,19 @@ const GROOVE = {
   armSwing: 0.4,
 } as const;
 
+/**
+ * The calm sway, for music with no beat to be heard (see
+ * CreatureMotion.danceCalm): none of the groove's dips, hops, nods, taps or
+ * arm swings, only its rock from side to side, a little wider, with the
+ * arms hanging and swinging after it (radians; the lag a fraction of the
+ * dance loop).
+ */
+const SWAY = {
+  rock: 0.09,
+  arms: 0.12,
+  armLag: 0.1,
+} as const;
+
 // --- Sphere primitives ---
 
 type ColorZone =
@@ -470,39 +483,45 @@ export function danceHopLift(frameIdx: number): number {
  * The body leads; the head, ears and arms ride it and follow a little late.
  * With legs it stays on its feet: the body dips onto them on the beat and
  * rocks from foot to foot, one foot always planted. Without legs it hops,
- * landing on the beat. Scene-fixed parts (the boombox, a companion) aren't
- * moved here.
+ * landing on the beat. `calm` (0..1) eases all that into the calm sway
+ * (SWAY). Scene-fixed parts (the boombox, a companion) aren't moved here.
  */
-function danceDeltas(spheres: Sphere[], frameIdx: number): V3[] {
+function danceDeltas(spheres: Sphere[], frameIdx: number, calm = 0): V3[] {
   const s = HERZIE_BODY.scale * CS;
   const rig = buildRig(spheres);
   const t = frameIdx / DANCE_FRAMES;
+  // How much of the beat's moves it makes: none in the calm sway.
+  const b = 1 - calm;
   // +1 rocked over onto its right foot (+x), −1 its left.
   const sway = Math.sin(2 * Math.PI * t);
-  const rock = GROOVE.rock * sway;
+  const rock = (GROOVE.rock * b + SWAY.rock * calm) * sway;
   // The beat's drop: down (+y) onto the legs, or the landing of a hop.
   const drop = (lag: number) =>
-    rig.legs
+    b *
+    (rig.legs
       ? GROOVE.dip * s * onBeat(beatPhase(frameIdx, lag))
-      : -GROOVE.hop * s * danceHopLift(frameIdx - lag * DANCE_BEAT);
+      : -GROOVE.hop * s * danceHopLift(frameIdx - lag * DANCE_BEAT));
   const bodyDrop = drop(0);
   // With legs the head nods on the body after the dip, and the ears flop
   // after that. Without, the head is what lands, so it can't nod into the
   // ground: the ears just trail the hop.
   const nod = rig.legs
-    ? bodyDrop + GROOVE.nod * s * onBeat(beatPhase(frameIdx, GROOVE.nodLag))
+    ? bodyDrop + b * GROOVE.nod * s * onBeat(beatPhase(frameIdx, GROOVE.nodLag))
     : bodyDrop;
   const flop = rig.legs
-    ? nod + GROOVE.flop * s * onBeat(beatPhase(frameIdx, GROOVE.flopLag))
+    ? nod + b * GROOVE.flop * s * onBeat(beatPhase(frameIdx, GROOVE.flopLag))
     : drop(GROOVE.flopLag);
   // Everything above the feet rocks about the point between them (the
   // bottom, without legs), then drops by `dy`.
   const pivot: V3 = [0, rig.floor, 0];
   const ride = (p: V3, dy: number): V3 =>
     add(turnAbout(p, pivot, rock), [0, dy, 0]);
-  const armLift = GROOVE.armLift * onBeat(beatPhase(frameIdx, GROOVE.armLag));
+  const armLift =
+    b * GROOVE.armLift * onBeat(beatPhase(frameIdx, GROOVE.armLag));
   const armSwing =
-    GROOVE.armSwing * Math.sin((Math.PI * frameIdx) / DANCE_BEAT);
+    b * GROOVE.armSwing * Math.sin((Math.PI * frameIdx) / DANCE_BEAT);
+  // Swaying, both arms hang and swing after the rock, the same way.
+  const armHang = -calm * SWAY.arms * Math.sin(2 * Math.PI * (t - SWAY.armLag));
 
   const deltas = spheres.map((sp): V3 => {
     const c = sp.center;
@@ -512,14 +531,20 @@ function danceDeltas(spheres: Sphere[], frameIdx: number): V3[] {
       // planted.
       const off = Math.max(0, -LIMB_SIDE[sp.part] * sway);
       const tap =
-        GROOVE.tap * s * off * off * (1 - onBeat(beatPhase(frameIdx)));
+        b * GROOVE.tap * s * off * off * (1 - onBeat(beatPhase(frameIdx)));
       return [0, -tap, 0];
     }
     const shoulder = rig.shoulders[sp.part];
     if (shoulder) {
       // Turned about the shoulder, then carried along with its parent.
       const side = LIMB_SIDE[sp.part];
-      const arm = turnAbout(c, shoulder, -side * armLift, 0, armSwing);
+      const arm = turnAbout(
+        c,
+        shoulder,
+        -side * armLift + armHang,
+        0,
+        armSwing,
+      );
       return sub(ride(arm, rig.body ? bodyDrop : nod), c);
     }
     let dy = bodyDrop;
@@ -544,11 +569,13 @@ function danceDeltas(spheres: Sphere[], frameIdx: number): V3[] {
 }
 
 /** Returns a copy of the sphere list in its dance pose at `frameIdx`: the
- * herzie's groove, the boombox's bounce, and the spirit's float and hops. */
+ * herzie's groove, the boombox's bounce, and the spirit's float and hops.
+ * `calm` (0..1) eases the groove into the calm sway, and the boombox still. */
 function applyDanceOffsets(
   spheres: Sphere[],
   frameIdx: number,
   hops: readonly SpiritHop[] = [],
+  calm = 0,
 ): Sphere[] {
   const t = frameIdx / DANCE_FRAMES;
   const yOff = (amp: number, cycles: number, phase: number) =>
@@ -556,7 +583,8 @@ function applyDanceOffsets(
   // Boombox hops upward on the beat (negative Y is up).
   const groundOff =
     -Math.abs(Math.sin(2 * Math.PI * t * DANCE.ground.cycles)) *
-    DANCE.ground.amp;
+    DANCE.ground.amp *
+    (1 - calm);
   // Greedy Spirit floats with a slow smooth bob — half the body's cycle count,
   // so it visibly lags the beat — plus any on-beat hops of this loop variant.
   const moveSpirit = spiritMover(
@@ -568,7 +596,7 @@ function applyDanceOffsets(
   // Other floating pets keep the spirit's slow bob but never hop: the hop
   // poses are the Greedy Spirit's, keyed on its single core sphere.
   const petOff = yOff(DANCE.spirit.amp, DANCE.spirit.cycles, Math.PI / 5);
-  const groove = danceDeltas(spheres, frameIdx);
+  const groove = danceDeltas(spheres, frameIdx, calm);
 
   return spheres.map((s, i) => {
     if (s.part === "spirit") return moveSpirit(s);
@@ -7642,6 +7670,10 @@ export type CreatureMotion = Pick<
   danceFrame?: number;
   /** 0 not dancing to 1 dancing (music playing). */
   danceWeight?: number;
+  /** 0 the dance to 1 a calm sway instead, for music with no beat to be
+   * heard: no dips, hops, nods or taps, only the rock from side to side
+   * (which the host slows), the arms hanging, the boombox still. */
+  danceCalm?: number;
   /** The Greedy Spirit's hop variant for this dance loop, if any (see
    * SPIRIT_DANCE_HOP_VARIANT_COUNT). */
   spiritHopVariant?: number;
@@ -7709,6 +7741,7 @@ export function creaturePoseOffsets(
           hasSpiritPart(base)
             ? spiritHopsFor(pose.spiritHopVariant)
             : undefined,
+          Math.min(1, Math.max(0, pose.danceCalm ?? 0)),
         )
       : null;
   const cast =

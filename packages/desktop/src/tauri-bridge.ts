@@ -32,7 +32,7 @@ import type {
   TradeUpdate,
   Vitals,
 } from "@herzies/shared";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -248,6 +248,26 @@ export type Quest = {
 export type QuestBoard = {
   quests: Quest[];
 };
+
+/** A batch of system-audio envelope frames (10 ms each, 100 fps), for
+ * dancing to the beat. */
+export interface LiveFrames {
+  /** Index of the first frame since capture start; a jump means frames were lost. */
+  frame: number;
+  /** Wall-clock time (ms since epoch) of the first frame's audio: when it's heard, or when it was captured, per `LiveCaptureInfo.stampsHeard`. */
+  epochMs: number;
+  /** RMS per 10 ms frame of the mono downmix through each band (same length). */
+  low: number[];
+  mid: number[];
+  high: number[];
+}
+
+export interface LiveCaptureInfo {
+  sampleRate: number;
+  backend: "coreaudio-tap" | "wasapi-loopback";
+  /** `epochMs` is when the audio comes out of the output device; when false, it's the capture time and the output's delay is still to come. */
+  stampsHeard: boolean;
+}
 
 export const herzies = {
   getState: () => invoke<AppState>("get_state"),
@@ -574,6 +594,28 @@ export const herzies = {
     invoke<TradeUpdate | null>("trade_poll", { tradeId, withNames }),
   fetchOngoingTrades: () =>
     invoke<{ trades: OngoingTrade[] }>("fetch_ongoing_trades"),
+
+  /** Whether this system can capture its audio output (macOS 14.2+, or
+   * Windows). False outside the app. */
+  liveCaptureSupported: () =>
+    isTauri()
+      ? invoke<boolean>("live_capture_supported")
+      : Promise.resolve(false),
+  /** Start capturing system audio, replacing a running capture; batches
+   * arrive about every 50 ms until `liveCaptureStop`. Rejects with the
+   * reason (e.g. the permission prompt was left open). */
+  liveCaptureStart: (onFrames: (f: LiveFrames) => void) => {
+    // A Channel needs the Tauri runtime; outside the app this rejects like
+    // any other failed start.
+    if (!isTauri())
+      return Promise.reject(new Error("Live capture needs the desktop app"));
+    const channel = new Channel<LiveFrames>(onFrames);
+    return invoke<LiveCaptureInfo>("live_capture_start", {
+      onFrames: channel,
+    });
+  },
+  liveCaptureStop: () =>
+    isTauri() ? invoke<void>("live_capture_stop") : Promise.resolve(),
 
   /** The big window, on or off. Nothing outside the app (the sandboxes run
    * in a plain browser). */

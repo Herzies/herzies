@@ -42,6 +42,7 @@ import {
   castWeight,
   creaturePoseOffsets,
   creatureSeatDrop,
+  DANCE_BEAT_FRAMES,
   DANCE_LOOP_FRAMES,
   danceHopLift,
   dangledAxis,
@@ -201,6 +202,32 @@ export type HerzieModelOptions = {
 
 /** The old renderer's dance loop: 65ms a frame. */
 const DANCE_FPS = 1000 / 65;
+/** Seconds of the dance between beats at its own pace (390 ms). */
+const DANCE_BEAT_S = DANCE_BEAT_FRAMES / DANCE_FPS;
+/** A music beat is danced to within these lengths (ms): a slower song's
+ * beat is danced in halves, a faster one's every other beat, so the dance
+ * never drags or blurs (100–200 BPM). */
+const MUSIC_BEAT_MIN_MS = 300;
+const MUSIC_BEAT_MAX_MS = 600;
+/** How quickly the dance's beat is pulled onto the music's, per second. */
+const MUSIC_BEAT_PULL = 3;
+
+/** The music's beat, to dance on (`HerzieModel.musicBeat`). */
+export type MusicBeat = {
+  /** A beat's time, `performance.now()` ms. */
+  at: number;
+  /** A beat's length, ms. */
+  ms: number;
+};
+/** What's heard of the music's beat: the beat; "none", music with no beat
+ * to be heard (ambient, or one still being listened for), swayed to calmly
+ * rather than danced; or null, the music unheard, danced to at its own
+ * pace. */
+export type HeardBeat = MusicBeat | "none" | null;
+/** How quickly it eases between the dance and the calm sway, per second. */
+const CALM_BLEND_RATE = 2;
+/** The calm sway's pace, against the dance's own. */
+const SWAY_PACE = 0.5;
 /** How quickly dancing fades in and out, per second. */
 const DANCE_BLEND_RATE = 6;
 /** How quickly it sits down and stands up (per second). */
@@ -846,6 +873,9 @@ export class HerzieModel {
   readonly anim: AnimationState;
   /** Music is playing: dance (fades in and out). */
   dancing = false;
+  /** The music's beat, when it's known: the dance lands on it. "none"
+   * sways calmly instead; null dances at its own pace. */
+  musicBeat: HeardBeat = null;
   /** On a seat: legs out in front, resting on its bottom (eased). */
   sitting = false;
   /** Aiming: its class gear in its hands, drawn off its back (see DRAW).
@@ -883,6 +913,8 @@ export class HerzieModel {
   /** 0 not dancing to 1 dancing, eased. */
   private danceWeight = 0;
   private danceTime = 0;
+  /** 0 the dance to 1 the calm sway (music with no beat), eased. */
+  private calmWeight = 0;
   /** 0 standing to 1 seated, eased. */
   private sitWeight = 0;
   /** How far it settles when seated, in creature units (see
@@ -1891,11 +1923,12 @@ export class HerzieModel {
     stepAnimation(this.anim, dt, speed);
     this.stepDance(dt);
     if (this.surge) {
+      // No surges on a sway: there's no beat to land them on.
       stepSurge(
         this.surge,
         dt,
         this.danceClock,
-        this.dancing,
+        this.dancing && this.calmWeight < 0.5,
         this.surgeTuning,
       );
     }
@@ -2424,8 +2457,10 @@ export class HerzieModel {
     this.lastHeading = from.lastHeading;
     Object.assign(this.anim, from.anim);
     this.dancing = from.dancing;
+    this.musicBeat = from.musicBeat;
     this.danceWeight = from.danceWeight;
     this.danceTime = from.danceTime;
+    this.calmWeight = from.calmWeight;
     this.danceClock = from.danceClock;
     this.sitting = from.sitting;
     this.floorSit = from.floorSit;
@@ -3165,16 +3200,48 @@ export class HerzieModel {
 
   private stepDance(dt: number) {
     const target = this.dancing ? 1 : 0;
+    const starting = this.danceWeight === 0;
     this.danceWeight +=
       (target - this.danceWeight) * (1 - Math.exp(-DANCE_BLEND_RATE * dt));
     if (Math.abs(this.danceWeight - target) < 1e-3) this.danceWeight = target;
     if (this.danceWeight === 0) {
       this.danceTime = 0;
       this.danceClock = 0;
+      this.calmWeight = 0;
       return;
     }
-    this.danceTime = (this.danceTime + dt) % (DANCE_LOOP_FRAMES / DANCE_FPS);
-    this.danceClock += dt;
+    const beat = this.musicBeat;
+    // Starting, it sways or dances as the music is; after, it eases from
+    // one into the other (a beat found, or lost).
+    const calm = beat === "none" ? 1 : 0;
+    this.calmWeight = starting
+      ? calm
+      : this.calmWeight +
+        (calm - this.calmWeight) * (1 - Math.exp(-CALM_BLEND_RATE * dt));
+    if (Math.abs(this.calmWeight - calm) < 1e-3) this.calmWeight = calm;
+    // Dance seconds to move on: real ones at its own pace (slower, as far
+    // as it sways), or as many as keep its beats on the music's, pulled
+    // onto them a little each frame (starting, it begins on them).
+    let step = dt * (1 - this.calmWeight * (1 - SWAY_PACE));
+    if (beat && beat !== "none" && beat.ms > 0) {
+      let ms = beat.ms;
+      while (ms < MUSIC_BEAT_MIN_MS) ms *= 2;
+      while (ms >= MUSIC_BEAT_MAX_MS) ms /= 2;
+      const into = (performance.now() - beat.at) / ms;
+      const want = into - Math.floor(into);
+      if (starting) step = want * DANCE_BEAT_S;
+      else {
+        // On at the music's tempo, then how far that is off its beat.
+        const beats = (dt * 1000) / ms;
+        let err = want - beatPhase(this.danceTime * DANCE_FPS) - beats;
+        err -= Math.round(err);
+        step =
+          (beats + err * (1 - Math.exp(-MUSIC_BEAT_PULL * dt))) * DANCE_BEAT_S;
+      }
+    }
+    const loop = DANCE_LOOP_FRAMES / DANCE_FPS;
+    this.danceTime = (((this.danceTime + step) % loop) + loop) % loop;
+    this.danceClock = Math.max(0, this.danceClock + step);
   }
 
   private stepDraw(dt: number) {
@@ -3348,6 +3415,7 @@ export class HerzieModel {
       walkWeight,
       danceFrame: this.danceTime * DANCE_FPS,
       danceWeight: this.danceWeight,
+      danceCalm: this.calmWeight,
       dangle: this.dangle,
       sitWeight: this.sitWeight,
       layAngle: Math.abs(this.layAngle) > 1e-4 ? this.layAngle : undefined,
@@ -3492,7 +3560,8 @@ export class HerzieModel {
       // Each hop lands with a squash, walking or dancing.
       lift = Math.abs(Math.sin(walkPhase * Math.PI * 2)) * w;
       squash = (1 - lift) ** 4 * 0.08 * w;
-      const dw = this.danceWeight * (1 - w);
+      // Swaying, it doesn't hop.
+      const dw = this.danceWeight * (1 - w) * (1 - this.calmWeight);
       if (dw > 0) {
         const hop = danceHopLift(this.danceTime * DANCE_FPS);
         squash = Math.max(squash, (1 - hop) ** 4 * 0.08 * dw);

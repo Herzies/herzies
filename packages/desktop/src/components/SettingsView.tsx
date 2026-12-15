@@ -22,7 +22,7 @@ import {
   duelRequests as readDuelRequests,
   setDuelRequests,
 } from "./town/duel/store";
-import { setFpsShown, useFpsShown } from "./town/fps";
+import { setBpmShown, setFpsShown, useBpmShown, useFpsShown } from "./town/fps";
 import {
   defaultPixelSize,
   PIXEL_SIZE_MAX,
@@ -128,6 +128,7 @@ export function SettingsView({
   const [aim, setAim] = useState(aimSensitivity);
   const [townSounds, setTownSounds] = useState(() => !sfxMuted());
   const fpsShown = useFpsShown();
+  const bpmShown = useBpmShown();
   const [duelRequests, setDuelRequestsShown] = useState(readDuelRequests);
   const pixelSize = useTownPixelSize();
   const supersample = useTownSupersample();
@@ -450,6 +451,18 @@ export function SettingsView({
               <span className="block text-ui">Show FPS</span>
               <span className="block text-ui-sm text-text-dim">
                 Frames per second, top right in Town.
+              </span>
+            </span>
+          </Checkbox>
+          <Checkbox
+            checked={bpmShown}
+            onChange={setBpmShown}
+            className="items-start"
+          >
+            <span className="min-w-0">
+              <span className="block text-ui">Show BPM</span>
+              <span className="block text-ui-sm text-text-dim">
+                The tempo of the music your herzie dances to, next to the FPS.
               </span>
             </span>
           </Checkbox>

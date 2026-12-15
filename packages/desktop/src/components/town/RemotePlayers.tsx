@@ -348,6 +348,8 @@ function RemoteHerzie({
   const menuOpen = useDuelValue(() => duel.menu?.id === remote.id);
   /** Where it's drawn this frame (filled, not made, each frame). */
   const drawn = useMemo(blankState, []);
+  /** Their music's beat on this page's clock (filled each frame). */
+  const beat = useMemo(() => ({ at: 0, ms: 0 }), []);
 
   useFrame(({ camera }, dt) => {
     const drawnAt = net.clock.renderTime(performance.now());
@@ -398,6 +400,14 @@ function RemoteHerzie({
     }
     herzie.sitting = seated;
     herzie.dancing = (s.flags & TOWN_FLAG_DANCING) !== 0;
+    // On their music's beat, as their app hears it.
+    if (remote.beat === null || remote.beat === "none")
+      herzie.musicBeat = remote.beat;
+    else {
+      beat.at = net.clock.toLocal(remote.beat.at);
+      beat.ms = 60000 / remote.beat.bpm;
+      herzie.musicBeat = beat;
+    }
     // Aiming: their gear off their back and in hand (and kept there while
     // a disc of theirs is on its way back).
     const discsOut =

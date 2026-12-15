@@ -7,6 +7,7 @@ mod enrichment;
 mod frame_rate;
 mod game;
 mod hatch;
+mod live_audio;
 #[cfg(target_os = "macos")]
 mod media_remote_adapter;
 mod nowplaying;
@@ -3340,6 +3341,9 @@ pub fn run() {
             fetch_previous_hunt,
             play_hint_audio,
             fetch_leaderboard,
+            live_audio::live_capture_supported,
+            live_audio::live_capture_start,
+            live_audio::live_capture_stop,
             get_auth_config,
             chat_fetch,
             chat_send,

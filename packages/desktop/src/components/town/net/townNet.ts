@@ -9,6 +9,7 @@ import {
   withCastSeq,
 } from "@herzies/shared";
 import { useEffect, useSyncExternalStore } from "react";
+import { musicBeat } from "../../../lib/musicBeat";
 import { notify } from "../../../lib/notices";
 import { herzies, onWindowHidden } from "../../../tauri-bridge";
 import { turnedAway } from "../airship/boarding";
@@ -61,7 +62,8 @@ let net: TownConnection | null = null;
 
 /** The app's one connection to the multiplayer Town. */
 export function townNet(): TownConnection {
-  net ??= new TownConnection({
+  if (net) return net;
+  net = new TownConnection({
     map: isTownMapId(townSave.map) ? townSave.map : "home",
     getTicket: (map) => ticketSource(map),
     onMessage: (m) => {
@@ -171,6 +173,10 @@ export function townNet(): TownConnection {
       townLive.teleport = { x, z };
     },
   });
+  // Your music's beat, for everyone else's Town to dance your herzie on.
+  const conn = net;
+  conn.setBeat(musicBeat.current);
+  musicBeat.onNews((beat) => conn.setBeat(beat));
   // Mobs and the boss are drawn on the same clock as everyone else.
   const clock = net.clock;
   setDrawDelaySource(() => (clock.synced ? clock.delay : MOB_DELAY_MS));

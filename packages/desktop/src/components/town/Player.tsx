@@ -18,6 +18,7 @@ import {
 } from "@react-three/rapier";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { musicBeat } from "../../lib/musicBeat";
 import { HERZIE_STAGE_HEIGHT, STAGE_FLOOR_INSET } from "../HerzieWithSky";
 import type { Look } from "../TownScene";
 import {
@@ -686,6 +687,7 @@ export function Player({
       !herzie.floorSit &&
       stillFor.current >= DANCE_AFTER;
     herzie.dancing = townLive.dancing;
+    herzie.musicBeat = musicBeat.current;
     // Space: hop, unless it's seated, knocked out or being carried through
     // a portal. The body jumps; the walk goes on under it, steered as ever.
     const raw = rt.input.current;

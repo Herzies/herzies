@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { type BeatStatus, musicBeat } from "../lib/musicBeat";
 import { startupMark } from "../lib/startup";
 import { cn } from "../lib/utils";
 import type { AppState, ChatMessage } from "../tauri-bridge";
@@ -45,7 +46,7 @@ import { onLootLog } from "./town/combat/lootFeed";
 import { useBossResultsShown } from "./town/combat/results";
 import { useCombat } from "./town/combat/state";
 import { DuelHud } from "./town/duel/DuelHud";
-import { drawn, useFpsShown } from "./town/fps";
+import { drawn, useBpmShown, useFpsShown } from "./town/fps";
 import { Hotbar } from "./town/Hotbar";
 import { homeMode, markWorldSettled } from "./town/homeMode";
 import { useHotbarDrag } from "./town/hotbarDrop";
@@ -175,6 +176,7 @@ export function TownWorld({
   const fighting = useCombat();
   const hotbarDrag = useHotbarDrag();
   const fpsShown = useFpsShown();
+  const bpmShown = useBpmShown();
   // Everyone else with the Town open, on the same island.
   const net = useTownNet(!paused);
   useTownNetVersion(net);
@@ -467,8 +469,8 @@ export function TownWorld({
           />
         )}
       </div>
-      {fpsShown && opened && !hudHidden ? (
-        <FrameRate className="pointer-events-none absolute top-[calc(var(--hud-top,0px)+0.75rem)] z-30 rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white/70 tabular-nums" />
+      {(fpsShown || bpmShown) && opened && !hudHidden ? (
+        <Meters fps={fpsShown} bpm={bpmShown} />
       ) : null}
       {opened && (
         <TownBoundary>
@@ -618,13 +620,33 @@ class TownBoundary extends Component<
   }
 }
 
-/** Frames drawn per second, counted over each half second from the Town
- * canvas's own draws. Shown from Settings → Controls. Top right; in a raid
- * the boss's card has that corner, so it sits just left of it (the card's
- * width, BossHud's BOSS_CARD). */
-function FrameRate({ className }: { className?: string }) {
+/** The meters switched on in Settings → Graphics, side by side: frames
+ * drawn per second, and the music's tempo. Top right; in a raid the boss's
+ * card has that corner, so they sit just left of it (the card's width,
+ * BossHud's BOSS_CARD). */
+function Meters({ fps, bpm }: { fps: boolean; bpm: boolean }) {
   useBossFight();
   const bossCard = bossFight.on && !bossFight.tower;
+  return (
+    <div
+      className={cn(
+        "pointer-events-none absolute top-[calc(var(--hud-top,0px)+0.75rem)] z-30 flex gap-1.5 text-[10px] text-white/70 tabular-nums",
+        bossCard
+          ? "right-[calc(1.25rem+min(15rem,100%-174px-2.25rem))]"
+          : "right-3",
+      )}
+    >
+      {bpm && <Tempo />}
+      {fps && <FrameRate />}
+    </div>
+  );
+}
+
+const METER = "rounded bg-black/50 px-1.5 py-0.5";
+
+/** Frames drawn per second, counted over each half second from the Town
+ * canvas's own draws. */
+function FrameRate() {
   const [fps, setFps] = useState<number | null>(null);
   useEffect(() => {
     let last = drawn.frames;
@@ -637,16 +659,33 @@ function FrameRate({ className }: { className?: string }) {
     }, 500);
     return () => clearInterval(id);
   }, []);
-  return fps === null ? null : (
-    <div
-      className={cn(
-        className,
-        bossCard
-          ? "right-[calc(1.25rem+min(15rem,100%-174px-2.25rem))]"
-          : "right-3",
-      )}
-    >
-      {fps} fps
-    </div>
-  );
+  return fps === null ? null : <div className={METER}>{fps} fps</div>;
 }
+
+/** The tempo of the music playing, as the beat tracker hears it (see
+ * lib/musicBeat); until it has locked on, why not. Read each half second. */
+function Tempo() {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    const read = () => {
+      const beat = musicBeat.current;
+      setText(
+        beat && beat !== "none"
+          ? `${Math.round(60000 / beat.ms)} bpm`
+          : (BEAT_STATUS[musicBeat.status] ?? "– bpm"),
+      );
+    };
+    read();
+    const id = setInterval(read, 500);
+    return () => clearInterval(id);
+  }, []);
+  return <div className={METER}>{text}</div>;
+}
+
+/** What the meter says without a beat. */
+const BEAT_STATUS: Partial<Record<BeatStatus, string>> = {
+  off: "bpm off",
+  starting: "bpm …",
+  silent: "bpm: silence",
+  listening: "bpm: listening",
+};

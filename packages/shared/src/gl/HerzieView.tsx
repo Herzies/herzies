@@ -22,7 +22,7 @@ import {
 import { type DangleConfig, DEFAULT_DANGLE_CONFIG } from "../dangle-physics.js";
 import type { Equipped } from "../items.js";
 import { DEFAULT_THREAD_CONFIG, type ThreadConfig } from "../thread-physics.js";
-import { HerzieModel, MODEL_SCALE } from "./HerzieModel.js";
+import { type HeardBeat, HerzieModel, MODEL_SCALE } from "./HerzieModel.js";
 import { studioLighting } from "./herzieMaterial.js";
 import { type HerzieStage, herzieStage } from "./stage.js";
 
@@ -130,6 +130,8 @@ export type HerzieViewProps = {
    * otherwise it's slung on its back. Draws and puts away while it
    * animates (not paused). */
   armed?: boolean;
+  /** The music's beat, read every frame: dancing, it lands on it. */
+  musicBeat?: () => HeardBeat;
   /** The stage it's drawn on (default: the page's one). An overlay that
    * stacks above everything gives its herzies a stage of its own, inside
    * it, so its background can't cover them. */
@@ -185,6 +187,7 @@ export function HerzieView({
   grey = 0,
   opacity = 1,
   armed = false,
+  musicBeat,
   onStage = herzieStage,
   scenery,
   distance = 1,
@@ -236,6 +239,7 @@ export function HerzieView({
     grey,
     opacity,
     armed,
+    musicBeat,
     spinSpeed,
     distance,
     tilt,
@@ -256,6 +260,7 @@ export function HerzieView({
     grey,
     opacity,
     armed,
+    musicBeat,
     spinSpeed,
     distance,
     tilt,
@@ -347,6 +352,7 @@ export function HerzieView({
         model.heading = -(DEFAULT_Y_ANGLE + s.angle);
         drawn.angle = s.angle;
         model.dancing = l.dancing;
+        model.musicBeat = l.musicBeat?.() ?? null;
         model.armed = l.armed;
         // Anything dangling swings as it's spun, then settles — even with
         // the rest held still.

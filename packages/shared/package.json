@@ -66,6 +66,21 @@
       "import": "./dist/emotes.js",
       "require": "./dist/emotes.js"
     },
+    "./beat-tracking": {
+      "types": "./dist/beat-tracking.d.ts",
+      "import": "./dist/beat-tracking.js",
+      "require": "./dist/beat-tracking.js"
+    },
+    "./rhythm-onsets": {
+      "types": "./dist/rhythm-onsets.d.ts",
+      "import": "./dist/rhythm-onsets.js",
+      "require": "./dist/rhythm-onsets.js"
+    },
+    "./rhythm-tempo": {
+      "types": "./dist/rhythm-tempo.d.ts",
+      "import": "./dist/rhythm-tempo.js",
+      "require": "./dist/rhythm-tempo.js"
+    },
     "./duel": {
       "types": "./dist/duel.d.ts",
       "import": "./dist/duel.js",

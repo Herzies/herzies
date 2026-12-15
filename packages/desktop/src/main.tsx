@@ -88,6 +88,7 @@ import {
   useBigWindow,
 } from "./lib/bigWindow";
 import { setLoadouts } from "./lib/loadoutState";
+import { currentMusicBeat, useMusicBeat } from "./lib/musicBeat";
 import { notify } from "./lib/notices";
 import { announcePickup } from "./lib/pickups";
 import { IS_MAC } from "./lib/platform";
@@ -297,6 +298,13 @@ function App() {
   // loads, and the loading screen is for when it's first opened.
   const worldSettled = useWorldSettled();
   const visible = useWindowVisible();
+  // Hearing the music's beat, for your herzie to dance on: while it plays
+  // and the window's up.
+  const playing = state.nowPlaying;
+  useMusicBeat(
+    !!playing && !!state.herzie && visible,
+    playing ? `${playing.artist}\n${playing.title}` : null,
+  );
   const [loadGaveUp, setLoadGaveUp] = useState(false);
   useEffect(() => {
     if (!visible) return;
@@ -1464,6 +1472,7 @@ function App() {
               userId={herzie.friendCode}
               stage={stageOverride ?? herzie.stage}
               isPlaying={!!state.nowPlaying}
+              musicBeat={currentMusicBeat}
               equipped={
                 classOverride
                   ? withClassGear(state.equipped, classOverride)

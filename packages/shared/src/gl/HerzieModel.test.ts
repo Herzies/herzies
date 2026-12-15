@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildCreatureModel,
   castHand,
@@ -1938,4 +1938,118 @@ describe("Eivind's wings", () => {
     }
     expect(quiet).toBe(true);
   });
+});
+
+describe("dancing to the music's beat", () => {
+  /** Runs `seconds` of 60fps frames on a clock it controls, returning how
+   * far off the music's beat its own lands at the end (in beats, 0..0.5). */
+  function danceFor(
+    h: HerzieModel,
+    seconds: number,
+    clock: { now: number },
+    beat: { at: number; ms: number },
+  ) {
+    for (let i = 0; i < seconds * 60; i++) {
+      clock.now += 1000 / 60;
+      h.update(1 / 60, 0);
+    }
+    let ms = beat.ms;
+    while (ms < 300) ms *= 2;
+    while (ms >= 600) ms /= 2;
+    const want = ((((clock.now - beat.at) / ms) % 1) + 1) % 1;
+    const d = Math.abs(h.danceBeat - want);
+    return Math.min(d, 1 - d);
+  }
+
+  function withClock<T>(run: (clock: { now: number }) => T): T {
+    const clock = { now: 10_000 };
+    const now = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => clock.now);
+    try {
+      return run(clock);
+    } finally {
+      now.mockRestore();
+    }
+  }
+
+  it("starts on the beat, and keeps on it at the song's tempo", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      const beat = { at: 9_870, ms: 60000 / 124 };
+      h.musicBeat = beat;
+      h.dancing = true;
+      expect(danceFor(h, 0.05, clock, beat)).toBeLessThan(0.02);
+      expect(danceFor(h, 20, clock, beat)).toBeLessThan(0.02);
+    }));
+
+  it("dances a slow song's beat in halves, a fast one's every other beat", () =>
+    withClock((clock) => {
+      for (const bpm of [72, 196, 230]) {
+        const h = new HerzieModel(LOOK);
+        const beat = { at: clock.now - 123, ms: 60000 / bpm };
+        h.musicBeat = beat;
+        h.dancing = true;
+        expect(danceFor(h, 10, clock, beat)).toBeLessThan(0.02);
+      }
+    }));
+
+  it("moves onto a beat that shifts, without a jump", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      const beat = { at: clock.now, ms: 500 };
+      h.musicBeat = beat;
+      h.dancing = true;
+      danceFor(h, 2, clock, beat);
+      // The song changes: the same tempo, a third of a beat later.
+      const later = { at: beat.at + 500 / 3, ms: 500 };
+      h.musicBeat = later;
+      let last = h.danceBeat;
+      let biggest = 0;
+      for (let i = 0; i < 60; i++) {
+        clock.now += 1000 / 60;
+        h.update(1 / 60, 0);
+        let d = h.danceBeat - last;
+        d -= Math.round(d);
+        biggest = Math.max(biggest, Math.abs(d));
+        last = h.danceBeat;
+      }
+      // A frame moves it about 1/30 of a beat at 500 ms beats, plus a pull.
+      expect(biggest).toBeLessThan(0.08);
+      expect(danceFor(h, 3, clock, later)).toBeLessThan(0.02);
+    }));
+
+  it("sways at half its own pace to music with no beat, and takes up a beat once one's heard", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      h.musicBeat = "none";
+      h.dancing = true;
+      h.update(1 / 60, 0);
+      const start = h.danceBeat;
+      for (let i = 0; i < 39; i++) {
+        clock.now += 10;
+        h.update(0.01, 0);
+      }
+      // 390 ms: half a beat of the dance's own pace.
+      const half = Math.abs(h.danceBeat - start);
+      expect(Math.min(half, 1 - half)).toBeCloseTo(0.5, 1);
+      const beat = { at: clock.now - 77, ms: 60000 / 124 };
+      h.musicBeat = beat;
+      expect(danceFor(h, 6, clock, beat)).toBeLessThan(0.02);
+    }));
+
+  it("dances at its own pace with no beat", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      h.dancing = true;
+      h.update(1 / 60, 0);
+      const start = h.danceBeat;
+      for (let i = 0; i < 39; i++) {
+        clock.now += 10;
+        h.update(0.01, 0);
+      }
+      // 390 ms a beat: a whole one on from where it began.
+      const d = Math.abs(h.danceBeat - start);
+      expect(Math.min(d, 1 - d)).toBeLessThan(0.01);
+    }));
 });
