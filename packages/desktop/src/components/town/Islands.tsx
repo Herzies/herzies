@@ -360,8 +360,9 @@ export function Sky() {
             c += skySunGlow(dir);
             c = mix(c, sun, step(SUN_DISC, toSun) * sunUp);
             float moonUp = smoothstep(-0.06, 0.06, uMoonDir.y) * haze * (1.0 - uOvercast * 0.85);
-            c += vec3(0.55, 0.62, 0.8) * pow(max(toMoon, 0.0), 90.0) * 0.4 * moonUp;
-            c = mix(c, vec3(0.95, 0.97, 1.0), step(MOON_DISC, toMoon) * moonUp);
+            // A faint glow and a soft, pale disc: the night stays dark.
+            c += vec3(0.55, 0.62, 0.8) * pow(max(toMoon, 0.0), 90.0) * 0.2 * moonUp;
+            c = mix(c, vec3(0.8, 0.83, 0.9), step(MOON_DISC, toMoon) * moonUp * 0.85);
             c = skyFlash(c);
             gl_FragColor = vec4(c, 1.0);
             #include <colorspace_fragment>

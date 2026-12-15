@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { dayLook, SUNRISE, SUNSET, skyLights } from "./DayCycle";
+import {
+  dayLook,
+  SUNRISE,
+  SUNSET,
+  skyLights,
+  solarHours,
+  sunTimes,
+} from "./DayCycle";
 
 describe("day cycle", () => {
   it("is night at midnight and day at noon", () => {
@@ -98,6 +105,45 @@ describe("sun and moon", () => {
       expect(s.herzie.y).toBeLessThanOrEqual(
         Math.sin((60 * Math.PI) / 180) + 1e-9,
       );
+    }
+  });
+});
+
+describe("the seasons' days", () => {
+  const MIDWINTER = 354.5;
+  const MIDSUMMER = 171.5;
+  const EQUINOX = 80.25;
+  const sunUp = (h: number, day: number) =>
+    skyLights(solarHours(h, day)).sun.y > 0;
+
+  it("sets the sun early in winter and late in summer", () => {
+    const winter = sunTimes(MIDWINTER);
+    const summer = sunTimes(MIDSUMMER);
+    expect(winter.set).toBeGreaterThan(16.5);
+    expect(winter.set).toBeLessThan(17);
+    expect(summer.set).toBeGreaterThan(20);
+    // At five it's dark in midwinter, light in summer and at the equinox.
+    expect(sunUp(17, MIDWINTER)).toBe(false);
+    expect(sunUp(17, MIDSUMMER)).toBe(true);
+    expect(sunUp(17, EQUINOX)).toBe(true);
+    // And it's later light in the morning in winter.
+    expect(sunUp(8, MIDWINTER)).toBe(false);
+    expect(sunUp(8, MIDSUMMER)).toBe(true);
+  });
+
+  it("keeps the clock as it was at the equinox", () => {
+    for (let h = 0; h < 24; h += 0.5)
+      expect(solarHours(h, EQUINOX)).toBeCloseTo(h + (h < SUNRISE ? 24 : 0), 1);
+  });
+
+  it("runs on without a jump through the day and night", () => {
+    for (const day of [MIDWINTER, MIDSUMMER, EQUINOX]) {
+      for (let h = 0; h < 24; h += 0.05) {
+        let step = solarHours(h + 0.05, day) - solarHours(h, day);
+        step -= Math.round(step / 24) * 24;
+        expect(step).toBeGreaterThan(0);
+        expect(step).toBeLessThan(0.1);
+      }
     }
   });
 });

@@ -9,6 +9,7 @@ import {
   type Hour,
   localHours,
   skyLights,
+  solarHours,
 } from "./DayCycle";
 import { CLOUD_SHADE, townLook } from "./depth";
 import { skyUniforms } from "./Islands";
@@ -322,7 +323,9 @@ export function DayLight({
     )
       return;
     last.current = { at: t, hour: h, day: d };
-    const look = dayLook(h);
+    // The day's own clock: in winter the sun sets early (solarHours).
+    const sky = solarHours(h, d);
+    const look = dayLook(sky);
     const year = seasonLook(d);
     // No weather indoors (the boss's cave, the Tower's hall): no snow lying
     // or falling, no ice, and no rain or wet left over from outside (the
@@ -342,7 +345,7 @@ export function DayLight({
     look.sun.multiply(year.light);
     look.hemiSky.multiply(year.light);
     overcast(look, ambient.uRain.value);
-    const lights = skyLights(h);
+    const lights = skyLights(sky);
 
     skyUniforms.uTop.value.copy(look.skyTop);
     skyUniforms.uHorizon.value.copy(look.skyHorizon);

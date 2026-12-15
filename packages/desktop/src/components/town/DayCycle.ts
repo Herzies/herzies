@@ -35,18 +35,19 @@ type Key = {
   haze: number;
 };
 
-/** The day, keyframed by the hour (and wrapping round midnight). Dusk is
- * the look the Town had before it had a clock. The night is moonlit: a
- * cool moon, enough that the world still reads after dark, dim enough that
- * the lamps and lit windows stand out against it. By day the sky's fill
- * stays well under the sun, cool against its warmth, so the shaded sides
- * of things read as shaded: the shapes, not just the colours. */
+/** The day, keyframed by the hour (and wrapping round midnight), on the
+ * day's own clock (solarHours: the sun up from SUNRISE to SUNSET). The
+ * night is moonlit, but dark: a faint cool moon, enough that the world
+ * still reads after dark, dim enough that the lamps and lit windows carry
+ * it. By day the sky's fill stays well under the sun, cool against its
+ * warmth, so the shaded sides of things read as shaded: the shapes, not
+ * just the colours. */
 const KEYS: Key[] = [
   {
     hour: 0,
-    sky: ["#060c20", "#1a2a54", "#080e22"],
-    hemi: ["#7d92d0", "#2c3458", 0.6],
-    sun: ["#c4d2ff", 1.0],
+    sky: ["#040817", "#111b3a", "#050a19"],
+    hemi: ["#7486c4", "#262c4c", 0.42],
+    sun: ["#b8c6f0", 0.55],
     herzie: "#6a78a8",
     night: 1,
     windows: 1,
@@ -54,9 +55,9 @@ const KEYS: Key[] = [
   },
   {
     hour: 5,
-    sky: ["#0a1228", "#24345e", "#0c1426"],
-    hemi: ["#8494cc", "#30365a", 0.65],
-    sun: ["#c8d4ff", 1.0],
+    sky: ["#070d1f", "#1a2749", "#090f1e"],
+    hemi: ["#7a8ac0", "#2a304e", 0.46],
+    sun: ["#bccaf2", 0.6],
     herzie: "#707ca8",
     night: 1,
     windows: 0.8,
@@ -95,8 +96,8 @@ const KEYS: Key[] = [
   {
     hour: 18.5,
     sky: ["#1d2550", "#e0806a", "#3a2f55"],
-    hemi: ["#f0b8a8", "#5a5070", 1.4],
-    sun: ["#ff9a6a", 1.1],
+    hemi: ["#f0b8a8", "#5a5070", 1.15],
+    sun: ["#ff9a6a", 1.0],
     herzie: "#f4d6cc",
     night: 0.45,
     windows: 0.7,
@@ -104,9 +105,9 @@ const KEYS: Key[] = [
   },
   {
     hour: 20,
-    sky: ["#0d1630", "#33507a", "#141f3a"],
-    hemi: ["#bcd7ff", "#5a6684", 1.6],
-    sun: ["#ffffff", 1.4],
+    sky: ["#0a1128", "#263c5e", "#101830"],
+    hemi: ["#a9c2ee", "#4c5674", 0.95],
+    sun: ["#e8eeff", 0.8],
     herzie: "#e6ecff",
     night: 0.75,
     windows: 1,
@@ -114,9 +115,9 @@ const KEYS: Key[] = [
   },
   {
     hour: 22,
-    sky: ["#060c20", "#1a2a54", "#080e22"],
-    hemi: ["#7d92d0", "#2c3458", 0.6],
-    sun: ["#c4d2ff", 1.0],
+    sky: ["#040817", "#111b3a", "#050a19"],
+    hemi: ["#7486c4", "#262c4c", 0.42],
+    sun: ["#b8c6f0", 0.55],
     herzie: "#6a78a8",
     night: 1,
     windows: 1,
@@ -216,10 +217,41 @@ export function localHours(now = new Date()): number {
   return now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
 }
 
-/** When the sun crosses the horizon, in hours past midnight (the dawn and
- * dusk keys above). */
+/** When the sun crosses the horizon on the day's own clock (the dawn and
+ * dusk keys above): at the equinoxes, the clock's hours too. */
 export const SUNRISE = 6.5;
 export const SUNSET = 18.5;
+/** How much longer the day is at midsummer, and shorter at midwinter, than
+ * at the equinoxes, either side of noon (hours): the sun sets about 16:45
+ * at midwinter, and about 20:15 at midsummer. */
+const DAY_SWING = 1.75;
+/** Midsummer, in days past the start of the year (21 June). */
+const MIDSUMMER = 171.5;
+
+/** When the sun rises and sets on a day of the year, in hours past
+ * midnight. */
+export function sunTimes(dayOfYear: number): { rise: number; set: number } {
+  const noon = (SUNRISE + SUNSET) / 2;
+  const half =
+    (SUNSET - SUNRISE) / 2 +
+    DAY_SWING * Math.cos((2 * Math.PI * (dayOfYear - MIDSUMMER)) / 365);
+  return { rise: noon - half, set: noon + half };
+}
+
+/**
+ * The clock's `hours` on the day's own clock, which the day's look and the
+ * sky's lights are keyed by: the day (sunrise to sunset on `dayOfYear`)
+ * stretched or squeezed onto SUNRISE to SUNSET, and the night onto the
+ * rest. A winter's day is short and its evening comes early and lasts.
+ */
+export function solarHours(hours: number, dayOfYear: number): number {
+  const h = ((hours % 24) + 24) % 24;
+  const { rise, set } = sunTimes(dayOfYear);
+  const day = SUNSET - SUNRISE;
+  if (h >= rise && h <= set) return SUNRISE + ((h - rise) / (set - rise)) * day;
+  const sinceSunset = (h - set + 24) % 24;
+  return SUNSET + (sinceSunset / (24 - (set - rise))) * (24 - day);
+}
 /** How high the sun gets at noon. */
 const NOON_ELEVATION = (55 * Math.PI) / 180;
 /** How high the moon gets at midnight: low, so it's in view under the
