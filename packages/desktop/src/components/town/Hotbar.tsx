@@ -27,6 +27,7 @@ import { canHeal, toggleStance, useStance } from "./combat/stance";
 import { useCooldownShade } from "./cooldownShade";
 import { EmoteBar } from "./EmoteBar";
 import { eatCooldownLeft } from "./eat";
+import { useAltHeld } from "./emotes";
 import { HotbarGhost } from "./HotbarGhost";
 import { HOTBAR_SLOT_ATTR, useDragToHotbar, useHotbarDrag } from "./hotbarDrop";
 import { slotKeysLabel, useHotbarKeys } from "./hotbarKeys";
@@ -366,7 +367,8 @@ function ItemSlot({
  * consumable, in a list over the bar. The bank's right-click menu fills them
  * too, and a card, a loadout tab or a skill's badge dragged onto one lands
  * there. A slot dragged onto another swaps with it; dragged off the bar, it
- * empties.
+ * empties. While Alt is held the slots give their place to your emotes
+ * (EmoteBar).
  */
 export function Hotbar({
   units,
@@ -381,6 +383,9 @@ export function Hotbar({
   const loadouts = useLoadouts();
   const carried = useHotbarDrag();
   const drag = useDragToHotbar();
+  // Held Alt: the emotes, in the slots' place. Not while something's carried
+  // to the bar: the slots are what it's dropped on.
+  const emotes = useAltHeld() && !carried;
   useSkills();
   const [picker, setPicker] = useState<{
     i: number;
@@ -481,34 +486,36 @@ export function Hotbar({
         className,
       )}
     >
-      {/* Held Alt: the emotes, just over the slots. */}
-      <EmoteBar className="bottom-full inset-x-0 mb-1.5" />
       <StanceSlot />
-      {slots.map((value, i) => {
-        const props: SlotProps = {
-          i,
-          keyLabel: slotKeysLabel(keys[i]),
-          over: carried?.over === i,
-          onPick: (e) => openPicker(i, e),
-          drag,
-        };
-        const n = skillOfSlot(value);
-        // biome-ignore lint/suspicious/noArrayIndexKey: a slot is its place on the bar
-        if (n !== null) return <SkillSlot key={i} n={n} {...props} />;
-        const loadout = loadoutOfSlot(value);
-        if (loadout !== null)
+      {emotes ? (
+        <EmoteBar slots={slots.length} />
+      ) : (
+        slots.map((value, i) => {
+          const props: SlotProps = {
+            i,
+            keyLabel: slotKeysLabel(keys[i]),
+            over: carried?.over === i,
+            onPick: (e) => openPicker(i, e),
+            drag,
+          };
+          const n = skillOfSlot(value);
           // biome-ignore lint/suspicious/noArrayIndexKey: a slot is its place on the bar
-          return <LoadoutSlot key={i} n={loadout} {...props} />;
-        return (
-          <ItemSlot
+          if (n !== null) return <SkillSlot key={i} n={n} {...props} />;
+          const loadout = loadoutOfSlot(value);
+          if (loadout !== null)
             // biome-ignore lint/suspicious/noArrayIndexKey: a slot is its place on the bar
-            key={i}
-            itemId={value}
-            units={units}
-            {...props}
-          />
-        );
-      })}
+            return <LoadoutSlot key={i} n={loadout} {...props} />;
+          return (
+            <ItemSlot
+              // biome-ignore lint/suspicious/noArrayIndexKey: a slot is its place on the bar
+              key={i}
+              itemId={value}
+              units={units}
+              {...props}
+            />
+          );
+        })
+      )}
       <HotbarGhost ghost={drag.ghost} />
       {picker && (
         <DeckSlotPicker
