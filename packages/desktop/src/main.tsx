@@ -512,7 +512,7 @@ function App() {
     useState(false);
   /** Which full-screen event view the Events tab has open, if any. */
   const [eventsScreen, setEventsScreen] = useState<
-    "boss" | "merchant" | "world" | "visitor" | null
+    "boss" | "merchant" | "world" | null
   >(null);
   const [chatProfileCode, setChatProfileCode] = useState<string | null>(null);
   /** Where Back on an opened profile goes, if not just the Social tab: set
@@ -919,16 +919,9 @@ function App() {
   /** The Town's 3D world is on screen: it fills the window, and the chat
    * floats over it. */
   const townWorld = base === "events" && eventsScreen === "world";
-  /** The world fills the window: as it is, or under a visitor's panel in the
-   * small window (the chat hidden). Kept apart from townWorld so opening a
-   * visitor doesn't resize the world — a paused canvas that resizes goes
-   * blank, and it shows through the panel's glass. */
-  const townLayout =
-    base === "events" &&
-    (eventsScreen === "world" || eventsScreen === "visitor");
   // The big window (bigWanted): only while the world is on screen, the
-  // Town's or Home's — a visitor's screen or another tab gets the small
-  // window back, and coming back to the world grows it again.
+  // Town's or Home's — another tab gets the small window back, and coming
+  // back to the world grows it again.
   const bigWindow = (townWorld && (bigWanted || fullscreen)) || homeBig;
   bigWindowRef.current = bigWindow;
   // Stats only stands beside the Herzie window in the big window.
@@ -1350,11 +1343,11 @@ function App() {
           "flex min-h-0 flex-1 flex-col overflow-hidden",
           // The Town's 3D world fills the whole window, out past the app's
           // padding. The chat floats over it (the dock).
-          townLayout && "-m-3",
+          townWorld && "-m-3",
           // Home supplies its own bottom breathing room (HomeView's now-playing
           // bar) so its artist-image background can reach the chat's top
           // border instead of stopping short of an outer margin.
-          base !== "home" && !townLayout && "mb-2",
+          base !== "home" && !townWorld && "mb-2",
         )}
       >
         {/* Home's sky (an equipped scenery item's), under the world: it
@@ -1510,7 +1503,7 @@ function App() {
           world; elsewhere it sits under the view. A zero-height row over the
           Town: the world keeps its full height underneath. In the big window
           it keeps the small window's width, bottom left. */}
-      <div className={cn("relative -mx-3", townLayout && "h-0")}>
+      <div className={cn("relative -mx-3", townWorld && "h-0")}>
         <div
           ref={observeDock}
           className={cn(
@@ -1521,7 +1514,7 @@ function App() {
             "px-3",
             // In the big window the nav's at the bottom right, so the chat
             // comes down to the window's bottom margin.
-            townLayout
+            townWorld
               ? cn(
                   "absolute inset-x-0 bottom-0 z-40 -mb-3",
                   bigWindow ? "pb-3" : "pb-[38px]",

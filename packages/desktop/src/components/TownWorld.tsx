@@ -92,9 +92,9 @@ export function TownWorld({
   chatMessages,
   cards,
   paused,
-  backdrop = false,
   hudHidden = paused,
   windowOpen = false,
+  visitorOpen = false,
   onOpen,
   onOpenProfile,
   player,
@@ -141,10 +141,6 @@ export function TownWorld({
   expanded?: boolean;
   cards: EventCard[];
   paused: boolean;
-  /** Paused behind a visitor's panel: still load and draw up to the first
-   * frame (opened straight onto a visitor, there'd be nothing behind the
-   * glass), then hold still. */
-  backdrop?: boolean;
   /** The HUD (player card, hotbar, vitals, ...) is hidden. Defaults to
    * `paused`; the Town passes it apart so a world paused only because the
    * app lost focus keeps its HUD, as Home does. */
@@ -153,6 +149,8 @@ export function TownWorld({
    * world keeps going, walking included; only the boss's end screen stops
    * taking every key, so typing reaches the window. */
   windowOpen?: boolean;
+  /** A visitor's panel is open (EventsView): no E prompts under it. */
+  visitorOpen?: boolean;
   onOpen: (openKey: string) => void;
   /** Another player's name was clicked: open their profile. */
   onOpenProfile?: (friendCode: string) => void;
@@ -184,20 +182,16 @@ export function TownWorld({
   // The Town tab is mounted (hidden) for the app's whole life, so wait for
   // it to be opened before loading the 3D world and starting a WebGL
   // context — then keep them.
-  const [opened, setOpened] = useState(!paused || backdrop);
+  const [opened, setOpened] = useState(!paused);
   useEffect(() => {
-    if (!paused || backdrop) setOpened(true);
-  }, [paused, backdrop]);
+    if (!paused) setOpened(true);
+  }, [paused]);
   // The world's first frame is up.
-  const [ready, setReady] = useState(false);
   const onReady = useCallback(() => {
-    setReady(true);
     startupMark("first-frame");
     // Home can now be shown in the world, rather than the app's stand-in.
     homeMode.setReady(true);
   }, []);
-  // A backdrop runs until that first frame is up.
-  const canvasPaused = paused && !(backdrop && !ready);
 
   // The visitors stand on islands with spots for them (home), not out in
   // the Tower or the cave.
@@ -486,7 +480,7 @@ export function TownWorld({
               player={look}
               playerName={profile?.name}
               playerTitle={profile?.title}
-              paused={canvasPaused}
+              paused={paused}
               onOpen={onOpen}
               onOpenProfile={onOpenProfile}
               onNearChange={setNear}
@@ -513,8 +507,9 @@ export function TownWorld({
         </>
       ) : null}
 
-      {/* At Home nothing's in reach: the world's faded away round you. */}
-      {home ? null : talkTo && near ? (
+      {/* At Home nothing's in reach: the world's faded away round you. Nor
+          with a visitor's panel open: you're already talking. */}
+      {home || visitorOpen ? null : talkTo && near ? (
         <button
           type="button"
           onClick={() => {
