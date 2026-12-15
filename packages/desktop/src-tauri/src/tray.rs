@@ -557,36 +557,73 @@ pub fn on_blur(app: &AppHandle) {
     });
 }
 
-/// The Town's big window, in logical pixels (capped to the screen), and the
-/// app's usual small one.
+/// The big window, in logical pixels (capped to the screen), and the app's
+/// usual small one (tauri.conf.json).
 /// Both include the 28px top bar (TitleBar.tsx).
-const TOWN_SIZE: (f64, f64) = (1024.0, 728.0);
+const BIG_SIZE: (f64, f64) = (1024.0, 728.0);
 const SMALL_SIZE: (f64, f64) = (380.0, 548.0);
 /// How far the big window keeps in from the screen's usable edges.
 const SCREEN_MARGIN: f64 = 24.0;
 
-/// Whether the window is at the Town's big size, and where the small one
-/// stood before it grew (to put it back there).
-/// The app opens big (tauri.conf.json): the world in the big window is
-/// where it starts.
-static TOWN_EXPANDED: AtomicBool = AtomicBool::new(true);
+/// Whether the window is at the big size, and where the small one stood
+/// before it grew (to put it back there).
+/// The app opens small (tauri.conf.json), unless the player picked the big
+/// one (open_big_window, at launch).
+static WINDOW_BIG: AtomicBool = AtomicBool::new(false);
 static SMALL_X: AtomicI64 = AtomicI64::new(0);
 static SMALL_Y: AtomicI64 = AtomicI64::new(0);
 /// Whether SMALL_X/Y hold where the small window stood. Not before it's
 /// first grown: opening big, there's no small spot yet.
 static HAS_SMALL_POS: AtomicBool = AtomicBool::new(false);
 
-/// Grow the window to the Town's big size, or shrink it back. Growing keeps
-/// its top edge, centres it where it was and keeps it all on the screen it's
-/// on; shrinking puts the small window back exactly where it was.
-pub fn set_town_expanded(app: &AppHandle, expanded: bool) {
-    if TOWN_EXPANDED.swap(expanded, Ordering::Relaxed) == expanded {
+/// The big size, in physical pixels, no bigger than the screen allows (nor
+/// smaller than the window already is).
+fn big_size(window: &tauri::WebviewWindow, at_least: PhysicalSize<u32>) -> (i32, i32) {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let margin = (SCREEN_MARGIN * scale) as i32;
+    let mut w = (BIG_SIZE.0 * scale) as i32;
+    let mut h = (BIG_SIZE.1 * scale) as i32;
+    if let Some(a) = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| *m.work_area())
+    {
+        w = w
+            .min(a.size.width as i32 - 2 * margin)
+            .max(at_least.width as i32);
+        h = h
+            .min(a.size.height as i32 - 2 * margin)
+            .max(at_least.height as i32);
+    }
+    (w, h)
+}
+
+/// At launch, before the window's first shown: the big size, if that's the
+/// player's pick (storage::load_big_window). Where it stands is show_window's.
+pub fn open_big_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    WINDOW_BIG.store(true, Ordering::Relaxed);
+    let (w, h) = big_size(&window, size);
+    let _ = window.set_size(PhysicalSize::new(w as u32, h as u32));
+}
+
+/// Grow the window to the big size, or shrink it back. Growing keeps its top
+/// edge, centres it where it was and keeps it all on the screen it's on;
+/// shrinking puts the small window back exactly where it was.
+pub fn set_window_big(app: &AppHandle, big: bool) {
+    if WINDOW_BIG.swap(big, Ordering::Relaxed) == big {
         return;
     }
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    if !expanded {
+    if !big {
         // Where it stood before it grew; or, opened big, under the big one's
         // top, centred on it.
         let pos = if HAS_SMALL_POS.load(Ordering::Relaxed) {
@@ -622,18 +659,8 @@ pub fn set_town_expanded(app: &AppHandle, expanded: bool) {
         .ok()
         .flatten()
         .map(|m| *m.work_area());
-    // The big size, in physical pixels, no bigger than the screen allows.
     let margin = (SCREEN_MARGIN * scale) as i32;
-    let mut w = (TOWN_SIZE.0 * scale) as i32;
-    let mut h = (TOWN_SIZE.1 * scale) as i32;
-    if let Some(a) = &area {
-        w = w
-            .min(a.size.width as i32 - 2 * margin)
-            .max(size.width as i32);
-        h = h
-            .min(a.size.height as i32 - 2 * margin)
-            .max(size.height as i32);
-    }
+    let (w, h) = big_size(&window, size);
     // Same top, same centre, then nudged back onto the screen.
     let mut x = pos.x + size.width as i32 / 2 - w / 2;
     let mut y = pos.y;

@@ -480,6 +480,9 @@ struct SettingsFile {
     /// Which kinds of player count toward listening.
     #[serde(default)]
     listening_sources: ListeningSources,
+    /// The window opens big: small unless the player picked big.
+    #[serde(default)]
+    big_window: bool,
 }
 
 fn default_pin_window() -> bool {
@@ -492,6 +495,7 @@ impl Default for SettingsFile {
             pin_window: default_pin_window(),
             always_on_top: false,
             listening_sources: ListeningSources::default(),
+            big_window: false,
         }
     }
 }
@@ -518,6 +522,16 @@ pub fn load_pin_window() -> bool {
 pub fn save_pin_window(pinned: bool) {
     let mut settings = load_settings();
     settings.pin_window = pinned;
+    save_settings(&settings);
+}
+
+pub fn load_big_window() -> bool {
+    load_settings().big_window
+}
+
+pub fn save_big_window(big: bool) {
+    let mut settings = load_settings();
+    settings.big_window = big;
     save_settings(&settings);
 }
 

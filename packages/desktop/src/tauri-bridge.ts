@@ -575,12 +575,13 @@ export const herzies = {
   fetchOngoingTrades: () =>
     invoke<{ trades: OngoingTrade[] }>("fetch_ongoing_trades"),
 
-  /** The Town's bigger window, on or off. Nothing outside the app (the
-   * sandboxes run in a plain browser). */
-  setTownExpanded: (expanded: boolean) =>
-    isTauri()
-      ? invoke<void>("set_town_expanded", { expanded })
-      : Promise.resolve(),
+  /** The big window, on or off. Nothing outside the app (the sandboxes run
+   * in a plain browser). */
+  setWindowBig: (big: boolean) =>
+    isTauri() ? invoke<void>("set_window_big", { big }) : Promise.resolve(),
+  /** The player's pick of window size, for the app to open at next launch. */
+  saveBigWindow: (big: boolean) =>
+    isTauri() ? invoke<void>("save_big_window", { big }) : Promise.resolve(),
   /** Real OS full screen (macOS: the window's own Space, not just
    * maximised), on or off; useFullscreen follows the result. Nothing
    * outside the app. */

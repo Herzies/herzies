@@ -76,17 +76,17 @@ import {
   useWorldSettled,
 } from "./components/town/homeMode";
 import { townNet } from "./components/town/net/townNet";
-import {
-  canExpandTown,
-  toggleTownExpanded,
-  useTownExpanded,
-} from "./components/town/townWindow";
 import { UpdateAvailableOverlay } from "./components/UpdateAvailableOverlay";
 import { WhatsNewOverlay } from "./components/WhatsNewOverlay";
 import { useOptimisticUnits } from "./hooks/useOptimisticUnits";
 import { useHomeStageOffset } from "./hooks/useStageAlignment";
 import { useTradeRequests } from "./hooks/useTradeRequests";
 import { onLogActivity } from "./lib/activity";
+import {
+  canResizeWindow,
+  toggleBigWindow,
+  useBigWindow,
+} from "./lib/bigWindow";
 import { setLoadouts } from "./lib/loadoutState";
 import { notify } from "./lib/notices";
 import { announcePickup } from "./lib/pickups";
@@ -322,11 +322,12 @@ function App() {
    * out): the world's screens take the big window's layout, and the
    * window's size is left alone until it's back out. */
   const fullscreen = useFullscreen();
-  /** Home in the big window (see setView): only once Home's in the world. */
-  const [homeBigWanted, setHomeBig] = useState(false);
-  const homeBig =
-    base === "home" && homeInWorld && (homeBigWanted || fullscreen);
-  /** Whether the window's big right now, for setView (set where it's
+  /** The player's window size: the same at Home and in the Town's world
+   * (its button, or Z; remembered). */
+  const bigWanted = useBigWindow();
+  /** Home in the big window: only once Home's in the world. */
+  const homeBig = base === "home" && homeInWorld && (bigWanted || fullscreen);
+  /** Whether the window's big right now, for switchView (set where it's
    * worked out, below). */
   const bigWindowRef = useRef(false);
   /** No Home to go to from an island you fight on. */
@@ -370,9 +371,6 @@ function App() {
    * current base. (switchView is the guarded, toggling version.) */
   const setView = useCallback((v: View) => {
     if (isBase(v)) {
-      // Home from the Town's big window stays big (Home's shown in the same
-      // world); otherwise Home's the small window it always was.
-      if (v === "home") setHomeBig(bigWindowRef.current);
       setBase(v);
       setOverlay(null);
     } else setOverlay(v);
@@ -928,32 +926,25 @@ function App() {
   const townLayout =
     base === "events" &&
     (eventsScreen === "world" || eventsScreen === "visitor");
-  // The Town's bigger window (its button, or Z): only while the world is on
-  // screen — a visitor's screen or another tab gets the small window back,
-  // and coming back to the world grows it again.
-  const townExpanded = useTownExpanded();
-  // Home has its own say (homeBig): it's big if it came from the big
-  // Town, or was made big there.
-  const bigWindow = (townWorld && (townExpanded || fullscreen)) || homeBig;
+  // The big window (bigWanted): only while the world is on screen, the
+  // Town's or Home's — a visitor's screen or another tab gets the small
+  // window back, and coming back to the world grows it again.
+  const bigWindow = (townWorld && (bigWanted || fullscreen)) || homeBig;
   bigWindowRef.current = bigWindow;
   // Stats only stands beside the Herzie window in the big window.
   if (statsBeside && (!bigWindow || !isInventory(overlay))) {
     setStatsBeside(false);
   }
   const statsBesideOpen = statsBeside && bigWindow && isInventory(overlay);
-  /** The window button (or Z): the Town's choice in the Town (remembered),
-   * Home's own at Home. */
-  const toggleWindow = useCallback(() => {
-    if (base === "home") setHomeBig((b) => !b);
-    else toggleTownExpanded();
-  }, [base]);
-  // Not in full screen: there's no window size to pick there.
+  // The window button (or Z): not in full screen, there's no window size
+  // to pick there.
   const canToggleWindow =
-    canExpandTown &&
+    canResizeWindow &&
     !fullscreen &&
     (townWorld || (base === "home" && homeInWorld));
-  // Not while the world loads at launch: the window opens big
-  // (tauri.conf.json) and stays so until there's a screen to size it for.
+  // Not while the world loads at launch: the window opens at the player's
+  // size (tray.rs open_big_window) and stays so until there's a screen to
+  // size it for.
   // Nor before the first state arrives (a reload): its placeholder has no
   // herzie, which would read as logged out and shrink the window for a beat.
   // Nor in full screen: the OS has the window's frame, and hands back the
@@ -962,7 +953,7 @@ function App() {
     if (!hydrated || fullscreen) return;
     // Logged out there's no world coming: the small window at once.
     if (worldLoading && rawState.herzie) return;
-    herzies.setTownExpanded(bigWindow).catch(() => {});
+    herzies.setWindowBig(bigWindow).catch(() => {});
   }, [bigWindow, worldLoading, rawState.herzie, hydrated, fullscreen]);
   // The menu says Full screen or Exit full screen: ask the window afresh as
   // it opens, in case a resize went by unheard.
@@ -1069,7 +1060,7 @@ function App() {
       }
       const key = event.key.toLowerCase();
       if (key === "z" && canToggleWindow) {
-        toggleWindow();
+        toggleBigWindow();
         return;
       }
       if (key === "c") {
@@ -1102,7 +1093,6 @@ function App() {
     chatReachable,
     homeBlocked,
     canToggleWindow,
-    toggleWindow,
   ]);
 
   // The Profile window: show the cached profile at once, then the fresh one.
@@ -1394,7 +1384,7 @@ function App() {
             // (its own size, or full screen); in the small window, it fills
             // the window.
             expanded={
-              ((townExpanded || fullscreen) && base === "events") || homeBig
+              ((bigWanted || fullscreen) && base === "events") || homeBig
             }
             onSelectedChange={setEventsPanel}
             panelHost={panelHost}
@@ -1598,7 +1588,7 @@ function App() {
               compact={bigWindow}
               windowSize={
                 canToggleWindow
-                  ? { expanded: bigWindow, onToggle: toggleWindow }
+                  ? { expanded: bigWindow, onToggle: toggleBigWindow }
                   : null
               }
               fullscreen={

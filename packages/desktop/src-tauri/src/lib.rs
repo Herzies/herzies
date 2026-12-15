@@ -1413,10 +1413,19 @@ fn get_always_on_top() -> bool {
     storage::load_always_on_top()
 }
 
-/// The Town's bigger window, on or off (see tray::set_town_expanded).
+/// The big window, on or off (see tray::set_window_big).
 #[tauri::command]
-fn set_town_expanded(app: tauri::AppHandle, expanded: bool) {
-    tray::set_town_expanded(&app, expanded);
+fn set_window_big(app: tauri::AppHandle, big: bool) {
+    tray::set_window_big(&app, big);
+}
+
+/// The player's pick of window size, for the app to open at next launch
+/// (the webview's copy is the one it goes by once it's up).
+#[tauri::command]
+fn save_big_window(big: bool) {
+    if storage::load_big_window() != big {
+        storage::save_big_window(big);
+    }
 }
 
 #[tauri::command]
@@ -3319,7 +3328,8 @@ pub fn run() {
             get_window_pinned,
             set_always_on_top,
             get_always_on_top,
-            set_town_expanded,
+            set_window_big,
+            save_big_window,
             set_ghost_mode,
             get_ghost_mode,
             set_listening_sources,
@@ -3416,6 +3426,10 @@ pub fn run() {
             // Restore which players count toward listening — before the
             // poll loop below makes its first read.
             nowplaying::set_listening_sources(storage::load_listening_sources());
+            // Open at the size the player picked, before it's first shown.
+            if storage::load_big_window() {
+                tray::open_big_window(app.handle());
+            }
 
             // Closing the window (red button, Cmd-W) keeps Herzies running in
             // the menu bar, listening; Quit is in the tray menu and Cmd-Q.
