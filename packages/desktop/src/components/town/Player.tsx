@@ -18,6 +18,7 @@ import {
 } from "@react-three/rapier";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { HERZIE_STAGE_HEIGHT, STAGE_FLOOR_INSET } from "../HerzieWithSky";
 import type { Look } from "../TownScene";
 import {
   crossAboard,
@@ -118,10 +119,13 @@ const stillInput: TownInput = {
   mouseRight: false,
 };
 
+/** The small window's width, px (tauri.conf.json). */
+const SMALL_WINDOW_WIDTH = 380;
+
 /** The columns Home lays a herzie's props out against (HerzieWithSky: the
  * small window's width in its 3px cells), so its ground accessories stand
  * where Home stood them. */
-const HOME_LAYOUT_COLS = Math.floor(380 / 3);
+const HOME_LAYOUT_COLS = Math.floor(SMALL_WINDOW_WIDTH / 3);
 
 /** Spinning the herzie at Home with a drag, as Home always could: radians
  * per px dragged, and how much of a flick's speed is kept each 60fps
@@ -590,31 +594,32 @@ export function Player({
   const downed = useRef(0);
 
   // At Home, a drag spins the herzie where it stands (the view stays put),
-  // with a flick's spin running on and slowing.
+  // with a flick's spin running on and slowing. It's grabbed anywhere on
+  // the stage Home's own view had: the small window's width across, round
+  // the herzie, from above its head to just under its feet — as much
+  // bigger as Home's camera draws the herzie (the big window).
   const surface = useThree((s) => s.gl.domElement);
   const camera = useThree((s) => s.camera);
   const spin = useRef({ dragging: false, x: 0, velocity: 0, over: false });
   useEffect(() => {
     const sp = spin.current;
-    const ray = new THREE.Raycaster();
-    const ndc = new THREE.Vector2();
-    const sphere = new THREE.Sphere();
-    /** Whether the pointer's over the herzie (it's what a drag spins, as on
+    const feet = new THREE.Vector3();
+    /** Whether the pointer's on the herzie's stage (what a drag spins, as on
      * Home): a grab cursor, and a press there isn't "outside" a window
      * open over Home (data-window-safe), which would close it. */
     const hover = (e: PointerEvent) => {
       let over = false;
-      if (homeMode.on && homeMode.blend === 1) {
+      if (homeMode.spinnable) {
         const r = surface.getBoundingClientRect();
-        ndc.set(
-          ((e.clientX - r.left) / r.width) * 2 - 1,
-          -((e.clientY - r.top) / r.height) * 2 + 1,
-        );
-        ray.setFromCamera(ndc, camera);
-        herzie.root.getWorldPosition(sphere.center);
-        sphere.center.add(herzie.bounds.center);
-        sphere.radius = herzie.bounds.radius * 0.8;
-        over = ray.ray.intersectsSphere(sphere);
+        const zoom = homeMode.frame?.zoom ?? 1;
+        // Where its feet stand on the canvas, px.
+        herzie.root.getWorldPosition(feet).project(camera);
+        const dx = e.clientX - r.left - ((feet.x + 1) / 2) * r.width;
+        const dy = e.clientY - r.top - ((1 - feet.y) / 2) * r.height;
+        over =
+          Math.abs(dx) <= (SMALL_WINDOW_WIDTH / 2) * zoom &&
+          dy >= -(HERZIE_STAGE_HEIGHT - STAGE_FLOOR_INSET) * zoom &&
+          dy <= STAGE_FLOOR_INSET * zoom;
       }
       if (over === sp.over) return;
       sp.over = over;
@@ -623,6 +628,9 @@ export function Player({
       if (!sp.dragging) surface.style.cursor = over ? "grab" : "";
     };
     const onDown = (e: PointerEvent) => {
+      // Afresh: Home may have become spinnable under a pointer that's
+      // been still since.
+      hover(e);
       if (!homeMode.on || e.button !== 0 || !sp.over) return;
       sp.dragging = true;
       sp.x = e.clientX;
