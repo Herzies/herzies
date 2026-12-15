@@ -69,7 +69,7 @@ import {
   useDuelValue,
 } from "./duel/store";
 import { footprints, printNow, Trail } from "./footprints";
-import { HeadBubble } from "./HeadBubble";
+import { BUBBLE_Z, HeadBubble, useTagHeight } from "./HeadBubble";
 import { groundY, type TownMap, worldRadius } from "./map";
 import { onIce, petFooting } from "./movement";
 import { NAME_SHADOW, nearestIds, REMOTE_LABEL, remoteLabel } from "./nameFade";
@@ -333,6 +333,7 @@ function RemoteHerzie({
   const hand = useMemo(() => new Vector3(), []);
   const trail = useMemo(() => new Trail(herzie.footSpread), [herzie]);
   const labelBox = useRef<HTMLDivElement>(null);
+  const [tagRef, tagHeight] = useTagHeight(labelBox);
   const labelScale = useRef(1);
   const titleLine = useRef<HTMLDivElement>(null);
   const duelMark = useRef<HTMLSpanElement>(null);
@@ -711,10 +712,13 @@ function RemoteHerzie({
     <>
       <primitive object={herzie.root} />
       <group ref={tagAnchor}>
-        <Html zIndexRange={[19, 0]}>
-          {/* Stacked up from the anchor: the bubble over the name, the
-              title under it. */}
-          <div className="flex -translate-x-1/2 -translate-y-full flex-col items-center">
+        {/* Over the name tag, on a layer over everyone's (BUBBLE_Z): the
+            knocked-out mark, and what they said. */}
+        <Html zIndexRange={BUBBLE_Z}>
+          <div
+            className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center"
+            style={{ paddingBottom: tagHeight }}
+          >
             <div
               ref={downMark}
               role="img"
@@ -727,8 +731,13 @@ function RemoteHerzie({
             <div ref={bubbleBox}>
               {bubble ? <HeadBubble key={bubble.key} bubble={bubble} /> : null}
             </div>
+          </div>
+        </Html>
+        <Html zIndexRange={[19, 0]}>
+          {/* Stacked up from the anchor: the name, the title under it. */}
+          <div className="flex -translate-x-1/2 -translate-y-full flex-col items-center">
             <div
-              ref={labelBox}
+              ref={tagRef}
               className="flex origin-bottom flex-col items-center"
             >
               <button

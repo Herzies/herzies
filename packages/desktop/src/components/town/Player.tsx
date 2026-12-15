@@ -40,7 +40,7 @@ import { applyDowned, youDown } from "./downed";
 import { fighterPace, poseFighter } from "./duel/fx";
 import { duel, duelHeld, duelRooted } from "./duel/store";
 import { emotePlayed, emoteRequest } from "./emotes";
-import { HeadBubble } from "./HeadBubble";
+import { BUBBLE_Z, HeadBubble, useTagHeight } from "./HeadBubble";
 import { keepAtHome } from "./HomeLayer";
 import { HomeShadow } from "./HomeShadow";
 import { homeMode, useHomeMode } from "./homeMode";
@@ -778,6 +778,7 @@ export function Player({
   // At Home it's just you and your herzie: no name over it.
   const { home } = useHomeMode();
   const labelled = !aimed && !home;
+  const [tagRef, tagHeight] = useTagHeight();
 
   // Aboard, what's drawn rides on the ship: kept where the body is, in the
   // deck's frame (the body is at the scene's origin, in the deck's own
@@ -798,13 +799,26 @@ export function Player({
     >
       <primitive object={herzie.root} />
       <HomeShadow radius={Math.max(0.5, herzie.height * 0.42)} />
+      {/* What you just said, over your name, on a layer over everyone's
+          names (BUBBLE_Z). */}
+      {bubble ? (
+        <Html position={[0, herzie.height + 0.3, 0]} zIndexRange={BUBBLE_Z}>
+          <div
+            className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center"
+            style={{ paddingBottom: tagHeight }}
+          >
+            <HeadBubble key={bubble.key} bubble={bubble} />
+          </div>
+        </Html>
+      ) : null}
       {/* Your own name and the title you wear under it, as everyone
           else's reads (RemotePlayers) — always full: you're never far from
-          yourself, and gone while you aim and at Home. What you just said
-          stacks over them. */}
+          yourself, and gone while you aim and at Home. */}
       <Html position={[0, herzie.height + 0.3, 0]} zIndexRange={[19, 0]}>
-        <div className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center">
-          {bubble ? <HeadBubble key={bubble.key} bubble={bubble} /> : null}
+        <div
+          ref={tagRef}
+          className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center"
+        >
           {name && labelled ? (
             <div
               className="whitespace-nowrap text-[11px] font-medium leading-tight text-white"
