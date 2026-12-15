@@ -277,10 +277,10 @@ function App() {
   // or hidden at some point. See the hook for why the Rust-side fallback poll
   // stays.
   useTradeRequests(rawState.isOnline);
-  // Home is where the app opens; the Town is the other screen. Herzie,
-  // Social, Premium, Settings and a trade open over either as a window.
-  // The app opens on the Town's world (in its big window, see townWindow).
-  const [base, setBase] = useState<Base>("events");
+  // Home is where the app opens (at the player's window size, see
+  // lib/bigWindow); the Town is the other screen. Herzie, Social, Premium,
+  // Settings and a trade open over either as a window.
+  const [base, setBase] = useState<Base>("home");
   const [overlay, setOverlay] = useState<OverlayId | null>(null);
   /** What the nav shows as selected. */
   const view: View = overlay ?? base;
