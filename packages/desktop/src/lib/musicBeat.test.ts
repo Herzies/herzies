@@ -56,6 +56,7 @@ describe("musicBeat", () => {
 
   afterEach(() => {
     musicBeat.stop();
+    musicBeat.forget();
     vi.restoreAllMocks();
     vi.spyOn(performance, "now").mockImplementation(() => perf);
     vi.spyOn(Date, "now").mockImplementation(() => perf + PERF_TO_EPOCH);
@@ -108,7 +109,7 @@ describe("musicBeat", () => {
     expect(musicBeat.current).toBeNull();
   });
 
-  it("forgets the beat when it stops listening", async () => {
+  it("has no beat while it isn't listening", async () => {
     const feed = await capture();
     play(feed, groove(124, 180, 20, 4, true), 0, perf);
     expect(musicBeat.current).not.toBeNull();
@@ -118,5 +119,104 @@ describe("musicBeat", () => {
     // Frames still on their way from the stopped capture change nothing.
     play(feed, groove(124, 180, 20, 4, true), 2000, perf);
     expect(musicBeat.current).toBeNull();
+  });
+
+  it("says how far the beat has been moved about lately", async () => {
+    const feed = await capture();
+    const frame0 = perf;
+    play(feed, groove(124, 180, 30, 4, true), 0, frame0);
+    // A steady groove: its beats stay where they are.
+    expect(musicBeat.wanderMs).toBeLessThan(10);
+
+    // The same tempo, its beats 50 ms later from here (as near as another
+    // drum's attack is): moved onto.
+    const beatMs = 60000 / 124;
+    const offset = (((180 + 50 - 30_000) % beatMs) + beatMs) % beatMs;
+    const later = groove(124, offset, 30, 4, true);
+    let most = 0;
+    for (let s = 0; s < 30; s++) {
+      play(
+        feed,
+        later.map((b) => b.subarray(s * 100, (s + 1) * 100)),
+        3000 + s * 100,
+        frame0,
+      );
+      most = Math.max(most, musicBeat.wanderMs);
+    }
+    expect(most).toBeGreaterThan(15);
+    expect(most).toBeLessThan(40);
+  });
+
+  it("picks the beat back up when it listens again to the same song", async () => {
+    let feed = await capture();
+    const frame0 = perf;
+    play(feed, groove(124, 180, 20, 4, true), 0, frame0);
+    const beat = musicBeat.current;
+    if (!beat || beat === "none") throw new Error("no beat heard");
+
+    // The window's down for a few seconds, the song playing on.
+    musicBeat.stop();
+    perf += 5000;
+    feed = await capture();
+    // On the beat at once, with nothing heard yet.
+    const back = musicBeat.current;
+    if (!back || back === "none") throw new Error("the beat wasn't kept");
+    expect(back.ms).toBeCloseTo(beat.ms, 6);
+    expect(phaseError(back, frame0 + 180)).toBeLessThan(15);
+
+    // The same groove from here, its beats where they'd be by now. Kept
+    // through the 8 s a tempo takes to hear...
+    const news: HeardBeat[] = [];
+    const off = musicBeat.onNews((b) => news.push(b));
+    const again = perf;
+    const beatMs = 60000 / 124;
+    const offset = (((frame0 + 180 - again) % beatMs) + beatMs) % beatMs;
+    const bands = groove(124, offset, 14, 4, true);
+    play(
+      feed,
+      bands.map((b) => b.subarray(0, 300)),
+      0,
+      again,
+    );
+    const kept = musicBeat.current;
+    if (!kept || kept === "none") throw new Error("the beat was dropped");
+    expect(musicBeat.status).toBe("locked");
+    expect(kept.ms).toBeCloseTo(beat.ms, 6);
+    expect(phaseError(kept, frame0 + 180)).toBeLessThan(15);
+
+    // ...and on, as what's heard now agrees with it.
+    play(
+      feed,
+      bands.map((b) => b.subarray(300)),
+      300,
+      again,
+    );
+    const now = musicBeat.current;
+    if (!now || now === "none") throw new Error("the beat was dropped");
+    expect(now.ms).toBeCloseTo(beatMs, 0);
+    expect(phaseError(now, again + offset)).toBeLessThan(25);
+    // Never back to a sway on the way.
+    expect(news).not.toContain("none");
+    expect(news).not.toContain(null);
+    off();
+  });
+
+  it("starts over when the music stopped or changed while it wasn't listening", async () => {
+    let feed = await capture();
+    play(feed, groove(124, 180, 20, 4, true), 0, perf);
+    expect(musicBeat.status).toBe("locked");
+    // The music stopped.
+    musicBeat.stop();
+    musicBeat.forget();
+    feed = await capture();
+    expect(musicBeat.current).toBe("none");
+
+    play(feed, groove(124, 180, 20, 4, true), 0, perf);
+    expect(musicBeat.status).toBe("locked");
+    // Another track by the time it listens again.
+    musicBeat.stop();
+    musicBeat.newTrack();
+    await capture();
+    expect(musicBeat.current).toBe("none");
   });
 });

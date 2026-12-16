@@ -462,7 +462,8 @@ export function SettingsView({
             <span className="min-w-0">
               <span className="block text-ui">Show BPM</span>
               <span className="block text-ui-sm text-text-dim">
-                The tempo of the music your herzie dances to, next to the FPS.
+                The tempo of the music your herzie dances to, and how far
+                its beat has moved lately, next to the FPS.
               </span>
             </span>
           </Checkbox>

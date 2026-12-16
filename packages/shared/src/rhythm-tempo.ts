@@ -25,6 +25,10 @@ export interface TempoEstimate {
 export interface TempoOptions {
   minBpm?: number;
   maxBpm?: number;
+  /** The shortest curve it will look in, in frames: MIN_BEATS beats of the
+   * slowest tempo unless given. A shorter one says less, and is less often
+   * confident of what it says. */
+  minFrames?: number;
 }
 
 const MIN_BPM = 70;
@@ -112,7 +116,7 @@ export function estimateTempo(
   const fps = ONSET_FPS;
   const maxLag = (fps * 60) / minBpm;
   const minLag = (fps * 60) / maxBpm;
-  if (osf.length < maxLag * MIN_BEATS) return null;
+  if (osf.length < (opts.minFrames ?? maxLag * MIN_BEATS)) return null;
   const x = centred(osf);
   if (!(stdDev(x) > 0)) return null;
 
@@ -197,6 +201,121 @@ export function estimateTempo(
   const offsetMs =
     ((((best.phase * 1000) / fps) % beatMsValue) + beatMsValue) % beatMsValue;
   return { bpm, offsetMs, confidence: confidenceOf(best, stdDev(x)) };
+}
+
+/** A known tempo's beat in a curve (see beatAtTempo). */
+export interface BeatAtTempo {
+  /** The tempo its beats fit best, of those looked at: the one given
+   * (exactly), unless one beside it fits better. */
+  bpm: number;
+  /** Where a beat falls, ms from the curve's first frame, in [0, beat). */
+  offsetMs: number;
+  /** How far the on-beat energy stands above chance, as the comb's
+   * t-statistic: about 3 on noise, well over 10 on a clear beat. */
+  strength: number;
+  /** The same as an estimate's confidence, 0..1. */
+  confidence: number;
+  /** The strength at the tempo given itself. Looking either side finds
+   * more by chance (loose notes fit some tempo or other), so this is the
+   * one to tell a beat that's there from one that isn't. */
+  strengthAsGiven: number;
+}
+
+/** A known grid's beats in a curve (see beatOnGrid). */
+export interface BeatOnGrid {
+  /** How far the onsets on its beats stand above the rest, as a
+   * t-statistic: about 0 on noise, there being no looking for them. */
+  strength: number;
+  /** Where a beat falls, ms from the curve's first frame, in [0, beat):
+   * the grid's own, or as far off it as fits best. */
+  offsetMs: number;
+}
+
+/**
+ * How clearly a curve's onsets fall on beats already known: the comb at
+ * `bpm` with a beat `beatMs` from the curve's first frame, or up to
+ * `withinMs` either side of there. beatAtTempo looks for the beat at every
+ * phase and so finds some by chance, in anything; this looks only where
+ * the beat is known to be, and a part without it reads as nothing. Null
+ * when the curve is shorter than two beats, or flat.
+ */
+export function beatOnGrid(
+  osf: Float32Array,
+  bpm: number,
+  beatMs: number,
+  withinMs: number,
+): BeatOnGrid | null {
+  const period = (ONSET_FPS * 60) / bpm;
+  if (osf.length < 2 * period + 1) return null;
+  const x = centred(osf);
+  const sd = stdDev(x);
+  if (!(sd > 0)) return null;
+  const known = (beatMs * ONSET_FPS) / 1000;
+  // Half a frame at a time: the curve is read between its frames.
+  const within = Math.round((2 * withinMs * ONSET_FPS) / 1000);
+  let strength = Number.NEGATIVE_INFINITY;
+  let phase = 0;
+  for (let d = -within; d <= within; d++) {
+    const p = (((known + d / 2) % period) + period) % period;
+    let on = 0;
+    let beats = 0;
+    for (let i = p; i <= x.length - 1; i += period) {
+      on += at(x, i);
+      beats++;
+    }
+    const t = on / beats / (sd / Math.sqrt(beats));
+    if (t > strength) {
+      strength = t;
+      phase = p;
+    }
+  }
+  return { strength, offsetMs: (phase * 1000) / ONSET_FPS };
+}
+
+/** How far apart (a ratio) the tempos beatAtTempo looks at either side of
+ * the known one are: across a few bars, one this much out still has most
+ * of its beats on the onsets. */
+const NEARBY_STEP = 0.003;
+
+/**
+ * Where a tempo already known puts its beats in a curve, and how clearly
+ * they're there: the comb at that period, and at ones up to `within` (a
+ * ratio) either side of it, for a song that has drifted off it a little. A
+ * few beats' worth of curve is enough, where finding a tempo takes many.
+ * Null when the curve is shorter than two beats, or flat.
+ */
+export function beatAtTempo(
+  osf: Float32Array,
+  bpm: number,
+  within = 0,
+): BeatAtTempo | null {
+  const known = (ONSET_FPS * 60) / bpm;
+  if (osf.length < 2 * known * (1 + within) + 1) return null;
+  const x = centred(osf);
+  const sd = stdDev(x);
+  if (!(sd > 0)) return null;
+  let period = known;
+  let best = comb(x, known);
+  const strengthAsGiven = best.score / (sd / Math.sqrt(best.beats));
+  // Nearest first, so a tie stays with the tempo known.
+  const nearby = Math.round(within / NEARBY_STEP);
+  for (let j = 1; j <= nearby; j++) {
+    for (const sign of [1, -1]) {
+      const p = known * (1 + (sign * j * within) / nearby);
+      const c = comb(x, p);
+      if (c.score > best.score) {
+        best = c;
+        period = p;
+      }
+    }
+  }
+  return {
+    bpm: period === known ? bpm : (ONSET_FPS * 60) / period,
+    offsetMs: (best.phase * 1000) / ONSET_FPS,
+    strength: best.score / (sd / Math.sqrt(best.beats)),
+    confidence: confidenceOf(best, sd),
+    strengthAsGiven,
+  };
 }
 
 /** A whole-number tempo when the estimate is within this of one: most tracks are made to a round BPM. */

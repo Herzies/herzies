@@ -230,6 +230,11 @@ const DANCE_BEAT_S = DANCE_BEAT_FRAMES / DANCE_FPS;
  * never drags or blurs (100–200 BPM). */
 const MUSIC_BEAT_MIN_MS = 300;
 const MUSIC_BEAT_MAX_MS = 600;
+/** How far past either of those (a share of it) a beat being danced may go
+ * before it's danced another way. A tempo right at one (100 BPM is) is
+ * heard a hair to either side of it from one moment to the next, and would
+ * be danced now whole, now in halves. */
+const MUSIC_BEAT_SLACK = 0.06;
 /** How quickly the dance's beat is pulled onto the music's, per second. */
 const MUSIC_BEAT_PULL = 3;
 
@@ -972,6 +977,10 @@ export class HerzieModel {
   private readonly surgeTuning: SurgeTuning;
   /** Seconds since it started dancing (0 when it isn't): the surges' beat. */
   private danceClock = 0;
+  /** How many of the music's beats one of the dance's is (0.5: danced in
+   * halves, 2: every other beat): kept from frame to frame (see
+   * dancedBeatMs). 0 with no beat to dance to. */
+  private beatScale = 0;
   /** The companion's biggest part (its core), and which side of the herzie
    * it's on (+1: the herzie is toward +x), for surging it in place. */
   private readonly surgeCore: number;
@@ -2599,6 +2608,7 @@ export class HerzieModel {
     this.danceTime = from.danceTime;
     this.calmWeight = from.calmWeight;
     this.danceClock = from.danceClock;
+    this.beatScale = from.beatScale;
     this.sitting = from.sitting;
     this.floorSit = from.floorSit;
     this.layAngle = from.layAngle;
@@ -3569,7 +3579,27 @@ export class HerzieModel {
     });
   }
 
+  /** The length the dance makes of a music beat of `beatMs` (see
+   * MUSIC_BEAT_MIN_MS): as it has been dancing it, while that's still near
+   * enough those lengths, else worked out anew. */
+  private dancedBeatMs(beatMs: number): number {
+    const kept = beatMs * this.beatScale;
+    if (
+      kept >= MUSIC_BEAT_MIN_MS * (1 - MUSIC_BEAT_SLACK) &&
+      kept < MUSIC_BEAT_MAX_MS * (1 + MUSIC_BEAT_SLACK)
+    )
+      return kept;
+    let scale = 1;
+    while (beatMs * scale < MUSIC_BEAT_MIN_MS) scale *= 2;
+    while (beatMs * scale >= MUSIC_BEAT_MAX_MS) scale /= 2;
+    this.beatScale = scale;
+    return beatMs * scale;
+  }
+
   private stepDance(dt: number) {
+    // No beat: the next (another song's) is danced as it comes, not as the
+    // last one was.
+    if (!this.musicBeat || this.musicBeat === "none") this.beatScale = 0;
     const target = this.dancing ? 1 : 0;
     const starting = this.danceWeight === 0;
     this.danceWeight +=
@@ -3595,9 +3625,7 @@ export class HerzieModel {
     // onto them a little each frame (starting, it begins on them).
     let step = dt * (1 - this.calmWeight * (1 - SWAY_PACE));
     if (beat && beat !== "none" && beat.ms > 0) {
-      let ms = beat.ms;
-      while (ms < MUSIC_BEAT_MIN_MS) ms *= 2;
-      while (ms >= MUSIC_BEAT_MAX_MS) ms /= 2;
+      const ms = this.dancedBeatMs(beat.ms);
       const into = (performance.now() - beat.at) / ms;
       const want = into - Math.floor(into);
       if (starting) step = want * DANCE_BEAT_S;

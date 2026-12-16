@@ -302,7 +302,8 @@ function App() {
   // and the window's up.
   const playing = state.nowPlaying;
   useMusicBeat(
-    !!playing && !!state.herzie && visible,
+    !!playing && !!state.herzie,
+    visible,
     playing ? `${playing.artist}\n${playing.title}` : null,
   );
   const [loadGaveUp, setLoadGaveUp] = useState(false);

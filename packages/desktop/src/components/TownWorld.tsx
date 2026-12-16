@@ -663,7 +663,10 @@ function FrameRate() {
 }
 
 /** The tempo of the music playing, as the beat tracker hears it (see
- * lib/musicBeat); until it has locked on, why not. Read each half second. */
+ * lib/musicBeat), and how far its beat has been moved about over the last
+ * 10 s ("±12 ms": the dance slides with it, the tempo reading right all the
+ * while), with "off-beat" while it holds its beats against music heard on
+ * the off-beats; until it has locked on, why not. Read each half second. */
 function Tempo() {
   const [text, setText] = useState("");
   useEffect(() => {
@@ -671,7 +674,7 @@ function Tempo() {
       const beat = musicBeat.current;
       setText(
         beat && beat !== "none"
-          ? `${Math.round(60000 / beat.ms)} bpm`
+          ? `${Math.round(60000 / beat.ms)} bpm ±${Math.round(musicBeat.wanderMs)} ms${musicBeat.offbeat ? " · off-beat" : ""}`
           : (BEAT_STATUS[musicBeat.status] ?? "– bpm"),
       );
     };

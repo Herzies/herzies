@@ -2405,6 +2405,25 @@ describe("dancing to the music's beat", () => {
       }
     }));
 
+  it("keeps dancing a beat the same way while its tempo hovers at 100 BPM", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      // Heard a hair to either side of 600 ms from one estimate to the
+      // next: first as over it, so danced in halves.
+      const at = clock.now - 123;
+      const over = { at, ms: 600.02 };
+      h.musicBeat = over;
+      h.dancing = true;
+      danceFor(h, 2, clock, over);
+      let worst = 0;
+      for (let i = 0; i < 40; i++) {
+        h.musicBeat = i % 2 ? over : { at, ms: 599.98 };
+        worst = Math.max(worst, danceFor(h, 0.25, clock, over));
+      }
+      // Still in halves throughout, not now whole and now halved.
+      expect(worst).toBeLessThan(0.03);
+    }));
+
   it("moves onto a beat that shifts, without a jump", () =>
     withClock((clock) => {
       const h = new HerzieModel(LOOK);
