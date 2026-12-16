@@ -318,23 +318,50 @@ async fn friend_add(
         });
     }
 
+    // Optimistic: listed as sent now, before the round trip, so every button
+    // for it answers the click at once. Taken back below if the server
+    // refuses.
+    let shown_name = name.as_deref().unwrap_or(&code).to_string();
+    let listed = state
+        .lock()
+        .unwrap()
+        .list_friend_request_sent(&code, &shown_name);
+    if !listed {
+        // What the server says to a second request, without the round trip.
+        return Ok(FriendResult {
+            success: false,
+            message: "Friend request already sent".into(),
+        });
+    }
+    emit_state_update(&app);
+
     let client = api::http();
     match api::api_send_friend_request(&client, &friend_code, &code).await {
         Ok(accepted) => {
             if accepted {
-                // They had already requested us, so the friendship is live now.
+                // They had already requested us, so the friendship is live
+                // now, and nothing was sent after all.
+                state.lock().unwrap().unlist_friend_request_sent(&code);
                 add_friend_locally(&app, &state, &code, name.as_deref());
                 Ok(FriendResult {
                     success: true,
                     message: "Friend added!".into(),
                 })
             } else {
+                // A /sync that asked the server before it had the request
+                // lists none: one still in flight is held off, and one that
+                // has answered since (dropping the row) is undone.
+                let relisted = {
+                    let mut s = state.lock().unwrap();
+                    s.bump_friend_epoch();
+                    s.list_friend_request_sent(&code, &shown_name)
+                };
+                if relisted {
+                    emit_state_update(&app);
+                }
                 let _ = app.emit(
                     "activity",
-                    format!(
-                        "Friend request sent to \"{}\"",
-                        name.as_deref().unwrap_or(&code)
-                    ),
+                    format!("Friend request sent to \"{shown_name}\""),
                 );
                 Ok(FriendResult {
                     success: true,
@@ -342,10 +369,17 @@ async fn friend_add(
                 })
             }
         }
-        Err(message) => Ok(FriendResult {
-            success: false,
-            message,
-        }),
+        Err(message) => {
+            // Not sent: back to how it was.
+            let unlisted = state.lock().unwrap().unlist_friend_request_sent(&code);
+            if unlisted {
+                emit_state_update(&app);
+            }
+            Ok(FriendResult {
+                success: false,
+                message,
+            })
+        }
     }
 }
 
