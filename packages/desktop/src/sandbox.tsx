@@ -57,6 +57,7 @@ const WEARABLE_OPTIONS = [
   // Eivind's (shoes are drawn on stage 3, the one with legs; so are wings).
   "eivinds-evasive-pair",
   "eivinds-wings",
+  "eivinds-halo",
   // Fabulous Fabian (FF).
   "ff-shades",
   "ff-pearls-marble",
@@ -506,7 +507,8 @@ function toEquipped(ids: string[]): Equipped {
       id === "troubadour-plume" ||
       id === "groove-cap" ||
       id === "drumhide-helm" ||
-      id === "fisherman-beanie"
+      id === "fisherman-beanie" ||
+      id === "eivinds-halo"
     )
       out.head = id;
     else if (id === "clouds" || id === "stars" || id === "blood-moon")

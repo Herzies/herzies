@@ -321,7 +321,28 @@ export type PropModel =
   | TieProp
   | FeatherProp
   | MoustacheProp
-  | BeanieProp;
+  | BeanieProp
+  | HaloProp;
+
+/** Eivind's Halo, drawn as a model in 3D (gl/halo.ts): a ring of light
+ * hovering over the head, alive, with eyes and wings it mostly keeps in. */
+export interface HaloProp {
+  kind: "halo";
+  /** The ring's middle where it hovers, in creature space (y down). */
+  center: V3;
+  /** The head's radius: the halo and how it moves are sized from it. */
+  size: number;
+  /** The ring's radius, and its tube's. */
+  radius: number;
+  tube: number;
+  /** How far below `center` it comes to rest on the head, let down. */
+  drop: number;
+  /** How long a wing is, root to tip, when it has them out. */
+  wing: number;
+  /** The ring's light, the deeper gold round its edge, and the darker one
+   * of its eyelids. */
+  colors: { light: string; rim: string; lid: string };
+}
 
 /** A moustache (the Sailor's Starter Pack's walrus, the Hipster
  * Moustache's handlebar), drawn as a model in 3D (gl/props.ts): one
@@ -2849,6 +2870,80 @@ function buildPlumedBeretSpheres(spheres: Sphere[]): Sphere[] {
   return result;
 }
 
+const HALO_LIGHT = "#FFE9A6";
+const HALO_RIM = "#F0B445";
+const HALO_LID = "#DB9C2E";
+
+/** Eivind's Halo: a ring of pale gold light over the head, level (it's
+ * well over the middle of the frame, so it shows as a ring from below). It
+ * isn't worn: it hovers there. Here, a plain ring where it rests; in 3D
+ * it's a model of its own, alive, that keeps up with the head as best it
+ * can and now and then puts out eyes and wings and tries to leave
+ * (gl/halo.ts). */
+function buildHaloSpheres(spheres: Sphere[]): Sphere[] {
+  const head = getHeadBounds(spheres);
+  if (!head) return [];
+  const [hx, hy, hz] = head.center;
+  const hr = head.radius;
+  const radius = hr * 0.6;
+  const tube = hr * 0.055;
+  const wing = hr * 0.42;
+  // What it flies over: the head, its ears, a spiky herzie's crest.
+  const crown = spheres.filter(
+    (s) =>
+      s.zone !== "wearable" &&
+      (s.part === "head" || s.part === "ear" || s.part === "spike"),
+  );
+  // Creature space is y down: up is −y; the face is toward −z.
+  let top = hy - hr;
+  for (const s of crown) top = Math.min(top, s.center[1] - s.radius);
+  const center: V3 = [hx, top - hr * 0.3, hz];
+  // Where it would land, let down: the first height at which what's under
+  // it is as wide as the ring's inside.
+  const reachAt = (y: number) => {
+    let reach = 0;
+    for (const s of crown) {
+      const dy = y - s.center[1];
+      if (Math.abs(dy) >= s.radius) continue;
+      const off = Math.hypot(s.center[0] - hx, s.center[2] - hz);
+      reach = Math.max(reach, off + Math.sqrt(s.radius ** 2 - dy * dy));
+    }
+    return reach;
+  };
+  let land = top;
+  while (land < hy && reachAt(land) < radius - tube) land += hr * 0.02;
+  const prop: HaloProp = {
+    kind: "halo",
+    center,
+    size: hr,
+    radius,
+    tube,
+    drop: land - center[1],
+    wing,
+    colors: { light: HALO_LIGHT, rim: HALO_RIM, lid: HALO_LID },
+  };
+  const result: Sphere[] = [];
+  // The ring: a chain of short capsules round a circle.
+  const ringAt = (a: number): V3 => [
+    center[0] + Math.cos(a) * radius,
+    center[1],
+    center[2] + Math.sin(a) * radius,
+  ];
+  const links = 16;
+  for (let k = 0; k < links; k++) {
+    result.push(
+      capsuleBetween(
+        ringAt((k / links) * Math.PI * 2),
+        ringAt(((k + 1) / links) * Math.PI * 2),
+        tube,
+        HALO_LIGHT,
+      ),
+    );
+  }
+  for (const s of result) s.prop = prop;
+  return result;
+}
+
 /** Groove Cap: a black cap worn backwards, its bill the red of the Groove
  * Cape's lining, and a little seven-inch single on the front of the crown
  * where the bill used to be: red label, silver spindle hole. */
@@ -4830,6 +4925,9 @@ function appendWearableSpheres(
   }
   if (equipped.head === "drumhide-helm") {
     spheres.push(...buildDrumhideHelmSpheres(spheres));
+  }
+  if (equipped.head === "eivinds-halo") {
+    spheres.push(...buildHaloSpheres(spheres));
   }
   const shoeStyle = equipped.feet && SHOE_STYLES[equipped.feet];
   if (shoeStyle) spheres.push(...buildShoeSpheres(spheres, shoeStyle));

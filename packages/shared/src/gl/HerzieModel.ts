@@ -53,6 +53,7 @@ import {
   hasTweedSkin,
   heldPoses,
   heldSwing,
+  type HaloProp,
   hushBody,
   LAY_ANGLE,
   MIC_DROP_RELEASE,
@@ -119,6 +120,7 @@ import {
   seededRandom,
   stepCompanion,
 } from "./companion.js";
+import { Halo, haloReach } from "./halo.js";
 import {
   GLASS_ORDER,
   GLASS_PREPASS_ORDER,
@@ -127,6 +129,7 @@ import {
   glassShadowMaterial,
   type HerzieLighting,
   herzieMaterial,
+  ledMaterial,
   type SchemeUniforms,
   setRestPlace,
 } from "./herzieMaterial.js";
@@ -1045,6 +1048,11 @@ export class HerzieModel {
   /** Its wings (Eivind's), beaten by hand rather than simulated; null
    * without them. */
   private readonly wings: Wings | null = null;
+  /** Its halo (Eivind's), which flies over the head rather than riding it
+   * (halo.ts): the sphere whose pose says where the head has got to, and
+   * where the halo rests from there. Null without one. */
+  private halo: { model: Halo; at: number; offset: THREE.Vector3 } | null =
+    null;
   /** For a herzie with no arms: the hand it grows to cast with, beside its
    * head, and where on the head it grows from. */
   private readonly popHand: {
@@ -1302,6 +1310,16 @@ export class HerzieModel {
         part: "wings",
       });
     }
+    // A halo gets left behind in the air: as far as a hop can leave it.
+    const haloProp = spheres.find((s) => s.prop?.kind === "halo")?.prop;
+    if (haloProp?.kind === "halo") {
+      drawing.push({
+        center: haloProp.center,
+        radius: haloReach(haloProp),
+        zone: "wearable",
+        part: "halo",
+      });
+    }
     this.bounds = turnBounds([...spheres, ...drawing], feet);
     this.seatDrop = this.hasLegs ? creatureSeatDrop(spheres, look.stage) : 0;
     const companionSeed = hashSeed(look.seed) ^ (options.seed ?? 0);
@@ -1453,6 +1471,25 @@ export class HerzieModel {
         this.meshes.push(mesh);
         parent.add(mesh);
         if (!propGroups.has(s.prop)) {
+          if (s.prop.kind === "halo") {
+            // It flies itself (see stepHalo), from where the pose has this
+            // sphere of it.
+            const model = this.dressHalo(
+              s.prop,
+              options.lighting,
+              hashSeed(look.seed) ^ (options.seed ?? 0),
+            );
+            parent.add(model.group);
+            propGroups.set(s.prop, model.group);
+            this.halo = {
+              model,
+              at: i,
+              offset: new THREE.Vector3(...s.prop.center).sub(
+                new THREE.Vector3(...s.center),
+              ),
+            };
+            continue;
+          }
           const isGround = s.part === "ground";
           const group = buildPropModel(s.prop, (color, matte, gloss) => {
             const shading = primitiveShading(
@@ -2677,6 +2714,7 @@ export class HerzieModel {
     this.stepThreads(dt, turned, motion);
     this.stepTie(dt, turned, motion);
     this.stepWings(dt, motion);
+    this.stepHalo(dt, motion);
     this.stepCloak(dt, turned);
     if (!this.dangles || !this.canDangle) {
       this.dangleSim = null;
@@ -2805,12 +2843,34 @@ export class HerzieModel {
     });
   }
 
+  /** Flies its halo on, after where the pose has the head and with how it
+   * moved this frame. */
+  private stepHalo(
+    dt: number,
+    motion: ReturnType<HerzieModel["motionThisFrame"]>,
+  ) {
+    const halo = this.halo;
+    if (!halo) return;
+    const at = this.meshes[halo.at].position;
+    halo.model.update(dt, {
+      anchor: [
+        at.x + halo.offset.x,
+        at.y + halo.offset.y,
+        at.z + halo.offset.z,
+      ],
+      velocity: motion.velocity,
+      jump: this.jumpHeight / (this.creature.scale.y || MODEL_SCALE),
+      sit: this.sitWeight,
+    });
+  }
+
   /** Nothing dangling is still moving. */
   get dangleSettled(): boolean {
     return (
       this.dangleSim === null &&
       (!this.tie || isTieSettled(this.tie.sim)) &&
       (!this.wings || this.wings.settled) &&
+      (!this.halo || this.halo.model.settled) &&
       (!this.threads || isThreadSettled(this.threads.sim)) &&
       (!this.cloak ||
         this.clothDetail === "frozen" ||
@@ -2835,6 +2895,18 @@ export class HerzieModel {
       if (!body || s.radius > body.radius) body = s;
     }
     if (!body) return null;
+    return new Wings(
+      { center: body.center, radius: body.radius },
+      this.featherCloth(lighting),
+      0,
+    );
+  }
+
+  /** Eivind's feathers (his wings', his halo's): pale silk, each one
+   * tipped blue. */
+  private featherCloth(
+    lighting: HerzieLighting | undefined,
+  ): THREE.ShaderMaterial {
     const { colors } = this.model;
     const shadesOf = (hex: string) =>
       primitiveShading({ zone: "wearable", color: hex }, colors).shades;
@@ -2855,7 +2927,51 @@ export class HerzieModel {
       },
     );
     this.materials.push(material);
-    return new Wings({ center: body.center, radius: body.radius }, material, 0);
+    return material;
+  }
+
+  /** Builds its halo: a ring that's a light of its own (as bright by night
+   * as by day), a deeper gold round its edge, and, for when they come out,
+   * feathered wings and a herzie's eyes. */
+  private dressHalo(
+    prop: HaloProp,
+    lighting: HerzieLighting | undefined,
+    seed: number,
+  ): Halo {
+    const glow = (hex: string) => {
+      const material = ledMaterial(this.scheme, lighting);
+      (material.uniforms.uShades.value as THREE.Color[])[2].set(hex);
+      this.materials.push(material);
+      return material;
+    };
+    const light = glow(prop.colors.light);
+    const rim = glow(prop.colors.rim);
+    // The wider shell, seen only where it stands out round the light.
+    rim.side = THREE.BackSide;
+    const { colors } = this.model;
+    const paint = (zone: "eye" | "pupil") => {
+      const material = herzieMaterial(
+        primitiveShading({ zone }, colors),
+        0,
+        null,
+        this.scheme,
+        lighting,
+      );
+      this.materials.push(material);
+      return material;
+    };
+    return new Halo(
+      prop,
+      {
+        light,
+        rim,
+        feather: this.featherCloth(lighting),
+        eye: paint("eye"),
+        pupil: paint("pupil"),
+        lid: glow(prop.colors.lid),
+      },
+      seed,
+    );
   }
 
   /** Builds its cloak's cloth, mesh and brooches. */
@@ -3830,6 +3946,7 @@ export class HerzieModel {
     // Its own, unlike the shared part geometries.
     this.cloak?.geometry.dispose();
     this.wings?.dispose();
+    this.halo?.model.dispose();
     this.tie?.ribbon.dispose();
     for (const p of this.props) disposeProp(p.group);
   }

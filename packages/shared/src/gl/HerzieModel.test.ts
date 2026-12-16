@@ -1940,6 +1940,202 @@ describe("Eivind's wings", () => {
   });
 });
 
+describe("Eivind's halo", () => {
+  const LOOK = {
+    seed: "model-test",
+    stage: 3,
+    equipped: { head: "eivinds-halo" },
+  };
+  type Flown = {
+    halo: {
+      model: {
+        group: THREE.Group;
+        settled: boolean;
+        /** Seconds until its next act, and whether that's an escape. */
+        nextAct: number;
+        leaving: boolean;
+      };
+      at: number;
+    };
+    meshes: THREE.Mesh[];
+  };
+  /** Has its halo start its next act now: a look, or an escape attempt. */
+  const cue = (h: HerzieModel, leaving: boolean) => {
+    const { model } = (h as unknown as Flown).halo;
+    model.leaving = leaving;
+    model.nextAct = 0;
+  };
+  /** Whether its eyes, or its wings, are showing. */
+  const shows = (h: HerzieModel, name: "eye" | "wing") =>
+    (h as unknown as Flown).halo.model.group.getObjectByName(name)?.visible;
+  /** How far over the sphere it flies from the halo is (creature space is
+   * y down: over is less), in creature units. */
+  const liftOf = (h: HerzieModel) => {
+    const { halo, meshes } = h as unknown as Flown;
+    return meshes[halo.at].position.y - halo.model.group.position.y;
+  };
+  const run = (h: HerzieModel, frames: number, speed = 0) => {
+    for (let i = 0; i < frames; i++) h.update(1 / 60, speed);
+  };
+  /** A herzie whose halo isn't about to do anything but hover. */
+  const content = () => {
+    const h = new HerzieModel(LOOK);
+    (h as unknown as Flown).halo.model.nextAct = 1e9;
+    return h;
+  };
+
+  it("hovers clear of everything on the head", () => {
+    const h = content();
+    run(h, 120);
+    const { halo } = h as unknown as Flown;
+    const { spheres } = buildCreatureModel(
+      LOOK.seed,
+      LOOK.stage,
+      LOOK.equipped,
+    );
+    let top = Number.POSITIVE_INFINITY;
+    for (const s of spheres) {
+      if (s.zone === "wearable") continue;
+      if (s.part !== "head" && s.part !== "ear" && s.part !== "spike") continue;
+      top = Math.min(top, s.center[1] - s.radius);
+    }
+    expect(halo.model.group.position.y).toBeLessThan(top);
+  });
+
+  it("is left behind in the air by a hop, and catches up", () => {
+    const h = content();
+    run(h, 120);
+    const resting = liftOf(h);
+    h.jump();
+    let most = resting;
+    let least = resting;
+    for (let i = 0; i < 90; i++) {
+      h.update(1 / 60, 0);
+      most = Math.max(most, liftOf(h));
+      least = Math.min(least, liftOf(h));
+    }
+    // Pushed up by the head on the way up, never through it; left well
+    // over it on the way down.
+    expect(least).toBeGreaterThan(resting - 0.35);
+    expect(most).toBeGreaterThan(resting + 0.15);
+    run(h, 180);
+    expect(Math.abs(liftOf(h) - resting)).toBeLessThan(0.1);
+  });
+
+  it("trails behind a run", () => {
+    const h = content();
+    const { halo } = h as unknown as Flown;
+    run(h, 60);
+    const z = halo.model.group.position.z;
+    // Running the way it faces: forward is −z in creature space.
+    for (let i = 0; i < 60; i++) {
+      h.root.position.z += (4 * 1) / 60;
+      h.update(1 / 60, 4);
+    }
+    expect(halo.model.group.position.z).toBeGreaterThan(z + 0.05);
+  });
+
+  it("lands on the head when it sits, and takes off again", () => {
+    const h = content();
+    run(h, 120);
+    const hovering = liftOf(h);
+    h.sitting = true;
+    run(h, 240);
+    const landed = liftOf(h);
+    expect(landed).toBeLessThan(hovering - 0.2);
+    h.sitting = false;
+    run(h, 240);
+    expect(liftOf(h)).toBeGreaterThan(landed + 0.2);
+  });
+
+  it("goes quiet once there's nothing to chase", () => {
+    const h = new HerzieModel(LOOK);
+    const { halo } = h as unknown as Flown;
+    h.jump();
+    run(h, 10);
+    expect(halo.model.settled).toBe(false);
+    expect(h.dangleSettled).toBe(false);
+    // It may have a look meanwhile: wait that out, to a still moment.
+    let quiet = false;
+    for (let i = 0; i < 1200 && !quiet; i++) {
+      h.update(1 / 60, 0);
+      quiet = halo.model.settled;
+    }
+    expect(quiet).toBe(true);
+  });
+
+  it("has a look now and then: eyes out and in again, and no more", () => {
+    const h = content();
+    const { halo } = h as unknown as Flown;
+    run(h, 120);
+    const resting = liftOf(h);
+    expect(shows(h, "eye")).toBe(false);
+    cue(h, false);
+    let looked = false;
+    for (let i = 0; i < 240; i++) {
+      h.update(1 / 60, 0);
+      looked ||= shows(h, "eye") === true;
+      expect(shows(h, "wing")).toBe(false);
+      expect(Math.abs(liftOf(h) - resting)).toBeLessThan(0.15);
+    }
+    expect(looked).toBe(true);
+    expect(shows(h, "eye")).toBe(false);
+    // Next time, it tries to leave; the time after, it only looks.
+    expect(halo.model.leaving).toBe(true);
+    halo.model.nextAct = 0;
+    run(h, 150);
+    expect(shows(h, "wing")).toBe(true);
+    expect(halo.model.leaving).toBe(false);
+  });
+
+  it("is a plain ring until it tries to leave: eyes, then wings, up, and back", () => {
+    const h = content();
+    const { halo } = h as unknown as Flown;
+    run(h, 120);
+    const resting = liftOf(h);
+    expect(shows(h, "eye")).toBe(false);
+    expect(shows(h, "wing")).toBe(false);
+    cue(h, true);
+    let eyesAt = -1;
+    let wingsAt = -1;
+    let highest = resting;
+    let highAt = -1;
+    for (let i = 0; i < 460; i++) {
+      h.update(1 / 60, 0);
+      if (eyesAt < 0 && shows(h, "eye")) eyesAt = i;
+      if (wingsAt < 0 && shows(h, "wing")) wingsAt = i;
+      if (liftOf(h) > highest) {
+        highest = liftOf(h);
+        highAt = i;
+      }
+    }
+    // Its eyes pop out first, its wings a while after; only then does it
+    // go, and it gets a good way up.
+    expect(eyesAt).toBeGreaterThanOrEqual(0);
+    expect(wingsAt).toBeGreaterThan(eyesAt + 30);
+    expect(highAt).toBeGreaterThan(wingsAt + 60);
+    expect(highest).toBeGreaterThan(resting + 0.4);
+    // It doesn't get away: back where it hovers, a plain ring again.
+    halo.model.nextAct = 1e9;
+    run(h, 120);
+    expect(Math.abs(liftOf(h) - resting)).toBeLessThan(0.1);
+    expect(shows(h, "eye")).toBe(false);
+    expect(shows(h, "wing")).toBe(false);
+    expect(halo.model.settled).toBe(true);
+  });
+
+  it("cuts an attempt short when the herzie sits down under it", () => {
+    const h = content();
+    cue(h, true);
+    run(h, 150);
+    expect(shows(h, "wing")).toBe(true);
+    h.sitting = true;
+    run(h, 180);
+    expect(shows(h, "eye")).toBe(false);
+    expect(shows(h, "wing")).toBe(false);
+  });
+});
+
 describe("dancing to the music's beat", () => {
   /** Runs `seconds` of 60fps frames on a clock it controls, returning how
    * far off the music's beat its own lands at the end (in beats, 0..0.5). */
