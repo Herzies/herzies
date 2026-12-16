@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -51,8 +51,58 @@ function townMapEditor(): Plugin {
   };
 }
 
+const BEAT_FIXTURES = resolve(__dirname, "../shared/fixtures/beats");
+/** One of a beat fixture's two files, by its name: lower-case letters and
+ * digits, with dashes between. */
+const BEAT_FIXTURE_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:f32|json)$/;
+
+/**
+ * Dev only: lets the app save what its beat tracker heard as a fixture for
+ * the tracker's tests (src/lib/beatRecorder; shared's beat-tracking.test
+ * says what's in one). `PUT /__beat-fixture/<name>.f32` with the envelopes,
+ * and `<name>.json` with the marks, write them to shared/fixtures/beats
+ * (which git ignores).
+ */
+function beatFixtures(): Plugin {
+  return {
+    name: "beat-fixtures",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/__beat-fixture", (req, res) => {
+        // Mounted at /__beat-fixture, so the url is what's after it.
+        const file = (req.url ?? "").replace(/^\//, "").split("?")[0];
+        if (req.method !== "PUT" || !BEAT_FIXTURE_FILE.test(file)) {
+          res.statusCode = req.method !== "PUT" ? 405 : 400;
+          res.end();
+          return;
+        }
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
+        });
+        req.on("end", () => {
+          try {
+            const body = Buffer.concat(chunks);
+            // All of it arrived: three bands of float32s, or JSON.
+            if (file.endsWith(".json")) JSON.parse(body.toString("utf8"));
+            else if (body.length === 0 || body.length % 12 !== 0)
+              throw new Error(`${body.length} bytes aren't three bands`);
+            mkdirSync(BEAT_FIXTURES, { recursive: true });
+            writeFileSync(resolve(BEAT_FIXTURES, file), body);
+            res.statusCode = 204;
+            res.end();
+          } catch (e) {
+            res.statusCode = 400;
+            res.end(e instanceof Error ? e.message : String(e));
+          }
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), townMapEditor()],
+  plugins: [react(), townMapEditor(), beatFixtures()],
   root: "src",
   build: {
     outDir: "../dist",

@@ -42,5 +42,8 @@ pnpm-debug.log*
 # The website's live Town, built from the desktop app (pnpm showcase)
 packages/web/public/town/
 
+# Songs recorded from a dev build for the beat tracker's tests (local only)
+packages/shared/fixtures/beats/
+
 # Vercel CLI project link (local only)
 .vercel

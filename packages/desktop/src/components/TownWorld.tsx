@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { beatRecorder } from "../lib/beatRecorder";
 import { type BeatStatus, musicBeat } from "../lib/musicBeat";
 import { startupMark } from "../lib/startup";
 import { cn } from "../lib/utils";
@@ -623,7 +624,9 @@ class TownBoundary extends Component<
 /** The meters switched on in Settings → Graphics, side by side: frames
  * drawn per second, and the music's tempo. Top right; in a raid the boss's
  * card has that corner, so they sit just left of it (the card's width,
- * BossHud's BOSS_CARD). */
+ * BossHud's BOSS_CARD). A dev build has the beat recorder's buttons after
+ * them: the row is held by its right edge, so there they stay put while
+ * the meters change width. */
 function Meters({ fps, bpm }: { fps: boolean; bpm: boolean }) {
   useBossFight();
   const bossCard = bossFight.on && !bossFight.tower;
@@ -638,6 +641,7 @@ function Meters({ fps, bpm }: { fps: boolean; bpm: boolean }) {
     >
       {bpm && <Tempo />}
       {fps && <FrameRate />}
+      {bpm && import.meta.env.DEV && <BeatRecording />}
     </div>
   );
 }
@@ -683,6 +687,58 @@ function Tempo() {
     return () => clearInterval(id);
   }, []);
   return <div className={METER}>{text}</div>;
+}
+
+/** Dev only: records what the beat tracker hears as a fixture for its tests
+ * (lib/beatRecorder). ● starts, in a part with a beat to it; "beat ✓" is
+ * clicked to "beat ✗" where the beat drops out to your ear, and back where
+ * it returns; ■ stops and saves, and the ● then says under what name (or
+ * why not). */
+function BeatRecording() {
+  /** Whether the beat's marked as there; null when not recording. */
+  const [beat, setBeat] = useState<boolean | null>(null);
+  const [said, setSaid] = useState("rec");
+  const button = cn(METER, "pointer-events-auto cursor-pointer");
+  if (beat === null)
+    return (
+      <button
+        type="button"
+        className={button}
+        onClick={() => {
+          beatRecorder.start();
+          setBeat(true);
+        }}
+      >
+        ● {said}
+      </button>
+    );
+  return (
+    <>
+      <button
+        type="button"
+        className={button}
+        onClick={() => {
+          beatRecorder.mark(!beat);
+          setBeat(!beat);
+        }}
+      >
+        beat {beat ? "✓" : "✗"}
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={() => {
+          setBeat(null);
+          beatRecorder.stop().then(
+            (name) => setSaid(`saved ${name}`),
+            (e) => setSaid(e instanceof Error ? e.message : String(e)),
+          );
+        }}
+      >
+        ■
+      </button>
+    </>
+  );
 }
 
 /** What the meter says without a beat. */
