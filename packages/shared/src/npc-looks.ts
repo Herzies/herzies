@@ -89,8 +89,8 @@ export const PIP_EQUIPPED: Equipped = {
   color: PIP_SCHEME_ID,
 };
 
-/** Blåmann the skipper's look: grown up (stage 3), sea blue (Poseidon's
- * Gift), in a red Fisherman Beanie (one that has been near a boat) and the Sailor's
+/** Blåmann the skipper's look: grown up (stage 3), teal (Thanks for all the
+ * fish!), in a red Fisherman Beanie (one that has been near a boat) and the Sailor's
  * Starter Pack — a white walrus moustache and his pipe, smoking: an old
  * hand who's crossed the sky more times than he's crossed the street. */
 export const SKIPPER_SEED = "npc:skipper";
@@ -98,7 +98,7 @@ export const SKIPPER_STAGE = 3;
 export const SKIPPER_EQUIPPED: Equipped = {
   head: "fisherman-beanie",
   face: "sailors-starter-pack",
-  color: "poseidons-gift",
+  color: "thanks-for-all-the-fish",
 };
 
 /** Madas's look: stage 2, gold from the bottom up and still grubby at the
