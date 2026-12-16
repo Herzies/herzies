@@ -561,8 +561,6 @@ function ItemGridCell({
     // Right-click → Inspect opens the full one; Shift compares with what's
     // worn.
     <HoverPreview
-      estWidth={180}
-      estHeight={80}
       content={
         <BagTilePreview
           itemId={itemId}
