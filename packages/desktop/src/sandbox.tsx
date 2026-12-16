@@ -35,6 +35,7 @@ const WEARABLE_OPTIONS = [
   "fyllings-fedora",
   "fangs",
   "pumpkin-spice",
+  "poseidons-gift",
   "ghost",
   "sleptwell",
   "megabyte",
@@ -535,6 +536,7 @@ function toEquipped(ids: string[]): Equipped {
       out.face = id;
     else if (
       id === "pumpkin-spice" ||
+      id === "poseidons-gift" ||
       id === "ff-pink" ||
       id === "fyllings-black" ||
       id === "latte"

@@ -4992,12 +4992,11 @@ const COLOR_SCHEMES: Record<string, readonly string[]> = {
   "purple-dane": VIOLET_RAMP,
   "thanks-for-all-the-fish": TEAL_RAMP,
   "pumpkin-spice": PUMPKIN_RAMP,
-  // One band, not the ramp: glass in stripes reads as a pattern, not a
-  // colour. (The card keeps the ramp.)
+  // One colour, not the ramp. (The card keeps the ramp.)
   "ff-pink": [FF_PINK_RAMP[2]],
-  // Black, one band (not the ramp: no stripes).
+  // Black, one colour (not the ramp).
   "fyllings-black": [FYLLINGS_BLACK_RAMP[3]],
-  // Milky coffee, one band (no stripes); the card keeps the foam.
+  // Milky coffee, one colour; the card keeps the foam.
   latte: [LATTE_RAMP[2]],
   // Not an item: Good ol' George's gold, applied only by the desktop's
   // Events emblem (see GOLD_SCHEME_ID). No player can equip it.
@@ -5011,11 +5010,22 @@ const COLOR_SCHEMES: Record<string, readonly string[]> = {
   [MADAS_SCHEME_ID]: MADAS_RAMP,
 };
 
+/** Skins that fill the body with water: see-through, as the translucent
+ * ones are (they're among them), and the 3D view draws what the scheme
+ * paints as clear glass with water in it, sloshing as the herzie moves
+ * (herzieMaterial's WATER, water-physics.ts) and coloured by the scheme
+ * from its surface down. The ray caster and the cards just paint the
+ * colour. */
+export const WATER_SKINS: ReadonlySet<string> = new Set(["poseidons-gift"]);
+
 /** Skins that make the body see-through: the 3D view draws whatever the
  * scheme paints as tinted glass (herzieMaterial's GLASS), the eyes and
  * anything worn staying solid. The ray caster and the cards just paint the
  * colour. */
-export const TRANSLUCENT_SKINS: ReadonlySet<string> = new Set(["ff-pink"]);
+export const TRANSLUCENT_SKINS: ReadonlySet<string> = new Set([
+  "ff-pink",
+  ...WATER_SKINS,
+]);
 
 /** Skins woven in tweed: the 3D view lays a houndstooth over whatever the
  * scheme paints (herzieMaterial's TWEED). The ray caster and the cards just
@@ -5040,6 +5050,16 @@ export function hasTranslucentSkin(
 ): boolean {
   if (params?.bodyType === BOSS_BODY_TYPE) return false;
   return !!equipped?.color && TRANSLUCENT_SKINS.has(equipped.color);
+}
+
+/** Whether this herzie's body is filled with water (a boss's never is: its
+ * palette is its own, see colorSchemeFor). */
+export function hasWaterSkin(
+  equipped?: Equipped,
+  params?: CreatureParams,
+): boolean {
+  if (params?.bodyType === BOSS_BODY_TYPE) return false;
+  return !!equipped?.color && WATER_SKINS.has(equipped.color);
 }
 
 /** True for spheres that a colour scheme is allowed to repaint. */
@@ -6978,8 +6998,8 @@ function zoneColor(
  *
  * (texture only when `textured`, see applyTexture), and the colour is
  * `shades[2]` above `hi`, `shades[1]` above `lo`, else `shades[0]`. A
- * scheme-painted primitive takes its shades from the scheme's band at the
- * height drawn instead (see schemeShades).
+ * scheme-painted primitive takes its shades from the scheme's gradient at
+ * the height drawn instead (see schemeShades).
  */
 export interface PrimitiveShading {
   gain: number;
@@ -7126,17 +7146,65 @@ export function primitiveShading(
   }
 }
 
-/** Each band of a colour scheme's shades (dim, base, bright), top band
- * first: the scheme paints by height, splitting the painted surface's span
- * into equal bands. */
+/** Each colour of a scheme as its shades (dim, base, bright), top first.
+ * The scheme paints by height, a gradient down the painted surface's span
+ * (see schemeSpan): its colours sit evenly along it, each in the middle of
+ * its equal share of the span, and blend from one into the next, shade by
+ * shade, in linear light. Above the first colour's place and below the
+ * last's, that colour alone. */
 export function schemeShades(
   scheme: readonly string[],
 ): [string, string, string][] {
   return scheme.map(wearableShades);
 }
 
+/** An sRGB channel (0 to 255) in linear light. */
+function srgbToLinear(channel: number): number {
+  const v = channel / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+
+/** A linear-light channel as sRGB (0 to 255). */
+function linearToSrgb(v: number): number {
+  return Math.round(
+    255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055),
+  );
+}
+
+/** A scheme's shades (see schemeShades) in linear light, ready to mix: nine
+ * numbers a colour, the red, green and blue of its dim, base and bright. */
+function schemeGradient(scheme: readonly string[]): number[] {
+  const gradient: number[] = [];
+  for (const shades of schemeShades(scheme)) {
+    for (const hex of shades) {
+      for (let i = 1; i < 7; i += 2) {
+        gradient.push(srgbToLinear(parseInt(hex.slice(i, i + 2), 16)));
+      }
+    }
+  }
+  return gradient;
+}
+
+/** What a scheme paints `t` of the way down its span (0 its top, 1 its
+ * bottom), in `shade` (0 dim, 1 base, 2 bright): see schemeShades. */
+function gradientColor(gradient: number[], t: number, shade: number): string {
+  const stops = gradient.length / 9;
+  const at = Math.min(stops - 1, Math.max(0, t * stops - 0.5));
+  const stop = Math.floor(at);
+  const from = stop * 9 + shade * 3;
+  const to = Math.min(stop + 1, stops - 1) * 9 + shade * 3;
+  let hex = "#";
+  for (let c = 0; c < 3; c++) {
+    const a = gradient[from + c];
+    hex += linearToSrgb(a + (gradient[to + c] - a) * (at - stop))
+      .toString(16)
+      .padStart(2, "0");
+  }
+  return hex.toUpperCase();
+}
+
 /** The bounds of the scheme-painted surface on the y axis (creature space, y
- * down): the span schemeShades' bands divide. */
+ * down): the span the scheme's gradient runs down (see schemeShades). */
 export function schemeSpan(spheres: Sphere[]): [number, number] {
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
@@ -7239,6 +7307,7 @@ function renderCreatureFrame(
     }
   }
   const schemeSpan = Math.max(1e-6, schemeYMax - schemeYMin);
+  const gradient = colorScheme && schemeGradient(colorScheme);
 
   const oz = -CAM;
 
@@ -7328,21 +7397,21 @@ function renderCreatureFrame(
       bright[sy][sx] = lit;
       zones[sy][sx] = sp.zone;
       if (sp.color) {
-        pixelColors[sy][sx] = sp.color;
+        pixelColors[sy][sx] = shadeWearableColor(sp.color, lit);
       } else if (
-        colorScheme &&
+        gradient &&
         isSchemePaintable(sp.zone, false) &&
         schemeYMax > schemeYMin
       ) {
         // Hue comes from where the ray actually struck the surface, so the
         // head and body — each a single large sphere — carry a gradient
-        // instead of one flat colour apiece.
-        const t = (hy - schemeYMin) / schemeSpan;
-        const band = Math.min(
-          colorScheme.length - 1,
-          Math.max(0, Math.floor(t * colorScheme.length)),
+        // instead of one flat colour apiece. Shaded as shadeWearableColor
+        // shades.
+        pixelColors[sy][sx] = gradientColor(
+          gradient,
+          (hy - schemeYMin) / schemeSpan,
+          lit > 0.6 ? 2 : lit > 0.3 ? 1 : 0,
         );
-        pixelColors[sy][sx] = colorScheme[band];
       }
     }
   }
@@ -7357,10 +7426,7 @@ function renderCreatureFrame(
       );
       const ch = RAMP_HERZIE[idx];
       if (ch === " ") return EMPTY_CELL;
-      const fixed = pixelColors[y][x];
-      const color = fixed
-        ? shadeWearableColor(fixed, val)
-        : zoneColor(zones[y][x], val, colors);
+      const color = pixelColors[y][x] ?? zoneColor(zones[y][x], val, colors);
       return { ch, color };
     }),
   );

@@ -51,6 +51,7 @@ import {
   hasDangleEquipped,
   hasTranslucentSkin,
   hasTweedSkin,
+  hasWaterSkin,
   heldPoses,
   heldSwing,
   type HaloProp,
@@ -100,6 +101,19 @@ import {
   type TieSim,
 } from "../tie-physics.js";
 import {
+  createWaterSim,
+  DEFAULT_WATER_CONFIG,
+  levelFor,
+  reframeWater,
+  stepWater,
+  volumeBelow,
+  type WaterConfig,
+  type WaterInput,
+  type WaterSim,
+  type WaterSurface,
+  waterSurface,
+} from "../water-physics.js";
+import {
   type AnimationState,
   IDLE_FPS,
   newAnimationState,
@@ -130,8 +144,12 @@ import {
   type HerzieLighting,
   herzieMaterial,
   ledMaterial,
+  MAX_WATER_PARTS,
   type SchemeUniforms,
   setRestPlace,
+  type WaterUniforms,
+  waterClock,
+  waterUniforms,
 } from "./herzieMaterial.js";
 import { PipeSmoke } from "./pipeSmoke.js";
 import {
@@ -539,6 +557,16 @@ const SURGE_MAX_STRETCH = 0.07;
 const SURGE_TILT = 0.1;
 const SURGE_MAX_TILT = 0.12;
 
+/** How full a water-filled herzie is (a water skin, see hasWaterSkin): its
+ * surface, at rest, this far up what its scheme paints. Just under a grown
+ * one's eyes. */
+const WATER_FILL = 0.6;
+/** How its water moves: under the gravity it jumps in. */
+const WATER_CONFIG: WaterConfig = {
+  ...DEFAULT_WATER_CONFIG,
+  gravity: JUMP_GRAVITY,
+};
+
 // Geometries are shared between herzies, cached by size, and kept for the
 // app's lifetime: there are only a handful of distinct ones.
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 20, 14);
@@ -547,6 +575,22 @@ const UP = new THREE.Vector3(0, 1, 0);
 const scratch = new THREE.Vector3();
 const scratchScale = new THREE.Vector3();
 const scratchBox = new THREE.Box3();
+/** Scratch for stepWater: the middle of the water; the world's up, x and z
+ * as creature space has them; its surface's normal; its space; and what
+ * its sim is handed and hands back. */
+const waterAt = new THREE.Vector3();
+const waterUp = new THREE.Vector3();
+const waterX = new THREE.Vector3();
+const waterZ = new THREE.Vector3();
+const waterNormal = new THREE.Vector3();
+const waterSpace = new THREE.Matrix4();
+const waterInput: WaterInput = { position: [0, 0, 0], turnRate: 0, radius: 0 };
+const waterShown: WaterSurface = {
+  slopeX: 0,
+  slopeZ: 0,
+  dish: 0,
+  agitation: 0,
+};
 
 /** A string's hash, to seed something by it. */
 function hashSeed(text: string): number {
@@ -1161,6 +1205,19 @@ export class HerzieModel {
    * for it, whatever setTint says. */
   private readonly overGlass: THREE.Mesh[] = [];
   private readonly overGlassMaterials = new Set<THREE.Material>();
+  /** Its water (a water skin, see hasWaterSkin): how it's sloshing; the
+   * parts of its body that hold it (each a sphere: its mesh, and its
+   * radius in creature space); how much of it there is (see volumeBelow);
+   * what its glass draws it by; and, from its last step, its surface's
+   * radius in the world and which way the body faced. Null without any. */
+  private water: {
+    sim: WaterSim;
+    parts: { mesh: THREE.Mesh; radius: number }[];
+    volume: number;
+    uniforms: WaterUniforms;
+    radius: number;
+    facing: number;
+  } | null = null;
   /** Creature-space y of the feet, and of the scheme's painted span. */
   private readonly feetY: number;
   private readonly span: [number, number];
@@ -1238,7 +1295,7 @@ export class HerzieModel {
     this.height = (feet - top) * MODEL_SCALE;
     this.centerHeight = feet * MODEL_SCALE;
     this.span = schemeSpan(spheres);
-    // The scheme's bands, painted on at rest (see setRestPlace).
+    // The scheme's gradient, painted on at rest (see setRestPlace).
     this.scheme.uTop.value = this.span[0];
     this.scheme.uSpan.value = Math.max(1e-6, this.span[1] - this.span[0]);
     // A cloak, on a herzie with a back to hang it from.
@@ -1412,6 +1469,12 @@ export class HerzieModel {
     const ramp = scheme ? schemeShades(scheme) : null;
     const glass = hasTranslucentSkin(look.equipped, look.params);
     const tweed = hasTweedSkin(look.equipped, look.params);
+    // A water skin: what its glass draws its water by, and the parts that
+    // hold it, found as they're built.
+    const water = hasWaterSkin(look.equipped, look.params)
+      ? waterUniforms()
+      : null;
+    const waterParts: { mesh: THREE.Mesh; radius: number }[] = [];
     // The ground props (the boombox) go in a group of their own that can be
     // scaled about where they stand: shown or hidden apart from the herzie
     // (see setAccessories). Two groups, so the parts keep their places in
@@ -1631,6 +1694,7 @@ export class HerzieModel {
           undefined,
           isGlass,
           isTweed,
+          water ?? undefined,
         );
         byShading.set(key, material);
         this.materials.push(material);
@@ -1668,6 +1732,40 @@ export class HerzieModel {
               ? this.anchored
               : this.creature;
       parent.add(mesh);
+      // The body's glass holds its water: each sphere of it.
+      if (
+        water &&
+        isGlass &&
+        shading.schemePainted &&
+        !s.shape &&
+        parent === this.creature
+      ) {
+        waterParts.push({ mesh, radius: s.radius });
+      }
+    }
+    if (water && waterParts.length > 0) {
+      // The biggest first (its glass draws the water to its scale), and
+      // only the biggest, should there be more than the glass works through.
+      waterParts.sort((a, b) => b.radius - a.radius);
+      waterParts.length = Math.min(waterParts.length, MAX_WATER_PARTS);
+      // How much water: what's under its level as it stands at rest.
+      // Creature space is y down: flipped, for a surface that faces up.
+      const held = water.uWaterParts.value;
+      waterParts.forEach(({ mesh, radius }, i) => {
+        const { x, y, z } = mesh.position;
+        held.set([x, -y, z, radius], i * 4);
+      });
+      const level =
+        this.span[0] + (1 - WATER_FILL) * (this.span[1] - this.span[0]);
+      water.uWaterPartCount.value = waterParts.length;
+      this.water = {
+        sim: createWaterSim(),
+        parts: waterParts,
+        volume: volumeBelow(held, waterParts.length, 0, 1, 0, -level),
+        uniforms: water,
+        radius: 0,
+        facing: Number.NaN,
+      };
     }
     this.armAt = {
       "arm-l": spheres.findIndex((sp) => sp.part === "arm-l"),
@@ -1803,6 +1901,7 @@ export class HerzieModel {
     this.pose();
     this.animateBody();
     this.drawCloak();
+    this.stepWater(0);
   }
 
   /** Cast a sonic wave from its hand, aimed `pitch` radians above level:
@@ -1989,6 +2088,7 @@ export class HerzieModel {
       cheer;
     this.pose();
     this.animateBody();
+    this.stepWater(dt);
     this.drawCloak();
     this.follow(dt, speed);
     this.stepWalkerAlong(dt, speed);
@@ -2515,6 +2615,12 @@ export class HerzieModel {
     this.homeFacing = from.homeFacing;
     if (from.lastWorld) this.lastWorld = from.lastWorld.clone();
     this.worldVelocity.copy(from.worldVelocity);
+    // Its water, sloshing as it was.
+    if (this.water && from.water) {
+      this.water.sim = from.water.sim;
+      this.water.facing = from.water.facing;
+      this.water.radius = from.water.radius;
+    }
     // Its set shimmer's sparkles, so equipping something doesn't blink them.
     if (this.shimmer && from.shimmer) this.shimmer.carryOver(from.shimmer);
     // Its pipe's smoke, likewise.
@@ -2565,6 +2671,7 @@ export class HerzieModel {
       at(this.cloak.lastWorld);
       along(this.cloak.worldVelocity);
     }
+    if (this.water) reframeWater(this.water.sim, yaw);
     const f = this.follower?.state;
     if (f) {
       at(f.position);
@@ -2862,6 +2969,154 @@ export class HerzieModel {
       jump: this.jumpHeight / (this.creature.scale.y || MODEL_SCALE),
       sit: this.sitWeight,
     });
+  }
+
+  /** Moves its water on with how its body moved this frame, finds where
+   * its surface sits now, and tells its glass (herzieMaterial's WATER).
+   * With no time passed (a held view), only the last two: the body may
+   * have been turned. */
+  private stepWater(dt: number) {
+    const water = this.water;
+    if (!water) return;
+    const { sim, parts, uniforms } = water;
+    this.creature.updateWorldMatrix(true, false);
+    const world = this.creature.matrixWorld;
+    const e = world.elements;
+
+    // The middle of its water: its parts', by their size. Followed in its
+    // frame's space, so a ship's deck carries it along without throwing it.
+    let size = 0;
+    waterAt.set(0, 0, 0);
+    for (const { mesh, radius } of parts) {
+      const k = radius ** 3;
+      waterAt.addScaledVector(mesh.position, k);
+      size += k;
+    }
+    waterAt.divideScalar(size).applyMatrix4(world);
+    this.frameSpace?.worldToLocal(waterAt);
+    const facing = this.turn.rotation.y;
+    if (dt > 0) {
+      let turned = Number.isNaN(water.facing) ? 0 : facing - water.facing;
+      turned -= Math.round(turned / (Math.PI * 2)) * Math.PI * 2;
+      waterInput.position[0] = waterAt.x;
+      waterInput.position[1] = waterAt.y;
+      waterInput.position[2] = waterAt.z;
+      waterInput.turnRate = turned / dt;
+      waterInput.radius = water.radius;
+      stepWater(sim, dt, waterInput, WATER_CONFIG);
+    }
+    water.facing = facing;
+
+    // Its surface's normal in the world: straight up, tipped by its slope
+    // (which is along its frame's axes).
+    const surface = waterSurface(sim, WATER_CONFIG, waterShown);
+    waterNormal.set(-surface.slopeX, 0, -surface.slopeZ);
+    const steep = waterNormal.length();
+    if (this.frameSpace && steep > 0) {
+      waterNormal
+        .transformDirection(this.frameSpace.matrixWorld)
+        .multiplyScalar(steep);
+    }
+    waterNormal.y += 1;
+    // The world's up and x (z follows) as creature space has them, by how
+    // its planes lie: a squashed body's axes aren't quite the world's.
+    waterUp.set(e[1], e[5], e[9]).normalize();
+    waterX.set(e[0], e[4], e[8]);
+    waterX.addScaledVector(waterUp, -waterX.dot(waterUp)).normalize();
+    waterZ.crossVectors(waterX, waterUp);
+    // And the surface's normal, along those.
+    scratch.set(
+      e[0] * waterNormal.x + e[1] * waterNormal.y + e[2] * waterNormal.z,
+      e[4] * waterNormal.x + e[5] * waterNormal.y + e[6] * waterNormal.z,
+      e[8] * waterNormal.x + e[9] * waterNormal.y + e[10] * waterNormal.z,
+    );
+    let nx = scratch.dot(waterX);
+    let ny = scratch.dot(waterUp);
+    let nz = scratch.dot(waterZ);
+    const long = Math.hypot(nx, ny, nz);
+    nx /= long;
+    ny /= long;
+    nz /= long;
+
+    // The parts that hold it, as posed, along those axes too; and the
+    // level that has all its water under it, however they lie.
+    const held = uniforms.uWaterParts.value;
+    for (let i = 0; i < parts.length; i++) {
+      const at = parts[i].mesh.position;
+      held[i * 4] = at.dot(waterX);
+      held[i * 4 + 1] = at.dot(waterUp);
+      held[i * 4 + 2] = at.dot(waterZ);
+      held[i * 4 + 3] = parts[i].radius;
+    }
+    const level = levelFor(held, parts.length, nx, ny, nz, water.volume);
+    // The middle of the surface: of the discs it cuts the parts in, by
+    // their area. The widest of them is its radius.
+    let ox = 0;
+    let oy = 0;
+    let oz = 0;
+    let area = 0;
+    let widest = 0;
+    let lowest = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < parts.length; i++) {
+      const x = held[i * 4];
+      const y = held[i * 4 + 1];
+      const z = held[i * 4 + 2];
+      const r = held[i * 4 + 3];
+      const along = nx * x + ny * y + nz * z;
+      lowest = Math.min(lowest, along - r);
+      const over = level - along;
+      const disc = r * r - over * over;
+      if (disc <= 0) continue;
+      ox += disc * (x + nx * over);
+      oy += disc * (y + ny * over);
+      oz += disc * (z + nz * over);
+      area += disc;
+      widest = Math.max(widest, disc);
+    }
+    if (area > 0) {
+      ox /= area;
+      oy /= area;
+      oz /= area;
+    } else {
+      // Between parts, cutting none: the nearest point of it will do.
+      ox = nx * level;
+      oy = ny * level;
+      oz = nz * level;
+      widest = held[3] * held[3];
+    }
+    const radius = Math.sqrt(widest);
+    // Its own space: those axes, about the middle of its surface.
+    for (let i = 0; i < parts.length; i++) {
+      held[i * 4] -= ox;
+      held[i * 4 + 1] -= oy;
+      held[i * 4 + 2] -= oz;
+    }
+    waterSpace.set(
+      waterX.x,
+      waterX.y,
+      waterX.z,
+      -ox,
+      waterUp.x,
+      waterUp.y,
+      waterUp.z,
+      -oy,
+      waterZ.x,
+      waterZ.y,
+      waterZ.z,
+      -oz,
+      0,
+      0,
+      0,
+      1,
+    );
+    uniforms.uWaterFrame.value.copy(world).invert().premultiply(waterSpace);
+    uniforms.uWaterSurface.value.set(-nx / ny, -nz / ny, surface.dish, radius);
+    const motion = uniforms.uWaterMotion.value;
+    motion.x = surface.agitation;
+    motion.y = Math.max(level - lowest, 1e-3);
+    waterClock(sim.time, motion);
+    // In the world's units, for its next step's vortex.
+    water.radius = radius * Math.hypot(e[0], e[1], e[2]);
   }
 
   /** Nothing dangling is still moving. */
@@ -3900,8 +4155,10 @@ export class HerzieModel {
     this.sparkles?.dispose();
     this.sparkles = null;
     // Stone isn't see-through: glass goes solid.
+    this.water = null;
     for (const m of this.glassMaterials) {
       delete m.defines.GLASS;
+      delete m.defines.WATER;
       m.transparent = this.tintOpacity < 1;
       m.depthWrite = true;
       m.needsUpdate = true;

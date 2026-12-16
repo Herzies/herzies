@@ -11,6 +11,7 @@ import {
 } from "../creature-renderer.js";
 import { SKILL_DEFS } from "../skills.js";
 import { DEFAULT_THREAD_CONFIG } from "../thread-physics.js";
+import { volumeBelow } from "../water-physics.js";
 import { WALK_SPEED } from "./animation.js";
 import {
   CAST_RELEASE_SECONDS,
@@ -1404,6 +1405,220 @@ describe("FF Pink (a see-through skin)", () => {
     const h = new HerzieModel({ ...pink, equipped: { color: "prism" } });
     expect(glassOf(h)).toHaveLength(0);
     expect(prepasses(h)).toBe(0);
+  });
+});
+
+describe("Poseidon's Gift (filled with water)", () => {
+  const look = {
+    seed: "water-test",
+    stage: 3,
+    equipped: { color: "poseidons-gift" },
+  };
+  /** The glass its water is drawn in. */
+  const waterOf = (h: HerzieModel) => {
+    const found = new Set<THREE.ShaderMaterial>();
+    h.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (m?.defines && "WATER" in m.defines) found.add(m);
+    });
+    return [...found];
+  };
+  /** What that glass is told of its water. */
+  const told = (h: HerzieModel) => {
+    const u = waterOf(h)[0].uniforms;
+    return {
+      frame: u.uWaterFrame.value as THREE.Matrix4,
+      parts: u.uWaterParts.value as Float32Array,
+      count: u.uWaterPartCount.value as number,
+      surface: u.uWaterSurface.value as THREE.Vector4,
+      motion: u.uWaterMotion.value as THREE.Vector4,
+    };
+  };
+  /** The middle of its surface, in the world. */
+  const surfaceAt = (h: HerzieModel) =>
+    new THREE.Vector3().applyMatrix4(told(h).frame.clone().invert());
+  /** How much water its glass shows: what's under the surface it's told
+   * of, in the parts it's told of. */
+  const shown = (h: HerzieModel) => {
+    const { parts, count, surface } = told(h);
+    const n = Math.hypot(surface.x, 1, surface.y);
+    return volumeBelow(parts, count, -surface.x / n, 1 / n, -surface.y / n, 0);
+  };
+  /** Walks it along z for `seconds`. */
+  const walk = (h: HerzieModel, seconds: number) => {
+    for (let t = 0; t < seconds - 1e-9; t += 1 / 60) {
+      h.root.position.z += WALK_SPEED / 60;
+      h.update(1 / 60, WALK_SPEED);
+    }
+  };
+  const stand = (h: HerzieModel, seconds: number) => {
+    for (let t = 0; t < seconds - 1e-9; t += 1 / 60) h.update(1 / 60, 0);
+  };
+
+  it("draws its whole body as one glass of water, its eyes solid", () => {
+    const h = new HerzieModel(look);
+    const water = waterOf(h);
+    expect(water.length).toBeGreaterThan(0);
+    for (const m of water) {
+      expect("GLASS" in m.defines).toBe(true);
+      expect(m.uniforms.uWaterFrame).toBe(water[0].uniforms.uWaterFrame);
+    }
+    // Head, body, two arms, two legs, at the least.
+    expect(told(h).count).toBeGreaterThanOrEqual(6);
+    h.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (m?.uniforms?.uScheme?.value === false && m.defines)
+        expect("WATER" in m.defines).toBe(false);
+    });
+  });
+
+  it("is filled to under its eyes, level with the world however it faces", () => {
+    const h = new HerzieModel(look);
+    for (const heading of [0, 1.3, 4]) {
+      h.heading = heading;
+      h.update(0, 0);
+      const at = surfaceAt(h);
+      expect(at.y).toBeGreaterThan(h.height * 0.5);
+      expect(at.y).toBeLessThan(h.height * 0.7);
+      // Its water's own up and x are the world's.
+      const { frame } = told(h);
+      const up = new THREE.Vector3(0, 1, 0).transformDirection(frame);
+      const x = new THREE.Vector3(1, 0, 0).transformDirection(frame);
+      expect(up.y).toBeCloseTo(1, 5);
+      expect(x.x).toBeCloseTo(1, 5);
+    }
+  });
+
+  it("tips its water back as it sets off, levels, and tips it forward as it stops", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    expect(Math.abs(told(h).surface.y)).toBeLessThan(0.01);
+    // Along z: higher behind, so falling away ahead.
+    walk(h, 0.2);
+    expect(told(h).surface.y).toBeLessThan(-0.05);
+    expect(Math.abs(told(h).surface.x)).toBeLessThan(0.01);
+    walk(h, 4);
+    expect(Math.abs(told(h).surface.y)).toBeLessThan(0.03);
+    stand(h, 0.2);
+    expect(told(h).surface.y).toBeGreaterThan(0.05);
+  });
+
+  it("carries its water up with a jump, and is churned up by the landing", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    const rest = surfaceAt(h).y;
+    const calm = told(h).motion.x;
+    h.jump();
+    stand(h, JUMP_AIR_SECONDS / 2);
+    expect(surfaceAt(h).y - rest).toBeGreaterThan(JUMP_HEIGHT * 0.8);
+    stand(h, JUMP_AIR_SECONDS / 2 + 0.2);
+    expect(told(h).motion.x).toBeGreaterThan(calm + 0.4);
+    // Thrown up the walls, or rocking back from them.
+    expect(Math.abs(told(h).surface.z)).toBeGreaterThan(0.05);
+    stand(h, 8);
+    expect(surfaceAt(h).y).toBeCloseTo(rest, 1);
+    expect(Math.abs(told(h).surface.z)).toBeLessThan(0.02);
+  });
+
+  it("holds the same water whatever it does", () => {
+    const h = new HerzieModel(look);
+    h.update(1 / 60, 0);
+    const volume = shown(h);
+    expect(volume).toBeGreaterThan(0);
+    const same = () => expect(shown(h) / volume).toBeCloseTo(1, 3);
+    for (let i = 0; i < 40; i++) {
+      walk(h, 1 / 60);
+      same();
+    }
+    h.jump();
+    for (let i = 0; i < 40; i++) {
+      stand(h, 1 / 60);
+      same();
+    }
+    h.dancing = true;
+    for (let i = 0; i < 90; i++) {
+      stand(h, 1 / 60);
+      same();
+    }
+    h.heading = 2;
+    h.root.rotation.z = 0.3;
+    for (let i = 0; i < 30; i++) {
+      stand(h, 1 / 60);
+      same();
+    }
+  });
+
+  it("isn't thrown by being put somewhere else", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    h.root.position.set(300, 12, -80);
+    stand(h, 0.2);
+    expect(Math.hypot(told(h).surface.x, told(h).surface.y)).toBeLessThan(0.01);
+    expect(told(h).motion.x).toBeLessThan(0.05);
+  });
+
+  it("is carried by a ship's deck without being thrown, and tips the way it walks there", () => {
+    const deck = new THREE.Group();
+    deck.rotation.y = Math.PI / 2;
+    const h = new HerzieModel(look);
+    deck.add(h.root);
+    h.setFrame(deck);
+    // The deck lurches about under it.
+    for (let i = 0; i < 90; i++) {
+      deck.position.set(Math.sin(i * 0.4) * 3, Math.sin(i * 0.3), i * 0.2);
+      deck.updateMatrixWorld(true);
+      h.update(1 / 60, 0);
+    }
+    expect(Math.hypot(told(h).surface.x, told(h).surface.y)).toBeLessThan(0.01);
+    // Along the deck's z, which lies along the world's x.
+    for (let i = 0; i < 12; i++) {
+      h.root.position.z += WALK_SPEED / 60;
+      deck.updateMatrixWorld(true);
+      h.update(1 / 60, WALK_SPEED);
+    }
+    expect(told(h).surface.x).toBeLessThan(-0.05);
+    expect(Math.abs(told(h).surface.y)).toBeLessThan(0.02);
+  });
+
+  it("keeps its tilt, as the world sees it, stepping onto a deck", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    walk(h, 0.2);
+    const { x, y } = told(h).surface;
+    expect(y).toBeLessThan(-0.05);
+    const deck = new THREE.Group();
+    deck.rotation.y = 1.1;
+    deck.updateMatrixWorld(true);
+    deck.attach(h.root);
+    h.setFrame(deck);
+    h.update(0, 0);
+    expect(told(h).surface.x).toBeCloseTo(x, 3);
+    expect(told(h).surface.y).toBeCloseTo(y, 3);
+  });
+
+  it("goes on sloshing when its gear changes", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    walk(h, 0.2);
+    const next = new HerzieModel({
+      ...look,
+      equipped: { ...look.equipped, head: "headphones" },
+    });
+    next.carryOver(h);
+    next.update(0, 0);
+    expect(told(next).surface.y).toBeCloseTo(told(h).surface.y, 3);
+    expect(told(next).surface.y).toBeLessThan(-0.05);
+  });
+
+  it("holds none turned to stone: its body is carved solid", () => {
+    const h = new HerzieModel(look);
+    const body = waterOf(h);
+    h.petrify();
+    expect(waterOf(h)).toHaveLength(0);
+    for (const m of body) {
+      expect("GLASS" in m.defines).toBe(false);
+      expect("STONE" in m.defines).toBe(true);
+    }
   });
 });
 
