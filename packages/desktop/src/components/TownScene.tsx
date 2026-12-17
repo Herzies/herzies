@@ -38,10 +38,15 @@ import {
   SKIPPER_KEY,
   SKIPPER_SEED,
   SKIPPER_STAGE,
+  TOUCH_GRASS_EQUIPPED,
+  TOUCH_GRASS_KEY,
+  TOUCH_GRASS_SEED,
+  TOUCH_GRASS_STAGE,
   TOWER_GUARD_EQUIPPED,
   TOWER_GUARD_KEY,
   TOWER_GUARD_SEED,
   TOWER_GUARD_STAGE,
+  touchGrassName,
   VISITORS,
 } from "@herzies/shared";
 import type { HerzieLook } from "@herzies/shared/gl";
@@ -62,6 +67,9 @@ export type EventCard = {
   /** Wears a "!" for a reason of its own (the Tower Guard owes you), in
    * place of the usual "you haven't talked to them yet". */
   notice?: boolean;
+  /** What the E prompt beside them says, in place of "Talk to <title>"
+   * (Grass: "Touch grass"). */
+  prompt?: string;
 };
 
 export function formatIn(at: string): string {
@@ -145,6 +153,16 @@ export function lookOf(card: EventCard): VisitorLook {
         seed: TOWER_GUARD_SEED,
         stage: TOWER_GUARD_STAGE,
         equipped: TOWER_GUARD_EQUIPPED,
+      };
+    // Green as Grass, white as Snow: whichever it's called.
+    case TOUCH_GRASS_KEY:
+      return {
+        seed: TOUCH_GRASS_SEED,
+        stage: TOUCH_GRASS_STAGE,
+        equipped:
+          TOUCH_GRASS_EQUIPPED[
+            card.title === touchGrassName("snow") ? "snow" : "grass"
+          ],
       };
     case "boss_fight": {
       const seed = `boss:${card.eventId ?? ""}`;

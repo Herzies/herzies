@@ -1,15 +1,18 @@
 import {
   BOBOKU_SCHEME_ID,
   GOLD_SCHEME_ID,
+  GRASS_SCHEME_ID,
   LIL_PRINCE_SCHEME_ID,
   MADAS_SCHEME_ID,
   MEDEA_SCHEME_ID,
   NAKATA_SCHEME_ID,
   NANDOR_SCHEME_ID,
   PIP_SCHEME_ID,
+  SNOW_SCHEME_ID,
   TOWER_GUARD_SCHEME_ID,
 } from "./creature-renderer.js";
 import type { Equipped } from "./items.js";
+import type { Ground } from "./touch-grass.js";
 
 // How the Town's visitors look, shared so the desktop and the website draw
 // the same characters. Seeds are fixed NPC seeds (never a real user id), so a
@@ -112,6 +115,16 @@ export const MADAS_EQUIPPED: Equipped = {
   head: "plutus-crown",
   face: "fyllings-monocle",
   color: MADAS_SCHEME_ID,
+};
+
+/** Grass's look: stage 2, lawn green from blade tips to roots (GRASS_RAMP);
+ * with snow on the ground, as Snow, white drifting to blue (SNOW_RAMP). One
+ * seed for both: the same herzie, whatever the weather. */
+export const TOUCH_GRASS_SEED = "npc:touch-grass";
+export const TOUCH_GRASS_STAGE = 2;
+export const TOUCH_GRASS_EQUIPPED: Record<Ground, Equipped> = {
+  grass: { color: GRASS_SCHEME_ID },
+  snow: { color: SNOW_SCHEME_ID },
 };
 
 /** The Lil Prince's look: small (stage 2, the size a class is chosen

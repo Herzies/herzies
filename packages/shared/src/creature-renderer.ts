@@ -16,6 +16,7 @@ import {
   FF_PINK_RAMP,
   FYLLINGS_BLACK_RAMP,
   GOLD_RAMP,
+  GRASS_RAMP,
   LATTE_RAMP,
   LIGHT,
   LIL_PRINCE_RAMP,
@@ -29,6 +30,7 @@ import {
   RAINBOW_RAMP,
   RAMP_HERZIE,
   rotY,
+  SNOW_RAMP,
   TEAL_RAMP,
   TOWER_GUARD_RAMP,
   type V3,
@@ -5000,6 +5002,10 @@ export const MADAS_SCHEME_ID = "npc-madas";
 /** Colour-scheme key for the Lil Prince's golden hair and green coat, the
  * same arrangement again. */
 export const LIL_PRINCE_SCHEME_ID = "npc-lil-prince";
+/** Colour-scheme keys for Grass's green and, in winter, Snow's white, the
+ * same arrangement again. */
+export const GRASS_SCHEME_ID = "npc-grass";
+export const SNOW_SCHEME_ID = "npc-snow";
 
 const COLOR_SCHEMES: Record<string, readonly string[]> = {
   prism: RAINBOW_RAMP,
@@ -5027,6 +5033,8 @@ const COLOR_SCHEMES: Record<string, readonly string[]> = {
   [NAKATA_SCHEME_ID]: NAKATA_RAMP,
   [MADAS_SCHEME_ID]: MADAS_RAMP,
   [LIL_PRINCE_SCHEME_ID]: LIL_PRINCE_RAMP,
+  [GRASS_SCHEME_ID]: GRASS_RAMP,
+  [SNOW_SCHEME_ID]: SNOW_RAMP,
 };
 
 /** Skins that fill the body with water: see-through, as the translucent
