@@ -20,7 +20,6 @@
         "decorations": false,
         "resizable": false,
         "visible": false,
-        "skipTaskbar": true,
         "transparent": false
       }
     ],

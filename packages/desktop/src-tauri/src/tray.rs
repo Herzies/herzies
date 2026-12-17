@@ -1,7 +1,7 @@
 use crate::state::SharedState;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 #[cfg(not(target_os = "macos"))]
-use tauri::tray::{MouseButtonState, TrayIconEvent};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 #[cfg(target_os = "macos")]
 use tauri::ActivationPolicy;
 use tauri::{
@@ -10,9 +10,6 @@ use tauri::{
 
 /// Tracks current connectivity state to avoid redundant updates.
 static IS_CONNECTED: AtomicBool = AtomicBool::new(true);
-
-/// Whether a delayed hide is pending (used to cancel on re-focus).
-static HIDE_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Whether the window is currently visible to the user. Background loops
 /// read this to throttle polling when the user can't see the result.
@@ -35,26 +32,14 @@ pub fn is_window_visible() -> bool {
     WINDOW_VISIBLE.load(Ordering::Relaxed)
 }
 
-/// Whether the window has keyboard focus — narrower than visible: a pinned
-/// window stays visible after the user moves on to another app. Lets loops
-/// whose results only matter to someone actively looking (sync cadence) relax
-/// for a pinned window sitting in the background.
+/// Whether the window has keyboard focus — narrower than visible: the
+/// window stays up after the user moves on to another app. Lets loops whose
+/// results only matter to someone actively looking (sync cadence) relax for
+/// a window sitting in the background.
 static WINDOW_FOCUSED: AtomicBool = AtomicBool::new(false);
 
 pub fn is_window_focused() -> bool {
     WINDOW_FOCUSED.load(Ordering::Relaxed)
-}
-
-/// When pinned, the window stays open on blur (it is NOT always-on-top —
-/// other windows can cover it; it just doesn't auto-hide).
-static WINDOW_PINNED: AtomicBool = AtomicBool::new(true);
-
-pub fn set_pinned(pinned: bool) {
-    WINDOW_PINNED.store(pinned, Ordering::Relaxed);
-}
-
-pub fn is_pinned() -> bool {
-    WINDOW_PINNED.load(Ordering::Relaxed)
 }
 
 /// "Ghost mode" — while enabled, no listening is tracked (no XP, minutes, or
@@ -69,33 +54,18 @@ pub fn is_ghost_mode() -> bool {
     GHOST_MODE.load(Ordering::Relaxed)
 }
 
-/// Stored tray icon position for anchoring the window below it.
-static TRAY_X: AtomicU64 = AtomicU64::new(0);
-static TRAY_Y: AtomicU64 = AtomicU64::new(0);
-static TRAY_WIDTH: AtomicU64 = AtomicU64::new(0);
-
 /// Whether the user has repositioned the window (persists saved position).
 static HAS_USER_POSITION: AtomicBool = AtomicBool::new(false);
 static USER_X: AtomicU64 = AtomicU64::new(0);
 static USER_Y: AtomicU64 = AtomicU64::new(0);
 
-/// Timestamp (ms) of last tray-triggered show, used to suppress immediate blur.
-static LAST_TRAY_SHOW: AtomicU64 = AtomicU64::new(0);
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
 pub const TRAY_ID: &str = "herzies-tray";
 
-/// On macOS Herzies is a regular app (Dock, Cmd-Tab), and the menu-bar icon
-/// is its listening side: a native menu saying what's playing, with ghost
-/// mode, Open and Quit. Closing the window leaves that running.
-#[cfg(target_os = "macos")]
-mod mac_menu {
+/// Herzies is a regular app while its window is up (the Dock and Cmd-Tab on
+/// macOS, the taskbar and Alt-Tab on Windows), and the tray icon is its
+/// listening side: a native menu saying who's logged in and what's playing,
+/// with ghost mode, Open and Quit. Closing the window leaves that running.
+mod menu {
     use std::sync::{Mutex, OnceLock};
     use tauri::{
         image::Image,
@@ -158,7 +128,15 @@ mod mac_menu {
             None::<&str>,
         )?;
         let open = MenuItem::with_id(app, "open", "Open Herzies", true, None::<&str>)?;
-        let quit = MenuItem::with_id(app, "quit", "Quit Herzies", true, Some("Cmd+Q"))?;
+        // Cmd-Q quits from anywhere in the app on macOS; Windows has no
+        // such key to show.
+        let quit = MenuItem::with_id(
+            app,
+            "quit",
+            "Quit Herzies",
+            true,
+            cfg!(target_os = "macos").then_some("Cmd+Q"),
+        )?;
         let menu = Menu::with_items(
             app,
             &[
@@ -230,35 +208,28 @@ mod mac_menu {
     }
 }
 
-/// What the tray menu says is playing (macOS): the track, or nothing.
+/// What the tray menu says is playing: the track, or nothing.
 pub fn set_listening(track: Option<(&str, &str)>) {
-    #[cfg(target_os = "macos")]
-    mac_menu::set_line(match track {
+    menu::set_line(match track {
         Some((title, artist)) => format!("Listening to {title} — {artist}"),
-        None => mac_menu::NOT_LISTENING.to_string(),
+        None => menu::NOT_LISTENING.to_string(),
     });
-    #[cfg(not(target_os = "macos"))]
-    let _ = track;
 }
 
-/// Who the tray menu says is logged in (macOS), with a green dot while
-/// they're online (connected to the server), grey otherwise.
+/// Who the tray menu says is logged in, with a green dot while they're
+/// online (connected to the server), grey otherwise.
 pub fn set_user(name: Option<&str>) {
-    #[cfg(target_os = "macos")]
-    mac_menu::set_user(name, IS_CONNECTED.load(Ordering::Relaxed));
-    #[cfg(not(target_os = "macos"))]
-    let _ = name;
+    menu::set_user(name, IS_CONNECTED.load(Ordering::Relaxed));
 }
 
-/// Keep the tray menu's ghost-mode tick in step with Settings (macOS).
+/// Keep the tray menu's ghost-mode tick in step with Settings.
 pub fn sync_ghost_menu() {
-    #[cfg(target_os = "macos")]
-    mac_menu::sync_ghost();
+    menu::sync_ghost();
 }
 
-/// Hide the window but keep the app (and its listening) running. On macOS
-/// the Dock icon goes too, until the window comes back.
-#[cfg(target_os = "macos")]
+/// Hide the window but keep the app (and its listening) running, as closing
+/// it does. Its Dock icon (macOS) or taskbar button (Windows) goes too,
+/// until the window comes back.
 pub fn close_to_tray(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         hide_window(app, &window);
@@ -266,64 +237,45 @@ pub fn close_to_tray(app: &AppHandle) {
 }
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip("Herzies");
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Herzies")
+        .menu(&menu::build(app)?)
+        .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()));
 
     // The tray icon: a white herzie. On macOS it's a template image, so the
     // menu bar tints it to match. Connectivity shows in the tooltip (see
     // `set_connected`). tray-icon draws it at 1 px per point, shrunk to the
     // 22pt menu bar: tray@2x.png is 46x44 with 4px of empty space above and
-    // below, so the herzie lands at 18pt, sharp on Retina. Don't trim it.
+    // below, so the herzie lands at 18pt, sharp on Retina. Don't trim it. A
+    // click opens the menu, as a menu-bar icon's does.
     #[cfg(target_os = "macos")]
     {
         let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?;
-        builder = builder
-            .icon_templated(icon)
-            .menu(&mac_menu::build(app)?)
-            .show_menu_on_left_click(true)
-            .on_menu_event(|app, event| mac_menu::on_event(app, event.id().as_ref()));
+        builder = builder.icon_templated(icon).show_menu_on_left_click(true);
     }
     #[cfg(windows)]
     {
         let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-32.png"))?;
         builder = builder.icon(icon);
     }
-
-    // On macOS a click opens the menu instead (see mac_menu).
-    #[cfg(target_os = "macos")]
-    let _tray = builder.build(app)?;
+    // Windows' way: a click brings the window up, the menu is a right-click.
     #[cfg(not(target_os = "macos"))]
-    let _tray = builder
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button_state: MouseButtonState::Up,
-                rect,
-                ..
-            } = event
-            {
-                // Store tray icon position in physical pixels for window anchoring
-                let scale = tray
-                    .app_handle()
-                    .get_webview_window("main")
-                    .and_then(|w| w.scale_factor().ok())
-                    .unwrap_or(1.0);
-                let (px, py) = match rect.position {
-                    tauri::Position::Physical(p) => (p.x, p.y),
-                    tauri::Position::Logical(l) => ((l.x * scale) as i32, (l.y * scale) as i32),
-                };
-                let (sw, sh) = match rect.size {
-                    tauri::Size::Physical(s) => (s.width as i32, s.height as i32),
-                    tauri::Size::Logical(l) => {
-                        ((l.width * scale) as i32, (l.height * scale) as i32)
-                    }
-                };
-                TRAY_X.store(px as u64, Ordering::Relaxed);
-                TRAY_Y.store((py + sh) as u64, Ordering::Relaxed);
-                TRAY_WIDTH.store(sw as u64, Ordering::Relaxed);
-                toggle_window(tray.app_handle());
-            }
-        })
-        .build(app)?;
+    {
+        builder = builder
+            .show_menu_on_left_click(false)
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    ensure_visible(tray.app_handle());
+                }
+            });
+    }
 
+    builder.build(app)?;
     Ok(())
 }
 
@@ -360,73 +312,51 @@ pub fn set_connected(app: &AppHandle, connected: bool) {
 }
 
 pub fn ensure_visible(app: &AppHandle) {
-    // Always cancel pending hide (e.g. notification click may race with blur timer)
-    HIDE_PENDING.store(false, Ordering::Relaxed);
-    if let Some(window) = app.get_webview_window("main") {
-        if window.is_visible().unwrap_or(true) {
-            let _ = window.set_focus();
-        } else {
-            show_window(app, &window);
-        }
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if !window.is_visible().unwrap_or(true) {
+        show_window(app, &window);
+        return;
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn toggle_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        if window.is_visible().unwrap_or(false) {
-            hide_window(app, &window);
-        } else {
-            show_window(app, &window);
-        }
+    // Up, but minimised (to the Dock or the taskbar): back as it was.
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
     }
+    let _ = window.set_focus();
 }
 
 fn show_window(app: &AppHandle, window: &tauri::WebviewWindow) {
-    HIDE_PENDING.store(false, Ordering::Relaxed);
-    LAST_TRAY_SHOW.store(now_ms(), Ordering::Relaxed);
     WINDOW_VISIBLE.store(true, Ordering::Relaxed);
     let _ = app.emit("window-visible", true);
     // Re-emit state so the UI picks up the freshly-derived is_connected
     // (and any other state that changed while hidden) without having to
     // wait up to 60s for the next sync_tick.
     emit_state_update(app);
-    // Switch to Regular so the app can take focus (macOS only — no dock/menu-
-    // bar activation-policy concept elsewhere).
+    // Back in the Dock, so the app can take focus (macOS). On Windows the
+    // taskbar button comes and goes with the window itself.
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(ActivationPolicy::Regular);
 
-    // Use saved user position if available, otherwise anchor below tray icon.
-    // Either may point at a display that has since been disconnected, so only
-    // use a position whose window would still land on a connected monitor.
-    let user_pos = HAS_USER_POSITION.load(Ordering::Relaxed).then(|| {
-        PhysicalPosition::new(
-            USER_X.load(Ordering::Relaxed) as i32,
-            USER_Y.load(Ordering::Relaxed) as i32,
-        )
-    });
-    let tray_pos = {
-        let tray_x = TRAY_X.load(Ordering::Relaxed) as i32;
-        let tray_y = TRAY_Y.load(Ordering::Relaxed) as i32;
-        let tray_w = TRAY_WIDTH.load(Ordering::Relaxed) as i32;
-        (tray_x > 0 || tray_y > 0)
-            .then(|| window.outer_size().ok())
-            .flatten()
-            .map(|win_size| {
-                let x = tray_x + (tray_w / 2) - (win_size.width as i32 / 2);
-                PhysicalPosition::new(x, tray_y)
-            })
-    };
-    let pos = user_pos.filter(|p| is_on_screen(window, *p)).or_else(|| {
-        // The saved spot is gone (e.g. external monitor unplugged) — forget it.
-        HAS_USER_POSITION.store(false, Ordering::Relaxed);
-        tray_pos.filter(|p| is_on_screen(window, *p))
-    });
+    // Where it stood when it was closed, else the middle of the screen. That
+    // spot may be on a display that has since been disconnected, so only if
+    // the window would still land on a connected monitor.
+    let pos = HAS_USER_POSITION
+        .load(Ordering::Relaxed)
+        .then(|| {
+            PhysicalPosition::new(
+                USER_X.load(Ordering::Relaxed) as i32,
+                USER_Y.load(Ordering::Relaxed) as i32,
+            )
+        })
+        .filter(|p| is_on_screen(window, *p));
     match pos {
         Some(p) => {
             let _ = window.set_position(p);
         }
         None => {
+            // The saved spot is gone (e.g. external monitor unplugged) — forget it.
+            HAS_USER_POSITION.store(false, Ordering::Relaxed);
             let _ = window.center();
         }
     }
@@ -503,16 +433,16 @@ fn hide_window(app: &AppHandle, window: &tauri::WebviewWindow) {
     // not only on the browser's own idea of hidden.
     let _ = app.emit("window-visible", false);
     let _ = window.hide();
-    // Switch back to Accessory (no dock icon) — macOS only.
+    // Out of the Dock (macOS); on Windows a hidden window has no taskbar
+    // button anyway.
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(ActivationPolicy::Accessory);
     #[cfg(not(target_os = "macos"))]
     let _ = app;
 }
 
-/// Called when the window gains focus — cancels any pending hide and checks for deep links.
+/// Called when the window gains focus — checks for deep links.
 pub fn on_focus(app: &AppHandle) {
-    HIDE_PENDING.store(false, Ordering::Relaxed);
     // Focus implies the window is on-screen; covers dev mode where show_window isn't used.
     WINDOW_VISIBLE.store(true, Ordering::Relaxed);
     WINDOW_FOCUSED.store(true, Ordering::Relaxed);
@@ -527,34 +457,10 @@ pub fn on_focus(app: &AppHandle) {
     }
 }
 
-/// Called when the window loses focus.
-/// Schedules a delayed hide so that tray-click re-focus can cancel it.
-pub fn on_blur(app: &AppHandle) {
+/// Called when the window loses focus. It stays up, as a regular app's
+/// window does.
+pub fn on_blur() {
     WINDOW_FOCUSED.store(false, Ordering::Relaxed);
-    // Pinned windows stay open when they lose focus, and on macOS the window
-    // is a regular app window that always does.
-    if cfg!(target_os = "macos") || is_pinned() {
-        return;
-    }
-
-    // Suppress blur if the window was just shown via tray click (within 500ms).
-    // This prevents the mouse-release on the tray icon from immediately hiding the window.
-    let elapsed = now_ms().saturating_sub(LAST_TRAY_SHOW.load(Ordering::Relaxed));
-    if elapsed < 500 {
-        return;
-    }
-
-    HIDE_PENDING.store(true, Ordering::Relaxed);
-    let app = app.clone();
-
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        if HIDE_PENDING.swap(false, Ordering::Relaxed) {
-            if let Some(window) = app.get_webview_window("main") {
-                hide_window(&app, &window);
-            }
-        }
-    });
 }
 
 /// The big window, in logical pixels (capped to the screen), and the app's

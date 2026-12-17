@@ -640,17 +640,6 @@ export const herzies = {
       ? getCurrentWindow().setFullscreen(on).finally(refreshFullscreen)
       : Promise.resolve(),
 
-  /** Keep the window open when it loses focus (not always-on-top). */
-  setWindowPinned: (pinned: boolean) => {
-    updatePinnedCache(pinned);
-    return invoke<void>("set_window_pinned", { pinned });
-  },
-  getWindowPinned: () =>
-    invoke<boolean>("get_window_pinned").then((pinned) => {
-      updatePinnedCache(pinned);
-      return pinned;
-    }),
-
   /** Float the window above all other windows. */
   setAlwaysOnTop: (on: boolean) => invoke<void>("set_always_on_top", { on }),
   getAlwaysOnTop: () => invoke<boolean>("get_always_on_top"),
@@ -784,38 +773,9 @@ export const herzies = {
   },
 };
 
-// Pin state only changes through herzies.setWindowPinned above, so a
-// module-level cache + listener set is enough to keep hooks in sync without
-// a dedicated Tauri event.
-// Pinned by default (see SettingsFile in storage.rs).
-let pinnedCache = true;
-const pinnedListeners = new Set<(pinned: boolean) => void>();
-
-function updatePinnedCache(pinned: boolean) {
-  if (pinnedCache === pinned) return;
-  pinnedCache = pinned;
-  for (const listener of pinnedListeners) listener(pinned);
-}
-
-/** Tracks the "pin window" preference (window stays open on blur). */
-export function useWindowPinned(): boolean {
-  const [pinned, setPinned] = useState(pinnedCache);
-  useEffect(() => {
-    pinnedListeners.add(setPinned);
-    setPinned(pinnedCache);
-    if (isTauri()) {
-      herzies.getWindowPinned().catch(() => {});
-    }
-    return () => {
-      pinnedListeners.delete(setPinned);
-    };
-  }, []);
-  return pinned;
-}
-
-// Ghost mode mirrors the pin pattern: a module-level cache + listener set
-// keeps every hook in sync. It changes through herzies.setGhostMode, or from
-// the macOS tray menu, which emits "ghost-mode".
+// Ghost mode: a module-level cache + listener set keeps every hook in sync,
+// without a Tauri event of its own for Settings' changes. It changes through
+// herzies.setGhostMode, or from the tray menu, which emits "ghost-mode".
 let ghostModeCache = false;
 const ghostModeListeners = new Set<(enabled: boolean) => void>();
 

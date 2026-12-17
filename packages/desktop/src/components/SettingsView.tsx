@@ -6,7 +6,7 @@ import { IS_MAC } from "../lib/platform";
 import { restartTutorial } from "../lib/tutorial";
 import { cn } from "../lib/utils";
 import type { AppState, ListeningSources } from "../tauri-bridge";
-import { herzies, useGhostMode, useWindowPinned } from "../tauri-bridge";
+import { herzies, useGhostMode } from "../tauri-bridge";
 
 import { Checkbox } from "./Checkbox";
 import { HotbarKeySettings } from "./HotbarKeySettings";
@@ -148,7 +148,6 @@ export function SettingsView({
   const supersample = useTownSupersample();
   const [tab, setTab] = useState<SettingsTab>("Account");
   const shareListening = state.herzie?.shareListening ?? true;
-  const pinned = useWindowPinned();
   const ghostMode = useGhostMode();
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   useEffect(() => {
@@ -383,28 +382,6 @@ export function SettingsView({
               </span>
             </Checkbox>
           </div>
-          {/* On macOS the window is a regular app window: it never hides
-              on its own, so there's nothing to pin. */}
-          {!IS_MAC && (
-            <div className="mb-4">
-              <Checkbox
-                checked={pinned}
-                // setWindowPinned updates the shared cache synchronously, so
-                // this ticks at once.
-                onChange={(pin) => {
-                  herzies.setWindowPinned(pin).catch(() => {});
-                }}
-                className="items-start"
-              >
-                <span className="min-w-0">
-                  <span className="block text-ui">Pin window</span>
-                  <span className="block text-ui-sm text-text-dim">
-                    Keep Herzies open when you click away from it.
-                  </span>
-                </span>
-              </Checkbox>
-            </div>
-          )}
           <div className="mb-4">
             <div className="mb-1.5 text-ui text-text-dim">Aiming</div>
             <label className="flex items-center gap-2 text-ui">

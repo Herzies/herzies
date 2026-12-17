@@ -1457,19 +1457,7 @@ fn set_ui_active(active: bool) {
     tray::set_ui_active(active);
 }
 
-#[tauri::command]
-fn set_window_pinned(pinned: bool) {
-    tray::set_pinned(pinned);
-    storage::save_pin_window(pinned);
-}
-
-#[tauri::command]
-fn get_window_pinned() -> bool {
-    tray::is_pinned()
-}
-
-/// Float the window above other windows. Unlike "pin window" (stay open on
-/// blur), this keeps it visible on top.
+/// Float the window above other windows.
 #[tauri::command]
 fn set_always_on_top(app: tauri::AppHandle, on: bool) {
     if let Some(window) = app.get_webview_window("main") {
@@ -2528,8 +2516,8 @@ async fn sync_loop(
         // 10s while focused: the server only bills a sync every 8s (see the
         // cooldown note in sync_tick), so the old 5s cadence made every other
         // call a full-cost no-op. Trade invites and chat no longer depend on
-        // this — they arrive over Realtime. 30s for a pinned window the user
-        // has moved away from (still on screen, nobody interacting), 60s when
+        // this — they arrive over Realtime. 30s for a window the user has
+        // moved away from (still on screen, nobody interacting), 60s when
         // hidden. Every track that ends is also synced on its own via
         // `OutgoingTrack` (which restarts this timer), so short songs are
         // never missed between ticks.
@@ -3314,9 +3302,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            // Passed only when macOS launches us at login, so a cold start can
-            // tell "user opened the app" (show the window) apart from "launched
-            // at login" (stay hidden in the menu bar).
+            // Passed only when the system launches us at login, so a cold
+            // start can tell "user opened the app" (show the window) apart
+            // from "launched at login" (stay hidden in the menu bar or tray).
             Some(vec!["--autostart"]),
         ))
         .register_uri_scheme_protocol(artwork::SCHEME, |_ctx, request| {
@@ -3332,11 +3320,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // Show window when second instance tries to launch
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            // Opened again while it's running (the Start menu, a shortcut):
+            // the window comes up, as RunEvent::Reopen brings it on macOS.
+            tray::ensure_visible(app);
         }))
         .manage(Mutex::new(ManagedState::new(herzie)) as SharedState)
         .manage(EnrichmentService::new())
@@ -3407,8 +3393,6 @@ pub fn run() {
             trade_cancel,
             trade_poll,
             fetch_ongoing_trades,
-            set_window_pinned,
-            get_window_pinned,
             set_always_on_top,
             get_always_on_top,
             set_window_big,
@@ -3504,8 +3488,6 @@ pub fn run() {
             // Set up tray icon
             tray::setup_tray(app.handle())?;
 
-            // Restore the "pin window" preference (keep window open on blur)
-            tray::set_pinned(storage::load_pin_window());
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(storage::load_always_on_top());
             }
@@ -3517,9 +3499,9 @@ pub fn run() {
                 tray::open_big_window(app.handle());
             }
 
-            // Closing the window (red button, Cmd-W) keeps Herzies running in
-            // the menu bar, listening; Quit is in the tray menu and Cmd-Q.
-            #[cfg(target_os = "macos")]
+            // Closing the window (Cmd-W on macOS, Alt-F4 on Windows) keeps
+            // Herzies running in the menu bar or tray, listening; Quit is in
+            // the tray menu and Settings (and Cmd-Q on macOS).
             if let Some(window) = app.get_webview_window("main") {
                 let app_handle = app.handle().clone();
                 window.on_window_event(move |event| {
@@ -3530,13 +3512,13 @@ pub fn run() {
                 });
             }
 
-            // Set up window hide-on-blur (production only)
+            // Follow the window's focus (production only)
             if !tauri::is_dev() {
                 if let Some(window) = app.get_webview_window("main") {
                     let app_handle = app.handle().clone();
                     window.on_window_event(move |event| match event {
                         tauri::WindowEvent::Focused(false) => {
-                            tray::on_blur(&app_handle);
+                            tray::on_blur();
                         }
                         tauri::WindowEvent::Focused(true) => {
                             tray::on_focus(&app_handle);
@@ -3548,11 +3530,11 @@ pub fn run() {
 
             // Cold start surfaces the window, whether the user opened the app
             // or it's dev. Launched at login (the `--autostart` the plugin
-            // passes) it stays in the menu bar instead: listening, tray up,
-            // no window until it's opened. Goes through the tray's show path
-            // rather than a bare window.show(): that also activates the app,
-            // without which the window opens behind whatever is frontmost
-            // and nothing visibly happens.
+            // passes) it stays in the menu bar or tray instead: listening,
+            // tray up, no window until it's opened. Goes through the tray's
+            // show path rather than a bare window.show(): that also activates
+            // the app, without which the window opens behind whatever is
+            // frontmost and nothing visibly happens.
             let at_login = std::env::args().any(|a| a == "--autostart");
             if !at_login {
                 tray::ensure_visible(app.handle());
