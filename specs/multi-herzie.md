@@ -1,0 +1,217 @@
+# Multiple herzies per account
+
+## Context
+One account holds up to three herzies. A new "Select herzie" screen, opened from the menu, lists them: switch, hatch a new one, delete, restore. Login never asks which herzie to play; it resumes the active one.
+
+Decisions the user made (2026-12-17):
+- **Up to 3 herzies.** Slots are level gated: slot 2 opens when any herzie reaches **level 10**; slot 3 opens when the herzies' levels **total 20** (may be spread over two; one herzie at level 20 opens both). **An opened slot stays open forever.**
+- **Select herzie is menu-only.** No picker at login.
+- **Delete needs the herzie's name typed out.**
+- **Data model: player-id indirection**, not a re-key (see Design).
+- **Herzies share nothing in v1**: own coins, bag, bank, friends, titles, quests, streak. No transfers between your own herzies.
+- **Stripe purchases follow the account**: granted to the herzie active at checkout; when that herzie is purged, unconsumed paid goods move to the active herzie.
+- **Time-gated rewards: mixed.** Song-hunt claims, hint plays and boss loot are once per account. Dailies, Tower daily, merchant limits and the Crystal stay per herzie.
+- **Soft delete with a 7-day restore**, then purge. The name stays reserved until the purge.
+- **One active herzie per account, held on the server.** Only benched herzies can be deleted.
+- **No tutorial for a second or third herzie.** It hatches and is named, nothing more.
+- **At most 3 creations per rolling 7 days.**
+- **GM belongs to the account**, so every herzie of a GM is a GM.
+- **Each herzie has its own leaderboard rows and its own friends.** One person can hold three places; a friend sees a benched herzie as offline.
+- **A benched herzie's streak is frozen, not broken** (see One active herzie).
+- **Local only.** Branch `feat/multi-herzie`, worktree `../herzies-multi-herzie`, Docker Supabase. Production is not touched (see Working locally).
+
+**Status:** phase 1 (the identity split) is built on `feat/multi-herzie` and runs on the local stack only: migrations 00180 and 00181, the web and edge-function resolvers, `scripts/local.sh`. Phases 2 to 5 are planned.
+
+## What we build on (found in code)
+- **"Player" is the auth user id everywhere.** `herzies.user_id` is unique (`supabase/migrations/00001_schema.sql:47`) and references `auth.users`. `herzies.id` exists and nothing uses it.
+- **9 foreign keys point at `herzies(user_id)`**, all cascading: `pending_drops` (00054), `item_units` (00079), `herzie_skills` (00106), `boss_participants` (00122), `market_listings.seller_id` (00126), `herzie_titles`, `duel_stats`, `loadout_items` (00152), `wilds_drops.owner_id` (00154).
+- **16 more tables point at `auth.users`; 13 of them hold one herzie's data**: `event_claims` (00004), `listen_log` (00011), `chat_messages` (00015), `friend_requests` ×2 (00020), `trades` ×2 (00002), `hint_plays` (00038), `boss_damage` (00073), `merchant_purchases` (00081), `tower_progress`, `tower_daily` (00115), `herzie_xp_monthly` (00119), `user_quests` (00130), `tower_chests` (00155). Truly per account: `spotify_connections` (00009), `spotify_play_log` (00010), `store_orders` (00032).
+- **About 100 SQL functions and triggers take the uid as an argument** (`p_user`, `p_user_id`, `p_uid`) and read `herzies where user_id = …`. None calls `auth.uid()`; that appears only in RLS policies (`herzies`, `trades`, `event_claims`, `listen_log`, `chat_messages`, `friend_requests`, `store_orders`, `herzie_titles`) and in the Realtime rule `'trade:' || auth.uid()` (00058:81).
+- **No central "my herzie" helper.** `authenticateRequest` (`packages/web/src/lib/auth.ts:8`) returns `{ userId }` to 56 route files; 11 edge functions each repeat the `getUser` check inline. From there, 42 direct `herzies … .eq("user_id")` queries and about 40 RPC call sites.
+- **Sync identifies the herzie by token only** (`SyncRequest`, `packages/shared/src/types.ts:114`). The billing cap (`last_billed_at`, `last_synced_at`) sits on the herzie row.
+- **The Town trusts a signed ticket** whose `uid` is the user id (`supabase/functions/town-ticket/index.ts:244`). Every room map keys on it (`packages/town-server/src/room.ts:518`); a second socket with the same `uid` replaces the first (`:546`); a renewal with another `uid` is refused (`:661`).
+- **Creation:** `POST /api/herzie` (`packages/web/src/app/api/herzie/route.ts`) returns the existing herzie if there is one. The desktop's `register_herzie` (`packages/desktop/src-tauri/src/lib.rs:196`) refuses when a herzie is loaded. Id, friend code and appearance are made on the client (`hatch.rs:25`).
+- **Deletion today:** `DELETE /api/me` (`api/me/route.ts:55`) deletes by `user_id` with no confirmation. The desktop never calls it. Rows in the 16 `auth.users` tables survive, and a later herzie on the same account inherits them.
+- **No accounts or profiles table, no soft delete, no name reservation.**
+- **GM is `herzies.gm`** (00133), read in three places: the `chat` edge function (`supabase/functions/chat/index.ts:106`, `:247`), `town-ticket` (`index.ts:84`) and `broadcast_chat_message` (00133:23).
+- **The streak pays an XP bonus** and lives on the herzie row. `processSync` extends it when `streak_last_date` is yesterday and resets it to 1 otherwise (`packages/shared/src/game-server.ts:689-706`).
+- **Desktop:** Tauri 2 + React 19, no router. Screens are a `View` union (`components/TabBar.tsx:8`), menu items in `TabBar.tsx:93`, one `<OverlayWindow>` block per screen in `main.tsx`. Rust `ManagedState` (`state.rs:7`) holds the one herzie and its caches; `herzie.json` is a single HMAC-signed slot (`storage.rs:252`). `logout` (`lib.rs:177`) is the closest existing "drop the current herzie" sequence. `PromptOverlay` (`components/PromptOverlay.tsx`) supports a disabled confirm action; no typed confirmation exists yet.
+
+## Industry practice, and what we take
+| Practice | Seen in | Here |
+|---|---|---|
+| Characters are rows owned by an account; slot count enforced on the server | [GW2](https://wiki.guildwars2.com/wiki/Character) (5 slots paid, 2 free), Diablo 4 (12) | `herzies.account_id`, limit checked in SQL |
+| Slots are earned or bought, not all open at once | [GW2 slot expansions](https://wiki.guildwars2.com/wiki/Character) | Level gates: 10, then 20 total |
+| Type the name to delete | [Diablo 4](https://www.gamepressure.com/diablo-iv/can-you-restore-a-deleted-character/zd10c8a) | Exact name, checked again on the server |
+| Undo delete, needs a free slot | Diablo 4 (last deleted only); WoW self-service undelete (from memory, the Blizzard page did not load) | 7-day Restore on the Select screen |
+| Name held for the account after deletion | [GW2: 24 hours](https://wiki.guildwars2.com/wiki/Character) | Held until the purge |
+| Deletion or creation is rate limited | [ESO: delete resets about every 24 hours](https://help.elderscrollsonline.com/app/answers/detail/a_id/21744/~/how-long-is-the-reset-on-deleting-a-character) | 3 creations per rolling 7 days |
+| Progression, gear and story are per character | [GW2 character-based unlocks](https://wiki.guildwars2.com/wiki/Character) | Everything on the herzie row stays per herzie |
+| Currencies, cosmetics and collections go account-wide, later | [GW2 wallet](https://help.guildwars2.com/hc/en-us/articles/230429967-FAQ-In-Game-Currency-Wallet), [Lost Ark roster](https://tagn.wordpress.com/2022/03/08/things-shared-in-lost-ark/), [WoW Warbands](http://worldofwarcraft.blizzard.com/en-us/news/24115313/get-the-band-together-for-warbands) | Not in v1. GW2 and WoW both added it years after launch |
+| Scarce or competitive rewards lock per account, so alts don't multiply them | Lost Ark roster-wide quests, GW2 account-wide achievements | Song hunts, hint plays, boss loot |
+
+## Design
+
+### Player-id indirection
+`herzies.user_id` stops meaning "auth user" and becomes the **player id**: the key of one herzie. Every existing herzie keeps its value, so no row in any other table moves. A new column says who owns it.
+
+- `herzies.account_id uuid not null → accounts on delete cascade`, backfilled from `user_id`. `accounts` in turn points at `auth.users`.
+- `herzies.active boolean`, with a unique index on `(account_id) where active`: one active herzie per account.
+- `herzies.deleted_at timestamptz`; a deleted herzie is never active.
+- The `herzies.user_id → auth.users` foreign key is dropped. `idx_herzies_user_id` stays unique, so the 9 foreign keys to `herzies(user_id)` stay valid.
+- An account's first herzie keeps the login's id as its player id, as every existing herzie has. Any later one gets a fresh uuid. So a single-herzie account looks exactly as it did, and a player id is never reused: `duel_results`, `market_listings.buyer_id` and `wilds_caches.opened_by` keep raw ids on purpose.
+- A herzie inserted without an `account_id` is taken to be its login's own (a trigger fills it in and makes the `accounts` row). That keeps the bots, the scripts and the web code deployed before this migration working.
+- The 13 per-herzie tables that point at `auth.users` are repointed to `herzies(user_id) on delete cascade`. Deleting a herzie then removes everything of its, and a later herzie inherits nothing. The constraints are added `NOT VALID`: rows orphaned by herzies deleted earlier stay where they are until phase 5 decides about them.
+
+A small `accounts` table holds what belongs to the person: `accounts(account_id → auth.users, slots, gm)`. It is backfilled with one row per herzie owner (`gm` copied from the herzie) and made for new accounts by the trigger above. `chat`, `town-ticket` and `broadcast_chat_message` read `accounts.gm` through the herzie's `account_id`. `herzies.gm` is dropped by its own migration (00181), applied after those functions are deployed: the ones before them select the column.
+
+The account is turned into its active player id **once, at the auth boundary**. Everything behind it (about 100 SQL functions, 42 queries, the Town server, the ticket) keeps receiving "the uid" and works unchanged.
+
+```mermaid
+flowchart LR
+  T[Bearer token] --> A[getUser: account id]
+  A --> R[active_player: player id]
+  R --> P[player routes, RPCs, sync, town-ticket]
+  A --> C[account routes: list, create, switch, delete, restore, store, Spotify]
+```
+
+- SQL `active_player(p_account) returns uuid`.
+- Web: `authenticateRequest` returns `{ accountId, userId }`, where `userId` is the active player id, and answers 404 when the account has no herzie (the contract `GET /api/me` already has). A second helper returns `{ accountId }` for account routes. The 56 route files are sorted into the two groups.
+- Edge functions: one `supabase/functions/_shared/auth.ts` replaces the 11 inline copies.
+- Cost: one extra lookup per request. Not a JWT claim: a token outlives a switch by up to an hour, which would let two herzies be active at once.
+
+Places that must use the **account** id, not the player id:
+- Realtime: the client subscribes to `trade:<account id>` (the rule is `auth.uid()`), so `broadcast_trade_request` and `broadcast_trade_update` send to each herzie's `account_id`.
+- RLS policies that compared a player column with `auth.uid()` compare it with `my_players()`, the caller's own player ids.
+- `store_orders` stays per account and gains `player_id`, the herzie active at checkout. `fulfill_store_order` credits that herzie, or the active one if it is gone (`store_order_player`).
+- `spotify_connections`, `spotify_play_log`: per account. `cron/spotify-sync` credits the active herzie.
+
+Already-shipped desktop builds keep working: `/me`, `sync` and the ticket have the same shape and serve the active herzie. No `TOWN_PROTOCOL` bump.
+
+### One active herzie
+- Stored on the server, per account. Switching on one device switches every device; the others notice because `sync` returns a different herzie id, and run the same reset as a local switch.
+- Listening credits the active herzie only. A benched herzie earns nothing.
+- `switch_herzie(p_account, p_player)`, one transaction: lock the account's rows; refuse if the target is deleted or not on this account; refuse while the outgoing herzie is on the Wilds (`wilds_until`); cancel its open trades; flip `active`; stamp the outgoing herzie's `benched_at`; set the incoming herzie's `last_billed_at` and `last_synced_at` to now; clear the outgoing `now_playing`. Restarting the billing clock closes the hole where one stretch of listening is claimed for two herzies.
+- **Streak freeze.** If the incoming herzie's streak was alive when it was benched (`streak_last_date` was that day or the day before), `switch_herzie` moves its `streak_last_date` up to yesterday, by the same date rule `processSync` uses. Listening today then extends it; skipping today breaks it as usual. A frozen streak never grows, so benching earns nothing. A deleted-then-restored herzie gets the same treatment.
+- The client offers switching only at Home, outside the tutorial lock, a trade, a duel, a boss fight and the Tower.
+- A Town ticket for the old herzie lives at most 10 minutes and cannot be renewed (the renewal carries another `uid`).
+
+### Slots
+`unlockedSlots(levels)` in `@herzies/shared`, mirrored in SQL: 1, plus 1 if any level ≥ 10, plus 1 if the levels total ≥ 20, over the herzies that are not deleted. One herzie at level 20 opens both.
+
+Opened slots are kept in `accounts.slots` and only ever go up. `account_slots(p_account)` raises it to the live result and returns it; the list, create, delete and restore functions all call it first. Delete calls it before removing anything, so a slot earned by a herzie is recorded before that herzie can go.
+
+### Create
+`create_herzie(p_account, name, appearance, friend_code)`: takes an advisory lock on the account; refuses when live herzies ≥ `account_slots`, or when 3 herzies were created in the last 7 days (soft-deleted ones count, which is why the purge waits the same 7 days); inserts; makes the new herzie active through the switch path. Name uniqueness stays the `lower(name)` index, which also covers deleted herzies.
+
+Only an account's first herzie gets `tutorial = true`. Later ones get `false`, so they skip the tutorial and its rewards (`tutorial_charge`), which also removes any reason to create and delete herzies for starter loot.
+
+On the desktop an empty slot opens the existing `HatchForm` with a Cancel button, then the hatch. The desktop tutorial stays off because it follows the server's `tutorial` flag (`lib/tutorial.ts:693`).
+
+### Delete, restore, purge
+- **Delete** `delete_herzie(p_account, p_player, p_confirm_name)`: refuses the active herzie (so the last herzie can never be deleted, and no running session needs tearing down); refuses unless `p_confirm_name` equals the name exactly; sets `deleted_at`; cancels its market listings, trades and friend requests. The dialog is a `PromptOverlay` with a text input; the red button stays disabled until the text matches.
+- **Restore** `restore_herzie`: within 7 days, if a slot is free. It comes back benched and intact.
+- **Purge**, a daily cron: for herzies deleted more than 7 days ago, move paid goods to the account's active herzie, strip the friend code from other herzies' `friend_codes`, delete the row. The cascade does the rest.
+- **Hidden while deleted:** the `herzies` select policy becomes `deleted_at is null`; service-role readers add the filter (leaderboard route, `herzie_ranks`, `tower_ranked`, the monthly board, `top_song_hunt_winners`, friend search, lookup, add, `loadFriends`).
+- `DELETE /api/me` contradicts these rules. Find its callers, then remove it.
+
+### Once per account
+- Song hunts: `event_claims` gains `account_id`, unique with the event. The win is still credited to the herzie that claimed it.
+- Hint plays: `hint_plays` moves from the herzie to the account, and `buildSongHuntConfig` reads it by account.
+- Boss loot: `join_boss_fight` refuses a second herzie of the same account in the same fight.
+
+### The Select herzie screen
+Menu item "Select herzie" (`TabBar.tsx:93`), view `"herzies"`, an `OverlayWindow` beside Settings in `main.tsx`, no shortcut. Three slot cards:
+
+| Slot state | Shows | Actions |
+|---|---|---|
+| Active | look, name, level, class, "Active" | none |
+| Benched | look, name, level, class | Switch, Delete |
+| Deleted, within 7 days | name, days left | Restore |
+| Empty, unlocked | | Hatch a new herzie |
+| Locked | "Reach level 10" or "20 levels in total (n/20)" | none |
+
+Leaderboards and friends stay per herzie; nothing on those screens changes.
+
+Entering a herzie (switch, create, or a switch seen through `sync`) is one Rust routine: flush pending minutes to the outgoing herzie (`flush_pending_sync`, `lib.rs:2431`), call the server, clear the caches (`clear_app_cache`, extended to pending minutes, track state, epochs and multipliers), save `herzie.json`, emit, `refresh_app_cache`. React reacts to the herzie id changing: restart the Town connection with a new ticket, reset duels, Wilds and the Town save, clear trade, profile and activity state, go Home. The Realtime topics are per account and survive.
+
+Local storage that belongs to one herzie gets keyed by friend code, as the tutorial and bag order already are: the hotbar and its keys, duel requests, home drop spots, "met".
+
+## Phases and files
+**Phase 1: the identity split (no visible change, built)**
+- Migration `00180_multi_herzie_identity.sql`: the `accounts` table with its backfill, `account_id`, `active`, `deleted_at`, `benched_at`, the insert trigger, drop the `auth.users` key on `user_id`, repoint the 13 tables, `active_player`, `my_players` and the RLS policies, `store_orders.player_id`, `store_order_player` and `fulfill_store_order`, `broadcast_trade_request`, `broadcast_trade_update`, `broadcast_chat_message`.
+- Migration `00181_drop_herzies_gm.sql`.
+- `packages/web/src/lib/auth.ts`: `authenticateRequest` (the player, 404 without a herzie), `authenticateAccount`, `activePlayer`. Account routes: `herzie`, `store/checkout`, `store/premium`, `store/webhook`, `artist-image`, `market/browse`, `cron/spotify-sync`. Every other route gets the player id as before.
+- `supabase/functions/_shared/auth.ts` and the 11 functions; `chat` and `town-ticket` read `accounts.gm`.
+- `scripts/local.sh`: `herzie`, `fresh`, `unhatch` and `kit` find the herzie a login is playing.
+- `packages/web/src/__tests__/integration-helpers.ts` creates test herzies whose player id differs from the account id, so any code still passing the account id fails loudly. `accounts.integration.test.ts` covers the first and the second herzie of an account, the RLS policies, and that clients can't reach `accounts` or `active_player`.
+- Shippable alone. The numbers 00180 and 00181 are renumbered if another branch lands first.
+
+**Phase 2: more than one herzie, on the server**
+- Migration: `create_herzie`, `switch_herzie` with the streak freeze, `account_slots`, `herzies_json` (the list with slot state).
+- `packages/shared`: `unlockedSlots`, the constants, types for the list; `pnpm vendor:shared`.
+- Web: `GET /api/herzies`, `POST /api/herzies`, `POST /api/herzies/switch`. `POST /api/herzie` stays as it is for shipped builds.
+- The once-per-account gates: `event_claims`, `hint_plays`, `join_boss_fight`.
+- `scripts/local.sh`: add `alt <email> <name> [level]`.
+
+**Phase 3: desktop**
+- `TabBar.tsx`, `main.tsx`, new `components/SelectHerzieView.tsx`; `HatchForm.tsx` gets Cancel.
+- Rust: `list_herzies`, `create_herzie`, `switch_herzie` in `lib.rs` and `api.rs`; the enter-herzie routine; `state.rs` `clear_app_cache`; `register_herzie` loses its "already have one" refusal on the extra-herzie path.
+- The local-storage keys.
+
+**Phase 4: delete, restore, purge**
+- Migration: `delete_herzie`, `restore_herzie`, `purge_deleted_herzies`, the select policy, the `deleted_at` filters.
+- Web: `DELETE /api/herzies/[id]` (body `confirmName`), `POST /api/herzies/[id]/restore`, `cron/purge-herzies`; remove `DELETE /api/me`.
+- Desktop: the delete dialog, Restore, `delete_herzie` and `restore_herzie` commands.
+- Paid goods on purge.
+
+**Phase 5: getting ready for production (separate decision, not part of this branch's local work)**
+- Read-only count of rows in the 13 tables whose `user_id` has no herzie. The repointed keys are `NOT VALID` until those rows are dealt with; deciding what happens to them is the user's call, and the constraints are validated after.
+- Deploy order below.
+
+## Working locally, and keeping production out of it
+- Work only in `/Users/mathias/dev/herzies-multi-herzie`. `pnpm install` there.
+- `scripts/local.sh up`, then `scripts/local.sh desktop`. Never a bare `tauri dev`: with the env vars missing the app falls back to production URLs (`packages/desktop/src-tauri/src/api.rs:104-130`). The local app keeps its login in `~/.config/herzies-local`.
+- The Docker stack is one per machine, not per worktree: `project_id = "herzies"`, container `supabase_db_herzies`. After `scripts/local.sh reset` here, the local database has this branch's schema; reset again from another worktree before working there.
+- Migrations only through `supabase db reset --local` or `supabase migration up --local`.
+- **Not run while this is in development:** the Supabase MCP tools (`apply_migration`, `execute_sql`, `deploy_edge_function`, branch tools; they are the production path, `README.md` "Releasing"), `supabase link`, `supabase db push`, `supabase functions deploy`, `wrangler deploy`, a push to `main`, a `desktop-v*` tag.
+- No production dump. The backfill is tested on made-up data: reset to 00179 (`supabase db reset --local --version`, flag to be confirmed on CLI v2), create herzies with `scripts/local.sh herzie`, `kit` and `bot`, hand-make orphans by deleting a herzie row, then `supabase migration up --local` and check the result.
+
+## Deploy order (when the time comes)
+1. Migration 00180, then web and the edge functions, then migration 00181. Old builds keep working.
+2. Phase 2 and 4 migrations, web, edge functions.
+3. Desktop release with the screen.
+The Town server needs no deploy.
+
+## Verification
+- **Unit:** `unlockedSlots` (0, 9, 10, 10+9, 10+10, 20 alone, deleted herzies ignored); name match for delete.
+- **Integration** (`pnpm --filter @herzies/web test:integration` after `scripts/local.sh reset`), on herzies whose player id differs from the account id:
+  - the existing suites pass unchanged;
+  - create: slot gate, 3-per-week limit, taken name, two requests at once;
+  - switch: sync credits the new herzie, billing clock restarted, trades cancelled, refused on the Wilds;
+  - delete: wrong name, active herzie, name still reserved, hidden from boards and friend search; restore inside and outside 7 days; purge cascades and leaves no rows in the 13 tables;
+  - a song hunt claimed by one herzie is refused for its sibling; a store order lands on the herzie active at checkout;
+  - a slot stays open after the herzie that earned it is deleted and purged;
+  - a second herzie is created with `tutorial = false`;
+  - a GM's second herzie is a GM in chat and in the Town ticket;
+  - a streak alive at benching survives three benched days and extends on the first day back; a streak already broken at benching stays broken.
+- **Local end to end:** level a herzie to 10 with `scripts/local.sh herzie`, hatch a second from the screen and see that no tutorial starts, switch back and forth with music playing and with the Town open, delete with a wrong then a right name, restore, purge by back-dating `deleted_at`. Repeat the switch with a second app instance logged into the same account, and with the installed beta build pointed at local.
+
+## Rabbit holes
+- **Routes that need the account, not the player.** A wrong pick works for every first herzie and fails only for later ones. The test helper change in phase 1 is the guard.
+- **Paid goods on purge.** Emotes and bank expansions are fields on the herzie row and merge easily. Items need to know which unit was bought: check whether `item_units` records a store order; if not, move up to the purchased count of that item. The receiving bag can overflow.
+- **`listen_log`.** Planned as per herzie (repointed). If the website shows it as the person's history, it should stay per account instead.
+- **Old builds seeing a switch.** A shipped build has no reset routine. Check what it does when `sync` returns another herzie.
+- **The extra lookup on every request.** If it shows up in `sync` timings, fold it into `sync_context`.
+- **Orphan rows in production.** See phase 5.
+
+## No-gos
+- No shared wallet, shared bank or transfers between your own herzies.
+- No picker at login.
+- No renaming `user_id`, no re-key to `herzie_id`, no Town protocol change.
+- No bought slots, no fourth slot.
+- No renaming a herzie.
+- No account deletion.
+
+## Open questions
+1. Without the tutorial, a second herzie reaches its class through the Lil Prince as herzies did before the tutorial existed. Check that path still works for a fresh level-1 herzie.
