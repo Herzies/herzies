@@ -181,9 +181,9 @@ describe("LiveTempo", () => {
     const half = 60000 / 124 / 2;
     feed(env, tempo, groove(124, carriedOn(12_000, half), 60, 4, true), 1200);
     expect(tempo.offbeat).toBe(false);
-    expect(
-      phaseError(tempo.grid?.offsetMs ?? 0, 180 + half, 124),
-    ).toBeLessThan(20);
+    expect(phaseError(tempo.grid?.offsetMs ?? 0, 180 + half, 124)).toBeLessThan(
+      20,
+    );
   });
 });
 
@@ -379,7 +379,9 @@ for (const file of existsSync(RECORDED) ? readdirSync(RECORDED) : []) {
       from: mark.atMs / 1000,
       to: (marks[i + 1]?.atMs ?? seconds * 1000) / 1000,
     }))
-    .filter((part) => part.to - part.from > (part.first ? ON_WITHIN : PART_MIN));
+    .filter(
+      (part) => part.to - part.from > (part.first ? ON_WITHIN : PART_MIN),
+    );
   // Too short a recording to say anything by: none of it is judged.
   if (parts.length === 0) continue;
 

@@ -416,8 +416,7 @@ export class LiveTempo {
     const worth = Math.min(since, ESTIMATE_FRAMES);
     if (!this.grid) {
       return (
-        this.backHome(osf, endFrame, worth) ||
-        this.find(est, osf, from, worth)
+        this.backHome(osf, endFrame, worth) || this.find(est, osf, from, worth)
       );
     }
     if (sure) this.followTempo(sure, from, worth);
@@ -514,7 +513,8 @@ export class LiveTempo {
     worth: number,
   ): boolean {
     const home = this.home;
-    let est = whole && isSure(whole, osf.length, !home, home?.bpm) ? whole : null;
+    let est =
+      whole && isSure(whole, osf.length, !home, home?.bpm) ? whole : null;
     let at = from;
     if (!est && osf.length > TEMPO_FULL_FRAMES) {
       // No beat in all it's heard: one that's only just come in, then, in
@@ -614,11 +614,7 @@ export class LiveTempo {
    * (this one counting for `worth` frames) have held to it for
    * RELOCK_FRAMES.
    */
-  private followTempo(
-    est: TempoEstimate,
-    from: number,
-    worth: number,
-  ): void {
+  private followTempo(est: TempoEstimate, from: number, worth: number): void {
     const grid = this.grid as LiveGrid;
     const folded = foldOctave(grid.bpm, est.bpm);
     if (Math.abs(folded / grid.bpm - 1) <= SAME_TEMPO) {
@@ -699,12 +695,15 @@ export class LiveTempo {
       });
       if (!moved) this.heardMoved = null;
       else if (this.heardMoved === null) this.heardMoved = 0;
-      else if ((this.heardMoved += worth) >= BACK_FRAMES) {
-        this.grid = { bpm: moved.bpm, offsetMs: moved.offsetMs };
-        this.trust = 0;
-        this.unheard = 0;
-        this.heardMoved = null;
-        return true;
+      else {
+        this.heardMoved += worth;
+        if (this.heardMoved >= BACK_FRAMES) {
+          this.grid = { bpm: moved.bpm, offsetMs: moved.offsetMs };
+          this.trust = 0;
+          this.unheard = 0;
+          this.heardMoved = null;
+          return true;
+        }
       }
       if (this.inLastBar(osf, endFrame)) {
         this.unheard = Math.max(0, this.unheard - since);
@@ -734,7 +733,10 @@ export class LiveTempo {
     this.heardHome = null;
     this.heardMoved = null;
     if (!clear) return true;
-    this.usualOver = Math.min(USUAL_FRAMES, this.usualOver + Math.max(1, worth));
+    this.usualOver = Math.min(
+      USUAL_FRAMES,
+      this.usualOver + Math.max(1, worth),
+    );
     this.usual +=
       ((Math.max(on.strength, between.strength) - this.usual) *
         Math.max(1, worth)) /
