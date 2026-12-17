@@ -1,6 +1,7 @@
 import {
   BOBOKU_SCHEME_ID,
   GOLD_SCHEME_ID,
+  LIL_PRINCE_SCHEME_ID,
   MADAS_SCHEME_ID,
   MEDEA_SCHEME_ID,
   NAKATA_SCHEME_ID,
@@ -111,4 +112,17 @@ export const MADAS_EQUIPPED: Equipped = {
   head: "plutus-crown",
   face: "fyllings-monocle",
   color: MADAS_SCHEME_ID,
+};
+
+/** The Lil Prince's look: small (stage 2, the size a class is chosen
+ * at), golden hair over a pale green coat (LIL_PRINCE_RAMP), and one of
+ * nearly everything: a lute in one hand, a stick in the other and a cymbal
+ * on his back. (He carries them drawn: see lookOf's `armed`.) */
+export const LIL_PRINCE_SEED = "npc:lil-prince";
+export const LIL_PRINCE_STAGE = 2;
+export const LIL_PRINCE_EQUIPPED: Equipped = {
+  main_hand: "lute",
+  off_hand: "worn-stick",
+  back: "old-cymbal",
+  color: LIL_PRINCE_SCHEME_ID,
 };

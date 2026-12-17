@@ -20,6 +20,7 @@ export function NowPlayingBox({
   multipliers,
   tint,
   className,
+  glow = false,
 }: {
   nowPlaying: AppState["nowPlaying"];
   /** Active XP modifiers (null: logged out). */
@@ -27,9 +28,12 @@ export function NowPlayingBox({
   /** The card's background (and blur), matching the player card's. */
   tint: string;
   className?: string;
+  /** The tutorial is pointing at it: a ring inside the card (what's round
+   * it would cut one outside it off at the sides). */
+  glow?: boolean;
 }) {
   const ghostMode = useGhostMode();
-  const card = cn(CARD, tint);
+  const card = cn(CARD, tint, glow && "tutorial-glow-in");
 
   return (
     <div className={cn("relative flex h-16 shrink-0 flex-col", className)}>

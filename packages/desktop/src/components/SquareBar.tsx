@@ -228,18 +228,28 @@ export function HpBar({
 export function CrystalBar({
   fill,
   capacity,
+  staged,
+  glow = false,
   className,
 }: {
   /** Listened minutes since the last attune. */
   fill: number;
   capacity: number;
+  /** The fill to draw instead, 0 to 1: the tutorial's first fill-up, which
+   * takes seconds (lib/tutorial). */
+  staged?: number;
+  /** The tutorial is pointing at it. */
+  glow?: boolean;
   className?: string;
 }) {
-  const progress = capacity > 0 ? fill / capacity : 0;
+  const progress = staged ?? (capacity > 0 ? fill / capacity : 0);
   const over = progress >= 1;
-  const tip = over
-    ? `Resonance ${progress >= 1.25 ? "overcharged" : "full"}`
-    : `Resonance: ${Math.floor(fill / 60)}h ${Math.floor(fill % 60)}m of ${Math.round(capacity / 60)}h`;
+  const tip =
+    staged !== undefined
+      ? "Resonance: filling up"
+      : over
+        ? `Resonance ${progress >= 1.25 ? "overcharged" : "full"}`
+        : `Resonance: ${Math.floor(fill / 60)}h ${Math.floor(fill % 60)}m of ${Math.round(capacity / 60)}h`;
   return (
     <SquareBar
       label="◆"
@@ -248,8 +258,12 @@ export function CrystalBar({
       fill={over ? "bg-cyan animate-pulse" : "bg-cyan"}
       ariaLabel="Resonance"
       ariaMax={capacity}
-      ariaNow={Math.round(Math.min(fill, capacity))}
-      className={className}
+      ariaNow={Math.round(Math.min(1, progress) * capacity)}
+      className={cn(
+        className,
+        // The ring stands clear of the squares, taking no room of its own.
+        glow && "tutorial-glow -mx-1 -my-px rounded-sm px-1 py-px",
+      )}
     />
   );
 }

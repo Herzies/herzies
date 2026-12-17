@@ -16,9 +16,10 @@ import {
   useBeforePhysicsStep,
   useRapier,
 } from "@react-three/rapier";
-import { useEffect, useMemo, useRef } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { musicBeat } from "../../lib/musicBeat";
+import { getTutorial } from "../../lib/tutorial";
 import { HERZIE_STAGE_HEIGHT, STAGE_FLOOR_INSET } from "../HerzieWithSky";
 import type { Look } from "../TownScene";
 import {
@@ -41,9 +42,15 @@ import { applyDowned, youDown } from "./downed";
 import { fighterPace, poseFighter } from "./duel/fx";
 import { duel, duelHeld, duelRooted } from "./duel/store";
 import { emotePlayed, emoteRequest } from "./emotes";
-import { BUBBLE_Z, HeadBubble, useTagHeight } from "./HeadBubble";
+import {
+  BUBBLE_Z,
+  HeadBubble,
+  useBubbleInView,
+  useTagHeight,
+} from "./HeadBubble";
 import { keepAtHome } from "./HomeLayer";
 import { HomeShadow } from "./HomeShadow";
+import { HATCH, hatchPose, hatchShadow } from "./hatch";
 import { homeMode, useHomeMode } from "./homeMode";
 import type { TownInput } from "./input";
 import { groundY, type TownMap } from "./map";
@@ -82,11 +89,15 @@ const CAPSULE_AT: [number, number, number] = [
   0,
 ];
 const NO_ROTATION: [boolean, boolean, boolean] = [false, false, false];
+/** Where the guide's line hangs from the spirit it speaks from: just clear
+ * of its top (the spirit's own space, its middle at the origin). */
+const GUIDE_BUBBLE_AT: [number, number, number] = [0, 0.4, 0];
 /** How long it stands still, music playing, before it starts dancing (s):
  * a pause mid-walk isn't a dance. */
 const DANCE_AFTER = 0.4;
 /** How long the walk to a duel's mark takes (ms). */
 const GLIDE_MS = 400;
+const hatchScale = new THREE.Vector3();
 
 /**
  * The player's herzie: a kinematic body moved by Rapier's character
@@ -161,6 +172,7 @@ export function Player({
   respawn = 0,
   reach,
   bubble,
+  guide,
   deck = null,
   name,
   title,
@@ -172,6 +184,9 @@ export function Player({
   reach: number;
   /** What the player just said in chat, over their head. */
   bubble?: ChatBubble;
+  /** What the tutorial's guide is saying (lib/tutorial), over the spirit
+   * at their side. */
+  guide?: ChatBubble;
   look: Look;
   spawn: TownMap["spawn"];
   /** Bumped to put the player back at `spawn`. */
@@ -687,7 +702,11 @@ export function Player({
       !herzie.floorSit &&
       stillFor.current >= DANCE_AFTER;
     herzie.dancing = townLive.dancing;
-    herzie.musicBeat = musicBeat.current;
+    // The tutorial's fill-up is over in about the time a beat takes to be
+    // heard: it dances at its own pace meanwhile, rather than sway through
+    // its first song.
+    const heard = musicBeat.current;
+    herzie.musicBeat = heard === "none" && getTutorial().locked ? null : heard;
     // Space: hop, unless it's seated, knocked out or being carried through
     // a portal. The body jumps; the walk goes on under it, steered as ever.
     const raw = rt.input.current;
@@ -772,6 +791,19 @@ export function Player({
     const k = warp.door ? 0 : warpAmount();
     herzie.root.scale.setScalar(1 - 0.85 * k);
     herzie.root.rotation.y = k * k * Math.PI * 4;
+    // Hatching (town/hatch): not there until its hole lets go of it, then
+    // out of the hole's middle and down onto its feet, its own middle
+    // going from the one to where it stands.
+    const born = hatchPose(performance.now());
+    if (born) {
+      const across = born.scale * born.wide;
+      herzie.root.scale.multiply(
+        hatchScale.set(across, born.scale * born.tall, across),
+      );
+      const middle = herzie.centerHeight;
+      herzie.root.position.y +=
+        born.fall * (HATCH.height - middle) + middle * (1 - born.scale);
+    }
   });
 
   const wornTitle = titleName(title);
@@ -781,6 +813,11 @@ export function Player({
   const { home } = useHomeMode();
   const labelled = !aimed && !home;
   const [tagRef, tagHeight] = useTagHeight();
+  const spirit = guide ? herzie.companionNode : null;
+  const said = guide && !spirit ? guide : bubble;
+  // The spirit floats where it likes, out to the picture's side: what it
+  // says stays in it.
+  const guideHeld = useBubbleInView(spirit, GUIDE_BUBBLE_AT);
 
   // Aboard, what's drawn rides on the ship: kept where the body is, in the
   // deck's frame (the body is at the scene's origin, in the deck's own
@@ -800,16 +837,42 @@ export function Player({
       }}
     >
       <primitive object={herzie.root} />
-      <HomeShadow radius={Math.max(0.5, herzie.height * 0.42)} />
+      <HomeShadow
+        radius={Math.max(0.5, herzie.height * 0.42)}
+        strength={hatchShadow}
+      />
+      {/* What the guide says, over it: it rides on the spirit itself, so
+          it bobs and flies with it. Keyed on the spirit: a rebuilt herzie
+          (a hat put on) has a new one, and a portal stays in the node it
+          was first given. */}
+      {guide && spirit ? (
+        <Fragment key={spirit.uuid}>
+          {createPortal(
+            <Html position={GUIDE_BUBBLE_AT} zIndexRange={BUBBLE_Z}>
+              {/* Lifted by the name tag's height, as your own line is: a
+                  small herzie's name is level with its spirit's top. */}
+              <div
+                ref={guideHeld}
+                className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center"
+                style={{ paddingBottom: tagHeight }}
+              >
+                <HeadBubble key={guide.key} bubble={guide} />
+              </div>
+            </Html>,
+            spirit,
+          )}
+        </Fragment>
+      ) : null}
       {/* What you just said, over your name, on a layer over everyone's
-          names (BUBBLE_Z). */}
-      {bubble ? (
+          names (BUBBLE_Z). A guide with no spirit to speak from (the
+          model's drawn without one) says its line from here instead. */}
+      {said ? (
         <Html position={[0, herzie.height + 0.3, 0]} zIndexRange={BUBBLE_Z}>
           <div
             className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center"
             style={{ paddingBottom: tagHeight }}
           >
-            <HeadBubble key={bubble.key} bubble={bubble} />
+            <HeadBubble key={said.key} bubble={said} />
           </div>
         </Html>
       ) : null}

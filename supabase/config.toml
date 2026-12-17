@@ -456,6 +456,14 @@ verify_jwt = true
 import_map = "./functions/deno.json"
 entrypoint = "./functions/upgrade-crystal/index.ts"
 
+# The tutorial's steps (00178): fill the first resonance, skip, or (staff)
+# start over.
+[functions.tutorial]
+enabled = true
+verify_jwt = true
+import_map = "./functions/deno.json"
+entrypoint = "./functions/tutorial/index.ts"
+
 [analytics]
 enabled = true
 port = 54327

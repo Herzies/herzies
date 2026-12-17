@@ -30,6 +30,7 @@ import type {
   TownLook,
   TradeState,
   TradeUpdate,
+  TutorialAction,
   Vitals,
 } from "@herzies/shared";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
@@ -303,6 +304,8 @@ export const herzies = {
   login: () => invoke<void>("login"),
   cancelLogin: () => invoke<void>("cancel_login"),
   logout: () => invoke<void>("logout"),
+  /** The email of who's logged in; null with nobody logged in. */
+  getAccountEmail: () => invoke<string | null>("get_account_email"),
   registerHerzie: (name: string) => invoke<void>("register_herzie", { name }),
 
   /** `name` labels the activity line; the code is the fallback. */
@@ -547,6 +550,11 @@ export const herzies = {
    * next sync. */
   attuneCrystal: (attunes: number) =>
     invoke<AttuneCrystalReply>("attune_crystal", { attunes }),
+  /** A step of the tutorial (lib/tutorial.ts): "charge" fills the first
+   * resonance, "skip" leaves it, "restart" starts it over (dev builds). The
+   * Crystal it leaves arrives in the app's state too. */
+  tutorial: (action: TutorialAction) =>
+    invoke<{ crystal: CrystalState }>("tutorial", { action }),
   /** Spend shards to grow the Crystal a tier. */
   upgradeCrystal: () =>
     invoke<

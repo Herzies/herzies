@@ -46,6 +46,7 @@ import { useEscape } from "../lib/escapeStack";
 import { useLoadouts } from "../lib/loadoutState";
 import { notify } from "../lib/notices";
 import { overlayHerzieStage } from "../lib/overlayStage";
+import { useTutorial } from "../lib/tutorial";
 import { cn, formatAmount } from "../lib/utils";
 import { herzies } from "../tauri-bridge";
 import { BagTilePreview } from "./BagTilePreview";
@@ -555,6 +556,8 @@ function ItemGridCell({
 }) {
   const def = getItem(itemId);
   const qty = unitIds.length;
+  // The tutorial's pointing at it: the wearable just picked up.
+  const lit = useTutorial().item === itemId;
 
   return (
     // The condensed card: browsing the bag wants a glance, not the full art.
@@ -591,6 +594,7 @@ function ItemGridCell({
           !isLastCol && "border-r border-white/15",
           "border-b border-white/15",
           dragVisualClasses(isDragging, isDragOver),
+          lit && "tutorial-glow-in",
         )}
       >
         {/* While a card flies back onto this tile, its icon waits for the

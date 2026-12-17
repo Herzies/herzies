@@ -50,6 +50,18 @@ export function bagOpen(): boolean {
   return bagShown;
 }
 
+let idle = false;
+
+/** TownWorld says when the spirit at your side is only the tutorial's guide
+ * (lib/tutorial): it's drawn there, not worn, and fetches nothing. */
+export function setSpiritIdle(on: boolean): void {
+  idle = on;
+}
+
+export function spiritIdle(): boolean {
+  return idle;
+}
+
 /** Goes up every time the bank changes (a new `setLootRoom`). */
 export function roomVersion(): number {
   return version;

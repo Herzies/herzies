@@ -443,6 +443,12 @@ pub fn crystal_full(crystal: &serde_json::Value) -> bool {
         && crystal["fill"].as_f64().unwrap_or(0.0) >= capacity
 }
 
+/// A herzie old enough for a class (stage 2, which it reaches at level 10)
+/// that hasn't chosen one.
+pub fn needs_class(herzie: &Herzie) -> bool {
+    herzie.stage >= 2 && herzie.class.is_none()
+}
+
 /// The resonance filled up between two pictures of the Crystal: worth a
 /// notification. Only a change seen this session counts: with no picture
 /// before (just launched), a Crystal that's already full says nothing, so

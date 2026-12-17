@@ -15,6 +15,11 @@ import {
   type Sphere,
 } from "./creature-renderer.js";
 import { type Equipped, getItem } from "./items.js";
+import {
+  LIL_PRINCE_EQUIPPED,
+  LIL_PRINCE_SEED,
+  LIL_PRINCE_STAGE,
+} from "./npc-looks.js";
 import { WILDS_RECIPES } from "./wilds-loot.js";
 
 const USER = "held-test-user";
@@ -517,6 +522,74 @@ describe("held class equipment", () => {
       });
       // …but it reads as a different instrument.
       expect(wild.map((s) => s.color)).not.toEqual(base.map((s) => s.color));
+    }
+  });
+});
+
+describe("the Lil Prince's instruments", () => {
+  const { spheres } = buildCreatureModel(
+    LIL_PRINCE_SEED,
+    LIL_PRINCE_STAGE,
+    LIL_PRINCE_EQUIPPED,
+  );
+  // Carried as he carries them: drawn.
+  const offsets = creaturePoseOffsets(spheres, LIL_PRINCE_STAGE, {
+    idleFrame: 0,
+    walkPhase: 0,
+    walkWeight: 0,
+    drawPhase: 1,
+  });
+  const poses = heldPoses(spheres, offsets, 1);
+  const torso = spheres.find((s) => s.part === "head");
+  if (!torso) throw new Error("no torso");
+  const at = (s: Sphere) =>
+    poses[s.part]?.place(s.center) ??
+    s.center.map((v, k) => v + offsets[spheres.indexOf(s)][k]);
+  const middle = (prop: Sphere[]) =>
+    [0, 1, 2].map(
+      (k) => prop.reduce((sum, s) => sum + at(s)[k], 0) / prop.length,
+    );
+  const lute = spheres.filter((s) => s.part === MAIN_HELD);
+  const stick = spheres.filter((s) => s.part === OFF_HELD);
+  // Worn, not held: part of his torso (the head, at his size).
+  const cymbal = spheres.filter(
+    (s) => s.part === torso.part && s.finish === "metal",
+  );
+
+  it("draws all three", () => {
+    const colours = (prop: Sphere[]) => new Set(prop.map((s) => s.color));
+    const alone = (equipped: Equipped) =>
+      colours(
+        buildCreatureModel(USER, 3, equipped).spheres.filter(
+          (s) => s.part in HELD_ARM,
+        ),
+      );
+    expect(colours(lute)).toEqual(alone({ main_hand: "lute" }));
+    expect(colours(stick)).toEqual(alone({ main_hand: "worn-stick" }));
+    // The cymbal's disc and bell (its patina isn't metal).
+    expect(cymbal).toHaveLength(2);
+  });
+
+  it("holds the lute in one hand and the stick in the other", () => {
+    const side = (part: string) => {
+      const i = spheres.findIndex((s) => s.part === part);
+      return spheres[i].center[0] + offsets[i][0];
+    };
+    // Each out past its own arm's side of him, not across his middle.
+    expect(Math.sign(middle(lute)[0])).toBe(Math.sign(side(CAST_ARM)));
+    expect(Math.sign(middle(stick)[0])).toBe(Math.sign(side("arm-r")));
+    expect(Math.abs(middle(lute)[0])).toBeGreaterThan(torso.radius * 0.5);
+    expect(Math.abs(middle(stick)[0])).toBeGreaterThan(torso.radius * 0.5);
+    expect(middle(lute)[0] * middle(stick)[0]).toBeLessThan(0);
+  });
+
+  it("keeps the cymbal on his back, drawn or not", () => {
+    const head = spheres.indexOf(torso);
+    for (const s of cymbal) {
+      expect(s.held).toBeUndefined();
+      // Behind him (+z), clear of his surface, and going where he goes.
+      expect(s.center[2]).toBeGreaterThan(torso.center[2] + torso.radius);
+      expect(offsets[spheres.indexOf(s)]).toEqual(offsets[head]);
     }
   });
 });

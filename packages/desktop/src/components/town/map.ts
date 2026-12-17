@@ -321,6 +321,7 @@ export const SPOT_NAMES: Record<string, string> = {
   nakata: "Nakata",
   skipper: "Blåmann",
   madas: "Madas",
+  lil_prince: "The Lil Prince",
 };
 
 /** The centre of a cell, in world (x, z). */

@@ -1,9 +1,12 @@
 import {
   type ActiveMultiplier,
+  BOBOKU_KEY,
   type Equipped,
   type HerzieStats,
+  hasPickupSpiritEquipped,
   type ItemUnit,
   isTownMapId,
+  LIL_PRINCE_KEY,
   MADAS_KEY,
   TOWER_GUARD_KEY,
 } from "@herzies/shared";
@@ -22,6 +25,12 @@ import {
 import { beatRecorder } from "../lib/beatRecorder";
 import { type BeatStatus, musicBeat } from "../lib/musicBeat";
 import { startupMark } from "../lib/startup";
+import {
+  skipTutorial,
+  tutorialLine,
+  useTutorial,
+  withGuide,
+} from "../lib/tutorial";
 import { cn } from "../lib/utils";
 import type { AppState, ChatMessage } from "../tauri-bridge";
 import { NowPlayingBox } from "./NowPlayingBox";
@@ -37,18 +46,20 @@ import { type EventCard, formatIn, isDown } from "./TownScene";
 import { TownVitals } from "./TownVitals";
 import { useAboardNear } from "./town/airship/frames";
 import { SkyDockHud } from "./town/airship/SkyDockHud";
+import { useAttuning } from "./town/attune";
 import { BossHud, MusicBonus } from "./town/BossHud";
 import { BossResults } from "./town/BossResults";
 import { setCave } from "./town/cave";
 import { useChatBubbles } from "./town/chatBubbles";
 import { leaveCombat } from "./town/combat/Combat";
 import { bossFight, resetBossFight, useBossFight } from "./town/combat/fight";
-import { onLootLog } from "./town/combat/lootFeed";
+import { onLootLog, setSpiritIdle } from "./town/combat/lootFeed";
 import { useBossResultsShown } from "./town/combat/results";
 import { useCombat } from "./town/combat/state";
 import { DuelHud } from "./town/duel/DuelHud";
 import { drawn, useBpmShown, useFpsShown } from "./town/fps";
 import { Hotbar } from "./town/Hotbar";
+import { useHatch } from "./town/hatch";
 import { homeMode, markWorldSettled } from "./town/homeMode";
 import { useHotbarDrag } from "./town/hotbarDrop";
 import { Key } from "./town/Key";
@@ -108,7 +119,11 @@ export function TownWorld({
   profile,
   units = [],
   home = false,
+  unhatched = false,
 }: {
+  /** Nobody's hatched yet (town/hatch): `player` is a stand-in nobody
+   * sees, and nobody else is told it's here. */
+  unhatched?: boolean;
   /** At Home: the world's seen from in front of your herzie, faded away
    * round it (see town/homeMode); its labels go with it. */
   home?: boolean;
@@ -179,9 +194,19 @@ export function TownWorld({
   const fpsShown = useFpsShown();
   const bpmShown = useBpmShown();
   // Everyone else with the Town open, on the same island.
-  const net = useTownNet(!paused);
+  const net = useTownNet(!paused && !unhatched);
   useTownNetVersion(net);
   const bubbles = useChatBubbles(chatMessages, !paused);
+  // The tutorial: a spirit at your herzie's side talks you through it.
+  const tutorial = useTutorial();
+  // There (unseen) from its herzie's hatching on, until its hole lets it
+  // out (GuideEntrance): its shaders are compiled with the world's.
+  const hatch = useHatch();
+  const guided =
+    tutorial.step !== null ||
+    tutorial.arriving ||
+    (hatch.phase !== "none" && !hatch.preview);
+  const attuning = useAttuning();
   // The Town tab is mounted (hidden) for the app's whole life, so wait for
   // it to be opened before loading the 3D world and starting a WebGL
   // context — then keep them.
@@ -275,20 +300,46 @@ export function TownWorld({
     );
   }, [cards, island]);
 
+  const coachLine = tutorialLine(tutorial, {
+    home,
+    crystalHere: map.id === "home",
+    nearCrystal: bench === "attune",
+    attuning,
+    wearing:
+      tutorial.item !== null &&
+      Object.values(player.equipped ?? {}).includes(tutorial.item),
+    teacherHere: LIL_PRINCE_KEY in map.spots,
+    nearTeacher: near?.card.type === LIL_PRINCE_KEY,
+    shopHere: BOBOKU_KEY in map.spots,
+    nearShop: near?.card.type === BOBOKU_KEY,
+  });
+  const coach = useMemo(
+    () => (coachLine ? { key: coachLine, text: coachLine, coach: true } : null),
+    [coachLine],
+  );
+
   const equippedKey = JSON.stringify(player.equipped ?? null);
   // Ground accessories (the boombox) belong to the herzie's Home, not to a
   // herzie out walking: they're in its model, but only shown at Home (see
   // HerzieModel.setAccessories). Everyone else sees it as the town ticket
   // has it, without them.
+  // The guide is drawn at its side while it has something to say: only
+  // here, so nobody else sees it and nothing's worn.
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the look's content
   const look = useMemo(
     () => ({
       seed: player.seed,
       stage: player.stage,
-      equipped: player.equipped ?? undefined,
+      equipped: withGuide(player.equipped, guided) ?? undefined,
     }),
-    [player.seed, player.stage, equippedKey],
+    [player.seed, player.stage, equippedKey, guided],
   );
+  // ...and fetches nothing, unless there's a spirit worn under it that does.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the look's content
+  useEffect(() => {
+    setSpiritIdle(guided && !hasPickupSpiritEquipped(player.equipped));
+    return () => setSpiritIdle(false);
+  }, [guided, equippedKey]);
   // A new outfit: a fresh ticket carries it to everyone else (after a beat,
   // so the server has the change saved).
   // Stats too (stat points, an upgrade): the server rolls casts from them.
@@ -480,6 +531,7 @@ export function TownWorld({
               spots={spots}
               net={net}
               bubbles={bubbles}
+              coach={coach}
               player={look}
               playerName={profile?.name}
               playerTitle={profile?.title}
@@ -607,6 +659,8 @@ class TownBoundary extends Component<
       info.componentStack,
     );
     homeMode.setReady(false);
+    // No world to finish the tutorial in (nor to say its lines).
+    skipTutorial();
     // Nothing more to wait for: don't hold the loading screen.
     markWorldSettled();
   }

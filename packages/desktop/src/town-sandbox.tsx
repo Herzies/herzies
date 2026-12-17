@@ -297,6 +297,7 @@ const spots: TownSpot[] = [
   ["nakata", "Nakata"],
   ["skipper", "Blåmann"],
   ["madas", "Madas"],
+  ["lil_prince", "The Lil Prince"],
 ]
   // Only those the map has a spot for (the boss lives in its cave now).
   .filter(([type]) => SPOTS[type])

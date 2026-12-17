@@ -7,6 +7,10 @@
 #   scripts/local.sh desktop            the desktop app against them (quit the installed beta first)
 #   scripts/local.sh desktop-release    the same, as a release build (the production-only window handlers)
 #   scripts/local.sh herzie EMAIL LVL   set a local herzie's level (xp and stage to match)
+#   scripts/local.sh fresh EMAIL        a local herzie as it hatched, back in the tutorial: nothing
+#                                       owned, earned or learned (then log out and in, in the app)
+#   scripts/local.sh unhatch EMAIL      no herzie at all, to hatch one from the start: the login
+#                                       stays (then log out and in, in the app: not just a restart)
 #   scripts/local.sh boss [HP] [LOBBY]  open the cave's lobby now; the fight locks in LOBBY
 #                                       minutes (default 3) with HP per herzie (default 20000)
 #   scripts/local.sh tower [HOURS]      open the Tower (its portal in Town) for a few hours
@@ -149,6 +153,90 @@ returning h.name, h.level, h.stage, h.class,
 SQL
 }
 
+# A herzie as it hatched, to go through the tutorial again: its name, look,
+# friends and settings stay; what it owns, has earned and has learned goes,
+# and every other column is back to what a new row gets. Its copies go
+# first: the bag, the deck and its upgrades are drawn from them (00079).
+#
+# The app holds on to two things a sync can't take back (a class, and a
+# Crystal with more attunes than the server's), so log out and in again.
+cmd_fresh() {
+  local email="${1:?email}"
+  psql_local <<SQL
+do \$\$
+declare
+  u uuid := (select id from auth.users where email = '$email');
+  sets text;
+begin
+  if u is null then raise exception 'no local user %', '$email'; end if;
+  delete from public.market_listings where seller_id = u;
+  delete from public.loadout_items where user_id = u;
+  delete from public.item_units where user_id = u;
+  delete from public.pending_drops where user_id = u;
+  delete from public.wilds_drops where owner_id = u;
+  delete from public.herzie_skills where user_id = u;
+  delete from public.herzie_titles where user_id = u;
+  delete from public.user_quests where user_id = u;
+  delete from public.tower_daily where user_id = u;
+  delete from public.duel_stats where user_id = u;
+  delete from public.boss_participants where user_id = u;
+  delete from public.listen_log where user_id = u;
+  select string_agg(format('%I = %s', column_name,
+                           case when column_default is null then 'null' else 'default' end), ', ')
+    into sets
+    from information_schema.columns
+   where table_schema = 'public' and table_name = 'herzies'
+     and (column_default is not null or is_nullable = 'YES')
+     and column_name not in (
+       -- Who it is, and what's its player's rather than its own.
+       'id', 'user_id', 'name', 'friend_code', 'appearance', 'created_at',
+       'friend_codes', 'share_listening', 'gm',
+       -- Drawn from its copies, which are gone.
+       'inventory_v2', 'item_upgrades', 'equipped',
+       'tutorial');
+  execute format('update public.herzies set %s, tutorial = true where user_id = %L', sets, u);
+  -- The XP it just lost isn't a month's earnings (track_monthly_xp).
+  delete from public.herzie_xp_monthly where user_id = u;
+end
+\$\$;
+select h.name, h.level, h.stage, h.class, h.tutorial, h.crystal_attunes, h.currency,
+       (select count(*) from public.item_units x where x.user_id = h.user_id) as items
+  from public.herzies h join auth.users u on u.id = h.user_id where u.email = '$email';
+SQL
+}
+
+# No herzie at all, to hatch one from the start. The login stays, with what's
+# the player's rather than the herzie's (a Spotify link, orders, chat,
+# friend requests, trades). What hangs off the herzie's row goes with it (its
+# copies, skills, titles, duels, listings, guild); what it earned that's
+# kept by the login instead is cleared here.
+#
+# The app keeps the herzie it last had, and registers it again the next time
+# it logs in: log out in the app (which forgets it), then in again.
+cmd_unhatch() {
+  local email="${1:?email}"
+  psql_local <<SQL
+do \$\$
+declare
+  u uuid := (select id from auth.users where email = '$email');
+  t text;
+  gone text;
+begin
+  if u is null then raise exception 'no local user %', '$email'; end if;
+  foreach t in array array[
+    'user_quests', 'listen_log', 'spotify_play_log', 'herzie_xp_monthly',
+    'event_claims', 'hint_plays', 'boss_damage', 'merchant_purchases',
+    'tower_progress', 'tower_daily', 'tower_chests']
+  loop
+    execute format('delete from public.%I where user_id = %L', t, u);
+  end loop;
+  delete from public.herzies where user_id = u returning name into gone;
+  raise notice '%', coalesce('unhatched ' || gone, 'no herzie to unhatch');
+end
+\$\$;
+SQL
+}
+
 # A herzie ready for duels and loadouts: the level, a class (its skills come
 # with it, and an old class's go, 00176), the class's instrument in hand,
 # and two of each wearable slot (one worn) so loadout 2 has something to
@@ -257,6 +345,8 @@ case "${1:-}" in
   desktop) cmd_desktop ;;
   desktop-release) cmd_desktop_release ;;
   herzie) shift; cmd_herzie "$@" ;;
+  fresh) shift; cmd_fresh "$@" ;;
+  unhatch) shift; cmd_unhatch "$@" ;;
   kit) shift; cmd_kit "$@" ;;
   bot) shift; cmd_bot "$@" ;;
   boss) shift; cmd_boss "$@" ;;
@@ -264,5 +354,5 @@ case "${1:-}" in
   wilds) shift; cmd_wilds "$@" ;;
   wilds-bot) shift; cmd_wilds_bot "$@" ;;
   reset) cmd_reset ;;
-  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

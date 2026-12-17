@@ -657,6 +657,88 @@
   }
 }
 
+/* The tutorial (lib/tutorial.ts). What a step points at (what's playing,
+   the resonance bar, the World button) glows in and out: a ring in the
+   Crystal's cyan, always there, its halo breathing. */
+@keyframes tutorial-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(127, 232, 255, 0.4),
+      0 0 0 0 rgba(127, 232, 255, 0);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(127, 232, 255, 0.95),
+      0 0 14px 1px rgba(127, 232, 255, 0.5);
+  }
+}
+.tutorial-glow {
+  animation: tutorial-glow 1.4s ease-in-out infinite;
+}
+/* A tile in the bag, or the card of what's playing: what's round them
+   clips anything outside them, so the same ring and halo, inside. */
+@keyframes tutorial-glow-in {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 1px rgba(127, 232, 255, 0.4),
+      inset 0 0 0 0 rgba(127, 232, 255, 0);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px rgba(127, 232, 255, 0.95),
+      inset 0 0 12px 1px rgba(127, 232, 255, 0.5);
+  }
+}
+.tutorial-glow-in {
+  animation: tutorial-glow-in 1.4s ease-in-out infinite;
+}
+/* Its lines, over your herzie's head (HeadBubble): each pops up from the
+   bubble's tail. */
+@keyframes tutorial-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.9);
+  }
+}
+.tutorial-bubble {
+  transform-origin: 50% 100%;
+  animation: tutorial-bubble-in 220ms ease-out;
+}
+/* What it unlocks (the World button, then the whole nav) arrives. */
+@keyframes tutorial-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.tutorial-arrive {
+  animation: tutorial-arrive 320ms ease-out backwards;
+}
+/* Arriving and pointed at, both (the World button, the Bag's): one
+   `animation` would otherwise be the other's undoing. */
+.tutorial-arrive.tutorial-glow {
+  animation:
+    tutorial-arrive 320ms ease-out backwards,
+    tutorial-glow 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-glow {
+    animation: none;
+    box-shadow: 0 0 0 1px rgba(127, 232, 255, 0.95);
+  }
+  .tutorial-glow-in {
+    animation: none;
+    box-shadow: inset 0 0 0 1px rgba(127, 232, 255, 0.95);
+  }
+  .tutorial-bubble,
+  .tutorial-arrive,
+  .tutorial-arrive.tutorial-glow {
+    animation: none;
+  }
+}
+
 /* Titles (components/TitlesTab.tsx, TitleToast.tsx, TitleLabel.tsx). */
 /* A legendary or mythic title's name: a slow white glint across it, drawn
    from --title-colour (TitleLabel sets it). */

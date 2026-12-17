@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { useReportHomeStage } from "../hooks/useStageAlignment";
 import { notify } from "../lib/notices";
 import { announcePickup } from "../lib/pickups";
+import { useTutorial } from "../lib/tutorial";
 import { cn } from "../lib/utils";
 import { type AppState, herzies } from "../tauri-bridge";
 import { HERZIE_STAGE_HEIGHT } from "./HerzieWithSky";
@@ -66,7 +67,8 @@ export function HomeView({
    * `display: none` subtree for as long as the user is on another tab.
    */
   active?: boolean;
-  /** Open the viewer's own profile (same layout as other herzies'). */
+  /** Open the viewer's own profile (same layout as other herzies'); none
+   * (the tutorial): the name is just a name. */
   onOpenProfile?: () => void;
   /** Surfaces a line in the activity log (e.g. a refused pickup). */
   onActivity?: (message: string) => void;
@@ -83,6 +85,8 @@ export function HomeView({
   } = state;
   const capacity = bankCapacity(bankExpansions);
   const [collectingIds, setCollectingIds] = useState<Set<string>>(new Set());
+  // The tutorial's first step points at what's playing: nothing, yet.
+  const playGlow = useTutorial().step === "play";
 
   // Real drops have no ground position of their own (the server only tracks
   // id/itemId/droppedAt) — pick one client-side the first time a given drop
@@ -216,15 +220,19 @@ export function HomeView({
     >
       <div className="flex h-5 items-center">
         <span className="block min-w-0 truncate text-ui-lg font-bold text-cyan">
-          <Tooltip label="View your profile">
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              className="cursor-pointer font-bold text-cyan hover:underline"
-            >
-              {herzie.name}
-            </button>
-          </Tooltip>
+          {onOpenProfile ? (
+            <Tooltip label="View your profile">
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="cursor-pointer font-bold text-cyan hover:underline"
+              >
+                {herzie.name}
+              </button>
+            </Tooltip>
+          ) : (
+            herzie.name
+          )}
         </span>
       </div>
       {/* The level (and class) on its own line, so a long name has the
@@ -257,6 +265,7 @@ export function HomeView({
             nowPlaying={nowPlaying}
             multipliers={multipliers}
             tint={cn(PLAYER_CARD_HOME, "backdrop-blur-md")}
+            glow={playGlow}
           />
           {!isConnected && (
             <span className="text-[10px] text-red">
@@ -402,6 +411,7 @@ export function HomeView({
         multipliers={multipliers}
         tint="bg-white/[0.03]"
         className="pointer-events-auto z-10 mb-2"
+        glow={playGlow}
       />
     </div>
   );

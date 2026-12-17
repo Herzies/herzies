@@ -18,6 +18,7 @@ import {
   GOLD_RAMP,
   LATTE_RAMP,
   LIGHT,
+  LIL_PRINCE_RAMP,
   MADAS_RAMP,
   MEDEA_RAMP,
   NAKATA_RAMP,
@@ -3643,6 +3644,9 @@ export interface HeldSocket {
   /** Its length, from the hand out (a stick's tip), as it lies on the back:
    * what a swing lines up with the arm (see HeldSwing). */
   long: V3;
+  /** The way its face looks as it lies there, square to `long`: with it,
+   * how the prop stands when it's put on display (gl/gearDisplay). */
+  face: V3;
   /** It hangs on a thread, the `index`th weight of `rig`, and swings (see
    * thread-physics.ts). */
   thread?: { rig: ThreadRig; index: number };
@@ -3833,10 +3837,8 @@ function slung(
   back: Lie,
   handle: V3 = back.at,
 ): Sphere[] {
-  const toHand = quatMul(
-    frameQuat(held.long, held.face),
-    quatConj(frameQuat(back.long, back.face)),
-  );
+  const lying = frameQuat(back.long, back.face);
+  const toHand = quatMul(frameQuat(held.long, held.face), quatConj(lying));
   const toBack = quatConj(toHand);
   const place = (p: V3) => add(back.at, quatRotate(toBack, sub(p, held.at)));
   const socket: HeldSocket = {
@@ -3845,6 +3847,7 @@ function slung(
     handle,
     toHand,
     long: quatRotate(toBack, held.long),
+    face: quatRotate(lying, [0, 1, 0]),
   };
   return inHand.map((s) => ({
     ...s,
@@ -4247,6 +4250,18 @@ function buildHeldSpheres(spheres: Sphere[], equipped: Equipped): Sphere[] {
     if (build && hand) {
       const prop = build(spheres, part, hand);
       out.push(...(hand.over > 0 ? liftOverCloak(prop, hand) : prop));
+    }
+  }
+  // Class gear in the back slot stays on the back, whatever the hands draw
+  // (the Lil Prince's cymbal; a player's back only takes cloaks and
+  // wings): it lies where the off hand would sling it, and is part of the
+  // torso, as anything worn is.
+  const worn = equipped.back && HELD_ITEM_BUILDERS[equipped.back];
+  const hand = worn ? handOf(spheres, HELD_ARM[OFF_HELD]) : null;
+  if (worn && hand) {
+    const torso = buildRig(spheres).body ? "body" : "head";
+    for (const { held: _socket, ...s } of worn(spheres, torso, hand)) {
+      out.push(s);
     }
   }
   return out;
@@ -4982,6 +4997,9 @@ export const NAKATA_SCHEME_ID = "npc-nakata";
 /** Colour-scheme key for Madas's gold, creeping up him from the feet, the
  * same arrangement again. */
 export const MADAS_SCHEME_ID = "npc-madas";
+/** Colour-scheme key for the Lil Prince's golden hair and green coat, the
+ * same arrangement again. */
+export const LIL_PRINCE_SCHEME_ID = "npc-lil-prince";
 
 const COLOR_SCHEMES: Record<string, readonly string[]> = {
   prism: RAINBOW_RAMP,
@@ -5008,6 +5026,7 @@ const COLOR_SCHEMES: Record<string, readonly string[]> = {
   [PIP_SCHEME_ID]: PIP_RAMP,
   [NAKATA_SCHEME_ID]: NAKATA_RAMP,
   [MADAS_SCHEME_ID]: MADAS_RAMP,
+  [LIL_PRINCE_SCHEME_ID]: LIL_PRINCE_RAMP,
 };
 
 /** Skins that fill the body with water: see-through, as the translucent

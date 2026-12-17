@@ -23,12 +23,22 @@ export type View =
 /** The windows the Menu button's tray opens, each with its shortcut. */
 type MenuItem = {
   id: View;
-  disabled?: boolean;
   label: string;
   /** Shown as "[key]" to the label's left. */
   key: string;
   colour?: "yellow";
 };
+
+/** A nav button: each its own small frosted button, the header row's 20px.
+ * The blur is on the button itself: it has no fixed-position children for
+ * it to trap. */
+export const tabButton = (active: boolean) =>
+  cn(
+    "flex h-5 cursor-pointer items-center overflow-visible rounded-lg border px-2.5 text-[10px] backdrop-blur-md transition-colors",
+    active
+      ? "border-cyan/40 bg-black/55 font-bold text-cyan"
+      : "border-white/12 bg-black/40 text-text hover:bg-black/55 hover:text-cyan/80",
+  );
 
 /** A card landed on Deck or Bag while that window was shut (InventoryView's
  * onTabLanded): `n` counts landings, so each one bumps again. */
@@ -49,7 +59,6 @@ export function TabBar({
   landing = null,
   windowSize = null,
   fullscreen = null,
-  compact = false,
 }: {
   /** The open window, else the screen under it (Home, the Town). */
   view: View;
@@ -79,27 +88,12 @@ export function TabBar({
   /** Real OS full screen, in the app: at the menu's foot, over the window
    * size (main.tsx drops that while it's on). */
   fullscreen?: { on: boolean; onToggle: () => void } | null;
-  /** The big window: Events and Menu only, at the right; Home/World is the
-   * menu's first item. */
-  compact?: boolean;
 }) {
   const menuButton = useRef<HTMLButtonElement>(null);
   const windowOpen = view !== "home" && view !== "events";
 
   const onHome = base === "home";
   const items: MenuItem[] = [
-    ...(compact
-      ? [
-          onHome
-            ? { id: "events" as const, label: "World", key: "t" }
-            : {
-                id: "home" as const,
-                label: "Home",
-                key: "h",
-                disabled: homeBlocked,
-              },
-        ]
-      : []),
     { id: "profile", label: "Profile", key: "o" },
     { id: "deck", label: "Deck", key: "i" },
     { id: "bag", label: "Bag", key: "b" },
@@ -125,29 +119,19 @@ export function TabBar({
     onAnimationEnd: () => setBumping(null),
   });
 
-  const buttonClass = (active: boolean) =>
-    cn(
-      // Each its own small frosted button, the header row's 20px. The blur
-      // is on the button itself: it has no fixed-position children for it
-      // to trap.
-      "flex h-5 cursor-pointer items-center overflow-visible rounded-lg border px-2.5 text-[10px] backdrop-blur-md transition-colors",
-      active
-        ? "border-cyan/40 bg-black/55 font-bold text-cyan"
-        : "border-white/12 bg-black/40 text-text hover:bg-black/55 hover:text-cyan/80",
-    );
-
   return (
     // Under the chat, on Home and in the Town alike (main.tsx places it):
-    // the Home/World toggle and Events at the left, Menu at the right.
+    // the Home/World toggle and Events at the left, Menu at the right. In
+    // the big window the three sit together (its bar is only as wide as
+    // they are).
     <div className="flex items-center gap-1.5">
-      {/* One button for the two screens: it names the one you're not on.
-          In the big window it's in the menu instead. */}
-      {compact ? null : onHome ? (
+      {/* One button for the two screens: it names the one you're not on. */}
+      {onHome ? (
         <button
           type="button"
           onClick={() => setView("events")}
           title="Go to the World — the Town and who's visiting. Shortcut [t]"
-          className={buttonClass(false)}
+          className={tabButton(false)}
         >
           World
         </button>
@@ -162,7 +146,7 @@ export function TabBar({
               : "Go Home — your herzie. Shortcut [h]"
           }
           className={cn(
-            buttonClass(false),
+            tabButton(false),
             homeBlocked &&
               "cursor-default opacity-45 hover:bg-black/40 hover:text-text",
           )}
@@ -174,11 +158,7 @@ export function TabBar({
         type="button"
         onClick={onEvents}
         title="Events — what's on now and coming up this week"
-        className={cn(
-          "relative",
-          compact && "ml-auto",
-          buttonClass(eventsOpen),
-        )}
+        className={cn("relative", tabButton(eventsOpen))}
       >
         {/* On the button's edges (the button positions it). */}
         {eventsRunning > 0 && <TabStarAccent />}
@@ -197,10 +177,7 @@ export function TabBar({
         onClick={() => setMenuOpen(!menuOpen)}
         title="Menu — your deck, bag, profile and more. Shortcut [m]"
         aria-expanded={menuOpen}
-        className={cn(
-          !compact && "ml-auto",
-          buttonClass(menuOpen || windowOpen),
-        )}
+        className={cn("ml-auto", tabButton(menuOpen || windowOpen))}
       >
         <span className="relative">
           <span
@@ -228,12 +205,6 @@ export function TabBar({
               <button
                 key={item.id}
                 type="button"
-                disabled={item.disabled}
-                title={
-                  item.disabled
-                    ? "No Home here — head back out first"
-                    : undefined
-                }
                 onClick={() => {
                   setMenuOpen(false);
                   setView(item.id);
@@ -241,8 +212,6 @@ export function TabBar({
                 className={cn(
                   "flex w-full cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-2 py-1 text-left text-ui hover:bg-white/8",
                   item.colour === "yellow" ? "text-yellow" : "text-text",
-                  item.disabled &&
-                    "cursor-default opacity-45 hover:bg-transparent",
                   active && "bg-white/10 font-bold",
                   active && item.colour !== "yellow" && "text-cyan",
                 )}

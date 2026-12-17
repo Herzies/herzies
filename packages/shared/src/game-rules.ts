@@ -40,5 +40,7 @@ export * from "./items.js";
 export * from "./leveling.js";
 export * from "./skills.js";
 export * from "./stats.js";
+// The tutorial: a new herzie's first, sped-up trip round the Crystal.
+export * from "./tutorial.js";
 // Core domain types (Herzie, Stage, drops, events, friend/trade requests).
 export * from "./types.js";

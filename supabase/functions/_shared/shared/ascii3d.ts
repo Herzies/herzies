@@ -278,6 +278,20 @@ export const MADAS_RAMP = [
 ] as const;
 
 /**
+ * The Lil Prince, who's been round the universe and lets herzies pick a
+ * class. No item grants it: golden hair at the crown over a pale green coat
+ * that deepens toward his feet.
+ */
+export const LIL_PRINCE_RAMP = [
+  "#F6D258",
+  "#EDC240",
+  "#D2E6B8",
+  "#BCDAA8",
+  "#A4CC98",
+  "#86B588",
+] as const;
+
+/**
  * Boss ramp — the only ramp that is not built around a CREATURE_PALETTE hue,
  * because a boss is deliberately not a colour a herzie could hatch with.
  *

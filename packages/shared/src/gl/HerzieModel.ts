@@ -46,6 +46,7 @@ import {
   DANCE_LOOP_FRAMES,
   danceHopLift,
   dangledAxis,
+  type HaloProp,
   HELD_ARM,
   HUSH,
   hasDangleEquipped,
@@ -54,7 +55,6 @@ import {
   hasWaterSkin,
   heldPoses,
   heldSwing,
-  type HaloProp,
   hushBody,
   LAY_ANGLE,
   MIC_DROP_RELEASE,
@@ -2057,6 +2057,50 @@ export class HerzieModel {
     return parent ? parent.localToWorld(out) : out;
   }
 
+  /**
+   * Puts its class gear on display: nothing else of it is drawn, and `root`
+   * is turned and moved so the gear stands about its parent's origin, its
+   * length up (+y) and its face to the front (+z). `box` is set to what the
+   * gear takes up there. False (and nothing done) with no gear. For a model
+   * made only for that: called before `root` is put anywhere, and it isn't
+   * update()d again.
+   */
+  displayGear(box: THREE.Box3): boolean {
+    const at = Object.values(this.heldMeshes).flat();
+    const socket = at.length > 0 ? this.model.spheres[at[0]].held : undefined;
+    if (!socket) return false;
+    // Posed as it rests: slung on the back.
+    this.root.position.set(0, 0, 0);
+    this.root.quaternion.identity();
+    this.update(0, 0);
+    this.root.updateMatrixWorld(true);
+    const gear = new Set(at.map((i) => this.meshes[i]));
+    this.root.traverse((o) => {
+      const drawn = o as THREE.Mesh & THREE.Points & THREE.Line;
+      if (drawn.isMesh || drawn.isPoints || drawn.isLine)
+        o.visible = gear.has(drawn);
+    });
+    const inRoot = new THREE.Matrix4()
+      .copy(this.root.matrixWorld)
+      .invert()
+      .multiply(this.creature.matrixWorld);
+    const up = new THREE.Vector3(...socket.long).transformDirection(inRoot);
+    const front = new THREE.Vector3(...socket.face).transformDirection(inRoot);
+    front.addScaledVector(up, -front.dot(up)).normalize();
+    const turn = new THREE.Matrix4()
+      .makeBasis(new THREE.Vector3().crossVectors(up, front), up, front)
+      .transpose();
+    this.root.quaternion.setFromRotationMatrix(turn);
+    this.root.updateMatrixWorld(true);
+    box.makeEmpty();
+    for (const mesh of gear) box.expandByObject(mesh);
+    // About the middle of what it takes up.
+    const middle = box.getCenter(new THREE.Vector3());
+    this.root.position.sub(middle);
+    box.translate(middle.negate());
+    return true;
+  }
+
   /** Advances the animation and poses the parts. Call every frame. */
   update(dt: number, speed: number): void {
     // A frame after a long stall (hidden page, wake) must not simulate the
@@ -2731,6 +2775,12 @@ export class HerzieModel {
   get companionKind(): "flyer" | "walker" | null {
     if (this.walker && !this.walker.pinned) return "walker";
     return this.follower ? "flyer" : null;
+  }
+
+  /** Its floating companion's own node (the companion's core at its
+   * origin), to hang something over it; null with none, or one on foot. */
+  get companionNode(): THREE.Object3D | null {
+    return this.follower?.group ?? null;
   }
 
   /** On foot, sent to fetch: whether it has pounced on it yet. */

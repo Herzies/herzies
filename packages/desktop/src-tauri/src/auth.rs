@@ -206,6 +206,28 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+/// A JWT's claims (its payload), as it gives them: nothing's verified here,
+/// the server is who checks a token.
+fn jwt_claims(token: &str) -> Option<serde_json::Value> {
+    use base64::Engine;
+    let payload = token.split('.').nth(1)?;
+    // JWT uses base64url (no padding)
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload))
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The email a session's access token is for; None when it names none.
+pub fn session_email(access_token: &str) -> Option<String> {
+    jwt_claims(access_token)?
+        .get("email")?
+        .as_str()
+        .filter(|email| !email.is_empty())
+        .map(str::to_string)
+}
+
 async fn finish_login(app: &AppHandle, body: &str) -> Result<(), LoginError> {
     // Parse URL-encoded body
     let params: std::collections::HashMap<String, String> =
@@ -223,30 +245,11 @@ async fn finish_login(app: &AppHandle, body: &str) -> Result<(), LoginError> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(3600);
 
-    // Decode JWT to get userId
-    let parts: Vec<&str> = access_token.split('.').collect();
-    if parts.len() < 2 {
-        return Err(LoginError::InvalidCallback);
-    }
-
-    use base64::Engine;
-    let user_id = {
-        // JWT uses base64url (no padding)
-        let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(parts[1])
-            .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(parts[1]));
-        match decoded {
-            Ok(bytes) => {
-                let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-                payload["sub"].as_str().unwrap_or_default().to_string()
-            }
-            Err(_) => return Err(LoginError::InvalidCallback),
-        }
-    };
-
-    if user_id.is_empty() {
-        return Err(LoginError::InvalidCallback);
-    }
+    // Who the token is for.
+    let user_id = jwt_claims(&access_token)
+        .and_then(|claims| claims["sub"].as_str().map(str::to_string))
+        .filter(|id| !id.is_empty())
+        .ok_or(LoginError::InvalidCallback)?;
 
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -351,6 +354,25 @@ mod tests {
             state
         ));
         assert!(!carries_state("access_token=a.b.c&state=", state));
+    }
+
+    /// A token with these claims, laid out as the server's are (unsigned).
+    fn token(claims: &str) -> String {
+        use base64::Engine;
+        let part = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
+        format!("{}.{}.sig", part(r#"{"alg":"HS256"}"#), part(claims))
+    }
+
+    #[test]
+    fn reads_the_email_a_token_is_for() {
+        assert_eq!(
+            session_email(&token(r#"{"sub":"u1","email":"dev@herzies.local"}"#)).as_deref(),
+            Some("dev@herzies.local")
+        );
+        // None named (a phone login), or not a token at all.
+        assert_eq!(session_email(&token(r#"{"sub":"u1","email":""}"#)), None);
+        assert_eq!(session_email(&token(r#"{"sub":"u1"}"#)), None);
+        assert_eq!(session_email("not-a-token"), None);
     }
 
     #[tokio::test]

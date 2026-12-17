@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CRYSTAL_REACH } from "./Crystal";
 import {
   BRIDGE_CLEARANCE,
   bridgeAxis,
@@ -23,6 +24,8 @@ import {
 } from "./map";
 import { checkLinks, TOWN_MAPS_LOCAL } from "./maps";
 import homeMap from "./maps/home.json";
+import { ROAMERS, standable } from "./roam";
+import { TALK_RANGE } from "./runtime";
 
 const MID = MAP_SIZE / 2;
 
@@ -293,5 +296,38 @@ describe("the Crystal", () => {
     const map = parseMap(homeMap);
     const count = map.objects.join("").split("Q").length - 1;
     expect(count).toBe(1);
+  });
+});
+
+describe("the Lil Prince", () => {
+  const map = parseMap(homeMap);
+  const [x, z] = map.spots.lil_prince;
+  const far = ([px, pz]: readonly number[]) => Math.hypot(px - x, pz - z);
+
+  // Talking wins over the Crystal: were its reach to overlap his talk
+  // range, E by the Crystal would open him instead.
+  it("stands clear of the Crystal", () => {
+    const row = map.objects.findIndex((r) => r.includes("Q"));
+    const crystal = cellCenter(map, map.objects[row].indexOf("Q"), row);
+    expect(far(crystal)).toBeGreaterThan(TALK_RANGE + CRYSTAL_REACH);
+  });
+
+  it("stands on open ground, with room round him", () => {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        expect(standable(map, x + dx, z + dz)).toBe(true);
+      }
+    }
+    // Nobody arrives in Town on top of him, and nobody else stands (or,
+    // Pip, wanders) within talking distance of him.
+    expect(far(map.spawn.at)).toBeGreaterThan(TALK_RANGE - 1);
+    for (const [kind, at] of Object.entries(map.spots)) {
+      if (kind === "lil_prince") continue;
+      const roams = ROAMERS[kind]?.radius ?? 0;
+      expect(far(at), kind).toBeGreaterThan(TALK_RANGE + 1 + roams);
+    }
+    for (const at of map.spare) {
+      expect(far(at)).toBeGreaterThan(TALK_RANGE + 1);
+    }
   });
 });

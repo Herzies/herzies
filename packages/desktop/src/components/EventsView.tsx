@@ -16,6 +16,8 @@ import {
   RARITY_COLORS as ITEM_RARITY_COLORS,
   ItemTypeIcon,
   isVisitorType,
+  LIL_PRINCE_KEY,
+  LIL_PRINCE_NAME,
   MADAS_KEY,
   MADAS_NAME,
   MARKET_KEY,
@@ -26,6 +28,7 @@ import {
   MERCHANT_NAME,
   NAKATA_KEY,
   NAKATA_NAME,
+  needsClassChoice,
   PIP_KEY,
   PIP_NAME,
   SKIPPER_KEY,
@@ -46,6 +49,7 @@ import { useEscape } from "../lib/escapeStack";
 import { HerzieStageContext, visitorHerzieStage } from "../lib/overlayStage";
 import { useQuestBoard } from "../lib/quests";
 import { startupMark } from "../lib/startup";
+import { useTutorial } from "../lib/tutorial";
 import { cn } from "../lib/utils";
 import {
   type AppState,
@@ -65,6 +69,7 @@ import ItemInspectOverlay, {
   INSPECT_ORIGIN_ATTR,
   inspectOrigin,
 } from "./ItemInspectOverlay";
+import { LilPrincePanel } from "./LilPrincePanel";
 import { List } from "./List";
 import { LoadingSplash } from "./LoadingSplash";
 import { MadasPanel } from "./MadasPanel";
@@ -309,11 +314,13 @@ const DEBUG_TREAT_TRADER: GameEvent = {
 const LIMITED_TYPES = ["treat_trader"];
 
 /** Who only talks (their name, themselves and what they say, nothing
- * else): their panel in the big window is only as tall as that. */
+ * else but the Lil Prince's one button): their panel in the big window
+ * is only as tall as that. */
 const TALK_ONLY = new Set<string>([
   NAKATA_KEY,
   MADAS_KEY,
   SKIPPER_KEY,
+  LIL_PRINCE_KEY,
   HUNT_CRYSTAL_KEY,
 ]);
 
@@ -348,6 +355,7 @@ function EventsViewImpl({
   units = [],
   currency = 0,
   onLog,
+  onChooseClass,
   rootKey = 0,
   openRequest = null,
   onSelectedChange,
@@ -386,6 +394,8 @@ function EventsViewImpl({
   playerStatPoints?: StatPoints;
   /** Its class (the Crafting Station makes only its instruments). */
   playerClass?: HerzieClass | null;
+  /** Opens the class picker: the Lil Prince's "Choose your class". */
+  onChooseClass: () => void;
   /** Name, level and progress to the next level, shown top left in the Town. */
   playerProfile?: {
     friendCode?: string;
@@ -721,6 +731,12 @@ function EventsViewImpl({
     (q) => q.giver === PIP_KEY && q.status === "complete",
   );
 
+  // Boboku's "!" is up while the tutorial's guide is sending you to him
+  // (lib/tutorial: a class picked, nothing to play it on yet), and gone as
+  // you talk to him, bought from or not.
+  const tutorial = useTutorial();
+  const bobokuNotice = tutorial.step === "instrument" && !tutorial.shopping;
+
   // Plutus's board: your listings, and what's waiting there (his "!").
   // Fetched with the Town, every few minutes while it's up, and whenever his
   // panel opens or closes.
@@ -746,6 +762,14 @@ function EventsViewImpl({
 
   /** Someone who only talks: their panel's only as tall as what's in it. */
   const talkOnly = selected !== null && TALK_ONLY.has(selected);
+  /** The player's herzie, as the Lil Prince sees it: what he says, and
+   * whether he has a class to offer. */
+  const herzie = {
+    name: playerProfile?.name ?? "friend",
+    level: playerProfile?.level ?? 1,
+    stage: playerStage ?? 1,
+    class: playerClass,
+  };
   /** A visitor opened from the board: Back (not the panel's x) takes you
    * back to it, in either window. */
   const returning = returnTo !== null && selected !== returnTo;
@@ -906,6 +930,7 @@ function EventsViewImpl({
       at: null,
       openKey: BOBOKU_KEY,
       detail: "Sells the basic instruments",
+      notice: bobokuNotice,
     });
     // So is Medea.
     cards.push({
@@ -984,6 +1009,18 @@ function EventsViewImpl({
       openKey: MADAS_KEY,
       detail: "Gone funny over gold",
     });
+    // And the Lil Prince, on the plaza, who herzies pick their class
+    // with: his "!" is up while there's one to pick.
+    cards.push({
+      type: LIL_PRINCE_KEY,
+      title: LIL_PRINCE_NAME,
+      description: null,
+      status: "live",
+      at: null,
+      openKey: LIL_PRINCE_KEY,
+      detail: "Has heard every instrument",
+      notice: needsClassChoice(herzie),
+    });
     // Nearest in time first: what's on now, then what starts soonest, then
     // types with nothing on the calendar.
     const when = (c: EventCard) =>
@@ -1018,6 +1055,7 @@ function EventsViewImpl({
           stage: playerStage ?? 1,
           equipped,
         }}
+        unhatched={playerSeed === undefined}
         profile={playerProfile}
         units={units}
         // Stat points on top: practice damage reads the full Sonic Power.
@@ -1186,6 +1224,27 @@ function EventsViewImpl({
           backButton={back}
         >
           <SkipperPanel paused={!active || !visible} />
+        </ScreenView>
+      );
+    }
+
+    if (selected === LIL_PRINCE_KEY) {
+      return (
+        <ScreenView
+          closable={screenClosable}
+          ownName
+          title={LIL_PRINCE_NAME}
+          colour="cyan"
+          childrenClassName="flex min-h-0 flex-col"
+          backButton={back}
+        >
+          <LilPrincePanel
+            // A class just chosen: he starts over, with a word about it.
+            key={herzie.class ?? ""}
+            herzie={herzie}
+            onChooseClass={onChooseClass}
+            paused={!active || !visible}
+          />
         </ScreenView>
       );
     }

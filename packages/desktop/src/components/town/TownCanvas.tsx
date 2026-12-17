@@ -45,7 +45,7 @@ import { CameraRig } from "./CameraRig";
 import { CaveTimer } from "./CaveTimer";
 import { type CrystalSpot, crystalNear, crystalsOf } from "./Crystal";
 import { tryEnterCave } from "./cave";
-import type { ChatBubbles } from "./chatBubbles";
+import type { ChatBubble, ChatBubbles } from "./chatBubbles";
 import { Boss } from "./combat/Boss";
 import { Combat, leaveCombat } from "./combat/Combat";
 import { CombatOverlay } from "./combat/DamageNumbers";
@@ -61,7 +61,10 @@ import { youDown } from "./downed";
 import { DuelScene } from "./duel/DuelScene";
 import { closePlayerMenu, duel } from "./duel/store";
 import { drawn } from "./fps";
+import { GuideEntrance } from "./GuideEntrance";
+import { GuideExit } from "./GuideExit";
 import { isMouth, usePortalOpen } from "./gates";
+import { HatchHole } from "./HatchHole";
 import { HomeDrops } from "./HomeDrops";
 import { HomeLayer } from "./HomeLayer";
 import { useHomeMode } from "./homeMode";
@@ -198,6 +201,9 @@ export type TownCanvasProps = {
   ao?: boolean;
   /** Chat lines over herzies' heads, by friend code. */
   bubbles?: ChatBubbles;
+  /** What the guide at your herzie's side says: the tutorial talking you
+   * through (lib/tutorial). */
+  coach?: ChatBubble | null;
   /** The multiplayer Town: draws everyone else on it. */
   net?: TownConnection | null;
   /** Called once the world has drawn its first frame. */
@@ -383,11 +389,15 @@ export default function TownCanvas(props: TownCanvasProps) {
               reach={worldRadius(map)}
               respawn={props.respawn}
               bubble={props.bubbles?.get(props.player.seed)}
+              guide={props.coach ?? undefined}
               name={props.playerName}
               title={props.playerTitle}
               deck={aboard}
               moveSpeed={props.stats?.moveSpeed}
             />
+            <HatchHole seed={props.player.seed} />
+            <GuideEntrance />
+            <GuideExit />
             {aboard === null &&
               spots.map((s) => (
                 <VisitorBody

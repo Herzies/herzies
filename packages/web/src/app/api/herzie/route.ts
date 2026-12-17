@@ -68,6 +68,8 @@ export async function POST(request: Request) {
       name,
       appearance,
       friend_code: friendCode,
+      // A new herzie starts in the tutorial (00178).
+      tutorial: true,
     })
     .select("*")
     .single();

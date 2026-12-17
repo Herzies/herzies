@@ -185,6 +185,13 @@ fn logout(app: AppHandle, state: tauri::State<SharedState>) {
     let _ = app.emit("state-update", &app_state);
 }
 
+/// The email of who's logged in, as their session's token has it; None with
+/// nobody logged in.
+#[tauri::command]
+fn get_account_email() -> Option<String> {
+    auth::session_email(&storage::load_session()?.access_token)
+}
+
 #[tauri::command]
 async fn register_herzie(
     name: String,
@@ -232,6 +239,9 @@ async fn register_herzie(
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let client = api::http();
+                    // A sync at once, not at the loop's next turn: it carries
+                    // the Crystal, which says the new herzie's in the tutorial.
+                    let _ = sync_tick(&app_clone, &client).await;
                     refresh_app_cache(&app_clone, &client, true).await;
                 });
                 return Ok(());
@@ -1107,6 +1117,31 @@ async fn upgrade_crystal(
 ) -> Result<serde_json::Value, String> {
     let client = api::http();
     let data = api::api_upgrade_crystal(&client).await?;
+    let changed = {
+        let mut s = state.lock().unwrap();
+        let changed = s.accept_crystal(&data["crystal"]);
+        if changed {
+            s.crystal_epoch = s.crystal_epoch.wrapping_add(1);
+        }
+        changed
+    };
+    if changed {
+        emit_state_update(&app);
+    }
+    Ok(data)
+}
+
+/// A step of the tutorial: "charge" fills the first resonance, "skip" leaves
+/// the tutorial, "restart" (dev builds, staff accounts) starts it over. Each
+/// changes the Crystal, which the answer carries.
+#[tauri::command]
+async fn tutorial(
+    action: String,
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<serde_json::Value, String> {
+    let client = api::http();
+    let data = api::api_tutorial(&client, &action).await?;
     let changed = {
         let mut s = state.lock().unwrap();
         let changed = s.accept_crystal(&data["crystal"]);
@@ -2893,8 +2928,13 @@ async fn sync_tick_with(
         let friend_state_stale = s.friend_epoch != friend_epoch_before;
         let s_currency_current = s.currency_epoch == currency_epoch_before;
         let s_title_current = s.title_epoch == title_epoch_before;
+        // Whether this sync made the herzie old enough for a class (see
+        // state::needs_class); announced below, once the state's out. Only a
+        // change seen here counts: one that already was says nothing.
+        let mut class_due = false;
         let friend_codes_changed = if let Some(ref mut herzie) = s.herzie {
             let server = &sync_resp.herzie;
+            let needed_class = state::needs_class(herzie);
             herzie.xp = server.xp;
             herzie.level = server.level;
             herzie.stage = server.stage;
@@ -2903,6 +2943,7 @@ async fn sync_tick_with(
             if server.class.is_some() {
                 herzie.class = server.class.clone();
             }
+            class_due = !needed_class && state::needs_class(herzie);
             // Stat points can go down (a reset), so whatever the server
             // says wins, zeros included; only an older server's silence
             // keeps what's here.
@@ -3133,6 +3174,13 @@ async fn sync_tick_with(
             }
         }
 
+        if class_due {
+            let title = "You can choose a class";
+            let body = "Your herzie has grown arms. Find The Lil Prince in the World.";
+            send_notification(app, title, body, Some("events"));
+            let _ = app.emit("activity", activity_line(title, body));
+        }
+
         if crystal_filled {
             let title = "Your resonance is full";
             let body = "Attune at the Crystal in Town to collect it. Past full, it only charges at a quarter speed.";
@@ -3170,9 +3218,7 @@ async fn recover_class(app: AppHandle) {
     let needs = {
         let state = app.state::<SharedState>();
         let s = state.lock().unwrap();
-        s.herzie
-            .as_ref()
-            .is_some_and(|h| h.stage >= 2 && h.class.is_none())
+        s.herzie.as_ref().is_some_and(state::needs_class)
     };
     if !needs {
         return;
@@ -3307,6 +3353,7 @@ pub fn run() {
             login,
             cancel_login,
             logout,
+            get_account_email,
             register_herzie,
             friend_add,
             friend_remove,
@@ -3330,6 +3377,7 @@ pub fn run() {
             claim_quest,
             attune_crystal,
             upgrade_crystal,
+            tutorial,
             buy_from_medea,
             market_list,
             market_cancel,

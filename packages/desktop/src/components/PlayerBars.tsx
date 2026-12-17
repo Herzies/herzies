@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useTutorial } from "../lib/tutorial";
 import { cn } from "../lib/utils";
 import { CrystalBar, ExpBar, HpBar } from "./SquareBar";
 import { useCrystal } from "./town/crystalState";
@@ -62,6 +63,7 @@ export function PlayerBars({
   const duelHp = useMyDuelHp() ?? wildsHp;
   const crystal = useCrystal();
   const crystalOn = crystal?.enabled === true;
+  const tutorial = useTutorial();
   // Health is fetched when the Town opens; on Home first, ask for it here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, if nothing's known yet
   useEffect(() => {
@@ -90,6 +92,8 @@ export function PlayerBars({
         <CrystalBar
           fill={crystal.fill}
           capacity={crystal.capacity}
+          staged={tutorial.fill ?? undefined}
+          glow={tutorial.step === "listen"}
           className="min-w-0"
         />
       )}
