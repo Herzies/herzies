@@ -44,6 +44,7 @@ import {
 } from "../hooks/useOptimisticUnits";
 import { useEscape } from "../lib/escapeStack";
 import { useLoadouts } from "../lib/loadoutState";
+import { matchMarketItems } from "../lib/market";
 import { notify } from "../lib/notices";
 import { overlayHerzieStage } from "../lib/overlayStage";
 import { useTutorial } from "../lib/tutorial";
@@ -67,7 +68,9 @@ import { DeckSlotPicker, type PickerOption } from "./DeckSlotPicker";
 import { DiceUpgradeOverlay } from "./DiceUpgradeOverlay";
 import { type Flight, ItemFlights } from "./ItemFlight";
 import ItemInspectOverlay from "./ItemInspectOverlay";
+import { CloseIcon } from "./icons/CloseIcon";
 import { DuplicatesIcon } from "./icons/DuplicatesIcon";
+import { SearchIcon } from "./icons/SearchIcon";
 import { SortIcon } from "./icons/SortIcon";
 import { List } from "./List";
 import { LoadoutTabs } from "./LoadoutTabs";
@@ -454,6 +457,10 @@ const passesFilter = (filter: BagFilter, itemId: string) =>
  * filter showing hides it. */
 const BAG_FILTER_ATTR = "data-bag-filter";
 const toFilterTab = (filter: BagFilter) => `[${BAG_FILTER_ATTR}="${filter}"]`;
+/** On the bag's search button: where a card returning to the bag flies when
+ * the search hides it. */
+const BAG_SEARCH_ATTR = "data-bag-search";
+const TO_SEARCH = `[${BAG_SEARCH_ATTR}]`;
 /** On the menu's Deck and Bag items (TabBar), and on the Menu tab itself
  * while its tray is shut: where a card flies while the window is shut.
  * Space-separated, as the Menu tab stands in for both. */
@@ -835,6 +842,37 @@ function InventoryViewImpl({
     loadSlotOrder(herzie.friendCode, capacity),
   );
   const [bagFilter, setBagFilter] = useState<BagFilter>("all");
+  /** The bag's search: open (its field over the tab row), and what's typed. */
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setSearch("");
+  };
+  useEscape(closeSearch, searchOpen);
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+  /** The field lives in the bag's tab row: it closes when the bag stops
+   * showing (the window shut, or the Deck tab picked from the menu). */
+  const bagShowing = open && (wide || panel === "bag");
+  useEffect(() => {
+    if (!bagShowing) {
+      setSearchOpen(false);
+      setSearch("");
+    }
+  }, [bagShowing]);
+  /** The items the search lets through; null while nothing's typed. */
+  const searchMatches = useMemo(
+    () => (search.trim() ? new Set(matchMarketItems(search)) : null),
+    [search],
+  );
+  /** The filter the grid is under. In the big window the search field covers
+   * the filter tabs, so a search there spans the whole bag. */
+  const gridFilter: BagFilter = wide && searchOpen ? "all" : bagFilter;
+  const showsInGrid = (itemId: string) =>
+    passesFilter(gridFilter, itemId) && (searchMatches?.has(itemId) ?? true);
   // Capacity arrives after mount (from the first sync, or right after a
   // purchase), so the arrangement has to grow to meet it. Existing placements
   // are untouched; the new slots are simply empty.
@@ -954,15 +992,17 @@ function InventoryViewImpl({
     endFlight(id);
   };
   /** Where a copy shows: its spot when that window is open, else the menu.
-   * In the bag, a copy the filter showing hides goes to its filter's tab. */
+   * In the bag, a copy the filter showing hides goes to its filter's tab, and
+   * one the search hides to the search button. */
   const deckSpot = (unitId: string) =>
     open && (wide || panel === "deck") ? toDeck(unitId) : toTab("deck");
   const bagSpot = (unitId: string) => {
     if (!open || !(wide || panel === "bag")) return toTab("bag");
     const itemId = units.find((u) => u.id === unitId)?.itemId;
-    return itemId && !passesFilter(bagFilter, itemId)
-      ? toFilterTab(bagFilterOf(itemId))
-      : toBank(unitId);
+    if (!itemId || showsInGrid(itemId)) return toBank(unitId);
+    return passesFilter(gridFilter, itemId)
+      ? TO_SEARCH
+      : toFilterTab(bagFilterOf(itemId));
   };
 
   // What the grid shows: one tile per unworn copy, a stack folded into one.
@@ -1949,19 +1989,18 @@ function InventoryViewImpl({
    * screen, so its cells stay as big as the small window's six. */
   const gridCols = wide ? WIDE_GRID_COLS : GRID_COLS;
 
-  /** The cells the grid shows. With a filter on: the slots holding what it
-   * lets through, in slot order, then the empty slots (in order) to fill out
-   * the rows — each still its real slot, so a drag between them swaps real
-   * slots and a card dropped on an empty one lands in a real empty slot. */
+  /** The cells the grid shows. With a filter or a search on: the slots
+   * holding what they let through, in slot order, then the empty slots (in
+   * order) to fill out the rows — each still its real slot, so a drag between
+   * them swaps real slots and a card dropped on an empty one lands in a real
+   * empty slot. */
   const cells: { index: number | null; key: string | null }[] =
-    bagFilter === "all"
+    gridFilter === "all" && !searchMatches
       ? slotOrder.map((key, index) => ({ index, key }))
       : (() => {
           const shown = slotOrder.flatMap((key, index) => {
             const tile = key ? tileByKey.get(key) : undefined;
-            return tile && passesFilter(bagFilter, tile.itemId)
-              ? [{ index, key }]
-              : [];
+            return tile && showsInGrid(tile.itemId) ? [{ index, key }] : [];
           });
           const empties = slotOrder.flatMap((key, index) =>
             key === null ? [{ index, key }] : [],
@@ -1999,8 +2038,72 @@ function InventoryViewImpl({
     </button>
   ));
 
+  /** What the tab row (the Deck and Bag tabs, or the big window's filter
+   * tabs) holds: its tabs, and the search field, which sweeps in over them
+   * from the search button at their right while the tabs fade out. */
+  const searchRow = (tabs: React.ReactNode) => (
+    <div className="relative flex h-full min-w-0 flex-1 items-center">
+      <div
+        inert={searchOpen}
+        className={cn(
+          "flex h-full items-center transition-opacity duration-200",
+          searchOpen && "opacity-0",
+        )}
+      >
+        {tabs}
+      </div>
+      <div
+        inert={!searchOpen}
+        className={cn(
+          "absolute inset-0 flex items-center pl-0.5 transition-[clip-path] duration-300 ease-out",
+          searchOpen
+            ? "[clip-path:inset(0_0_0_0)]"
+            : "[clip-path:inset(0_0_0_100%)]",
+        )}
+      >
+        <input
+          ref={searchInputRef}
+          className="input h-5 w-full px-1.5 text-[10px]"
+          placeholder="Search by name, rarity or slot"
+          aria-label="Search the bag"
+          spellCheck={false}
+          autoComplete="off"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+    </div>
+  );
+
   const bagTools = (
     <>
+      <Tooltip label={searchOpen ? "Close search" : "Search the bag"}>
+        <button
+          type="button"
+          aria-label={searchOpen ? "Close search" : "Search the bag"}
+          aria-expanded={searchOpen}
+          {...{ [BAG_SEARCH_ATTR]: "" }}
+          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+          className={cn(
+            "grid cursor-pointer place-items-center border-none bg-transparent px-1.5 py-0.5 hover:text-cyan",
+            searchOpen ? "text-cyan" : "text-text-dim",
+          )}
+        >
+          {/* The glass turns into the X, and back: both drawn in one cell. */}
+          <SearchIcon
+            className={cn(
+              "h-3.5 w-3.5 transition-[transform,opacity] duration-200 [grid-area:1/1]",
+              searchOpen && "rotate-90 scale-50 opacity-0",
+            )}
+          />
+          <CloseIcon
+            className={cn(
+              "h-3.5 w-3.5 transition-[transform,opacity] duration-200 [grid-area:1/1]",
+              !searchOpen && "-rotate-90 scale-50 opacity-0",
+            )}
+          />
+        </button>
+      </Tooltip>
       <Tooltip
         label={
           duplicatesCount > 0
@@ -2173,8 +2276,8 @@ function InventoryViewImpl({
                   <DeckPaperdoll {...deckProps} center={characterHerzie} />
                 </div>
                 <div className="mb-1 flex h-6 shrink-0 items-center border-b border-white/15">
-                  {filterTabs}
-                  <div className="ml-auto flex items-center">{bagTools}</div>
+                  {searchRow(filterTabs)}
+                  <div className="flex shrink-0 items-center">{bagTools}</div>
                 </div>
                 <div className="flex min-h-0 flex-1 flex-col">{bagBody}</div>
               </>
@@ -2183,22 +2286,24 @@ function InventoryViewImpl({
                 {/* h-6: a whole-pixel row, so the pixel-art icons below it
                     sit on whole pixels. */}
                 <div className="mb-1 flex h-6 items-center border-b border-white/15">
-                  {(["deck", "bag"] as const).map((tab) => (
-                    <TabButton
-                      key={tab}
-                      active={panel === tab}
-                      onClick={() => onPanelChange(tab)}
-                    >
-                      <span
-                        key={tabBumps[tab] ?? 0}
-                        {...{ [WINDOW_TAB_ATTR]: tab }}
-                        {...bumpProps(tab)}
+                  {searchRow(
+                    (["deck", "bag"] as const).map((tab) => (
+                      <TabButton
+                        key={tab}
+                        active={panel === tab}
+                        onClick={() => onPanelChange(tab)}
                       >
-                        {PANEL_LABELS[tab]}
-                      </span>
-                    </TabButton>
-                  ))}
-                  <div className="ml-auto flex items-center">
+                        <span
+                          key={tabBumps[tab] ?? 0}
+                          {...{ [WINDOW_TAB_ATTR]: tab }}
+                          {...bumpProps(tab)}
+                        >
+                          {PANEL_LABELS[tab]}
+                        </span>
+                      </TabButton>
+                    )),
+                  )}
+                  <div className="flex shrink-0 items-center">
                     {panel === "deck" ? loadoutTabs : bagTools}
                   </div>
                 </div>
