@@ -29,7 +29,14 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import type { Update } from "@tauri-apps/plugin-updater";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { ChatPanel } from "./components/ChatPanel";
 import {
@@ -56,6 +63,7 @@ import { OverlayWindow } from "./components/OverlayWindow";
 import { ProfileView } from "./components/ProfileView";
 import { PromptOverlay } from "./components/PromptOverlay";
 import { QuestsView } from "./components/QuestsView";
+import { SelectHerzieView } from "./components/SelectHerzieView";
 import { SettingsView } from "./components/SettingsView";
 import { SkillsPanel } from "./components/SkillsPanel";
 import { SplashScreen } from "./components/SplashScreen";
@@ -77,6 +85,7 @@ import { setOwnedEmotes } from "./components/town/emotes";
 import {
   feedHatch,
   getHatch,
+  hatchAnother,
   previewHatch,
   useHatch,
 } from "./components/town/hatch";
@@ -85,7 +94,9 @@ import {
   useHomeMode,
   useWorldSettled,
 } from "./components/town/homeMode";
-import { townNet } from "./components/town/net/townNet";
+import { setHotbarOwner } from "./components/town/hotbarSlots";
+import { townHerzieChanged, townNet } from "./components/town/net/townNet";
+import { goToMap, townSave } from "./components/town/runtime";
 import { UpdateAvailableOverlay } from "./components/UpdateAvailableOverlay";
 import { WhatsNewOverlay } from "./components/WhatsNewOverlay";
 import { useOptimisticUnits } from "./hooks/useOptimisticUnits";
@@ -631,6 +642,33 @@ function App() {
   useEffect(() => {
     feedHatch(herzieKnown ? friendCode : undefined);
   }, [herzieKnown, friendCode]);
+  // Each herzie has a hotbar of its own.
+  useEffect(() => {
+    if (friendCode) setHotbarOwner(friendCode);
+  }, [friendCode]);
+  // Another herzie is the one being played: switched to (here, or on another
+  // device, which a sync brings) or hatched beside the one before. The Town
+  // still has the last one in it, on its ticket, and whatever's open is the
+  // last one's: out, and back in as this one, at Home with nothing over it.
+  const herzieId = rawState.herzie?.id ?? null;
+  const playedHerzie = useRef(herzieId);
+  useEffect(() => {
+    const before = playedHerzie.current;
+    playedHerzie.current = herzieId;
+    if (before === null || herzieId === null || before === herzieId) return;
+    if (townSave.map !== "home") goToMap("home");
+    townHerzieChanged();
+    setBase("home");
+    setOverlay(null);
+    setMenuOpen(false);
+    requestScreen(null);
+    setTradeActive(false);
+    setIncomingTradeId(null);
+    setTradeTarget(null);
+    setChatProfileCode(null);
+    setSelfProfile(null);
+    setDeepLinkItem(null);
+  }, [herzieId, requestScreen]);
   const musicHeard = !!rawState.nowPlaying && !ghostMode;
   const wearables = useMemo(() => wearableUnits(state.units), [state.units]);
   const guideWorn = state.equipped.spirit === GUIDE_SPIRIT;
@@ -1775,9 +1813,12 @@ function App() {
       )}
 
       {/* The windows over Home or the Town (OverlayWindow). Mounted all
-          along, like the screens, so each keeps its state between visits. */}
+          along, like the screens, so each keeps its state between visits.
+          The herzie's own are keyed by it, so they're made anew for
+          another herzie: what each had open or picked was the last one's. */}
       {herzie && (
         <OverlayWindow
+          key={herzie.id}
           open={overlay === "profile"}
           onClosed={windowClosed("profile")}
           onClose={closeWindow}
@@ -1832,7 +1873,7 @@ function App() {
       {/* The deck and the bag: one window, a tab each (the menu has an item
           for each too). InventoryView portals into it. */}
       {herzie && (
-        <>
+        <Fragment key={herzie.id}>
           <OverlayWindow
             open={isInventory(overlay)}
             onClosed={() =>
@@ -1880,11 +1921,12 @@ function App() {
             onTabLanded={onTabLanded}
             wide={bigWindow}
           />
-        </>
+        </Fragment>
       )}
 
       {herzie && (
         <OverlayWindow
+          key={herzie.id}
           open={overlay === "stats" || statsBesideOpen}
           onClosed={windowClosed("stats")}
           onClose={statsBesideOpen ? () => setStatsBeside(false) : closeWindow}
@@ -1911,6 +1953,7 @@ function App() {
 
       {herzie?.class && (
         <OverlayWindow
+          key={herzie.id}
           open={overlay === "skills"}
           onClosed={windowClosed("skills")}
           onClose={closeWindow}
@@ -1928,6 +1971,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={herzie.id}
           open={overlay === "friends"}
           onClosed={windowClosed("friends")}
           onClose={closeWindow}
@@ -1962,6 +2006,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={herzie.id}
           open={overlay === "quests"}
           onClosed={windowClosed("quests")}
           onClose={closeWindow}
@@ -1976,6 +2021,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={herzie.id}
           open={overlay === "leaderboard"}
           onClosed={windowClosed("leaderboard")}
           onClose={closeWindow}
@@ -1994,6 +2040,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={herzie.id}
           open={overlay === "trade"}
           onClosed={windowClosed("trade")}
           onClose={closeWindow}
@@ -2019,6 +2066,35 @@ function App() {
               // Back to the window the trade started from (Social, say), or
               // to the screen underneath.
               setOverlay(tradeReturnViewRef.current);
+            }}
+          />
+        </OverlayWindow>
+      )}
+
+      {herzie && (
+        <OverlayWindow
+          open={overlay === "herzies"}
+          onClosed={windowClosed("herzies")}
+          onClose={closeWindow}
+          title="Select herzie"
+          narrow={bigWindow}
+          onHome={base === "home"}
+          inTown={townWorld}
+          fit
+          noStage
+        >
+          <SelectHerzieView
+            active={windowShown("herzies")}
+            herzieId={herzie.id}
+            blocked={
+              tradeActive
+                ? "Finish or leave your trade first."
+                : base !== "home"
+                  ? "Go Home first: a herzie is swapped in there."
+                  : null
+            }
+            onHatch={() => {
+              if (switchView("home")) hatchAnother();
             }}
           />
         </OverlayWindow>

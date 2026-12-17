@@ -20,7 +20,7 @@ Decisions the user made (2026-12-17):
 - **A benched herzie's streak is frozen, not broken** (see One active herzie).
 - **Local only.** Branch `feat/multi-herzie`, worktree `../herzies-multi-herzie`, Docker Supabase. Production is not touched (see Working locally).
 
-**Status:** phases 1 and 2 are built on `feat/multi-herzie` and run on the local stack only. Phase 1 is the identity split (migrations 00180 and 00181, the web and edge-function resolvers). Phase 2 is the server side of having several herzies (00182: slots, hatching, switching; 00183: what stays once per account). Nothing in the app shows it yet: phases 3 to 5 are planned.
+**Status:** phases 1 to 3 are built on `feat/multi-herzie` and run on the local stack only. Phase 1 is the identity split (migrations 00180 and 00181, the web and edge-function resolvers). Phase 2 is the server side of having several herzies (00182: slots, hatching, switching; 00183: what stays once per account). Phase 3 is the desktop app: the Select herzie screen, hatching another herzie, and following a switch. Deleting and restoring (phase 4) and the release (phase 5) are planned.
 
 ## What we build on (found in code)
 - **"Player" is the auth user id everywhere.** `herzies.user_id` is unique (`supabase/migrations/00001_schema.sql:47`) and references `auth.users`. `herzies.id` exists and nothing uses it.
@@ -125,19 +125,27 @@ Callers keep naming the herzie and the database works out its account, so code d
 ### The Select herzie screen
 Menu item "Select herzie" (`TabBar.tsx:93`), view `"herzies"`, an `OverlayWindow` beside Settings in `main.tsx`, no shortcut. Three slot cards:
 
-| Slot state | Shows | Actions |
-|---|---|---|
-| Active | look, name, level, class, "Active" | none |
-| Benched | look, name, level, class | Switch, Delete |
-| Deleted, within 7 days | name, days left | Restore |
-| Empty, unlocked | | Hatch a new herzie |
-| Locked | "Reach level 10" or "20 levels in total (n/20)" | none |
+| Slot state | Shows | Actions | Built |
+|---|---|---|---|
+| Playing | portrait, name, level, class, "Playing" | none | yes |
+| Benched | portrait, name, level, class | Play; Delete | Play: yes. Delete: phase 4 |
+| Deleted, within 7 days | name, days left | Restore | phase 4 |
+| Empty, unlocked | "Empty slot" | Hatch a herzie | yes |
+| Locked | "Opens when a herzie reaches level 10" or "Opens when your herzies' levels add up to 20 (n/20)" | none | yes |
+
+Play and Hatch are offered at Home only, and not during a trade; the screen says why when they're off. The menu itself is replaced by the tutorial's bar while the tutorial is on, so the screen can't be reached then.
 
 Leaderboards and friends stay per herzie; nothing on those screens changes.
 
-Entering a herzie (switch, create, or a switch seen through `sync`) is one Rust routine: flush pending minutes to the outgoing herzie (`flush_pending_sync`, `lib.rs:2431`), call the server, clear the caches (`clear_app_cache`, extended to pending minutes, track state, epochs and multipliers), save `herzie.json`, emit, `refresh_app_cache`. React reacts to the herzie id changing: restart the Town connection with a new ticket, reset duels, Wilds and the Town save, clear trade, profile and activity state, go Home. The Realtime topics are per account and survive.
+**Hatching another herzie** reuses the first herzie's hatching (`town/hatch.ts`, `hatchAnother`): the herzie that's there steps out of sight, the name is asked for with Cancel where Logout is, and the hole lets go of the new herzie once the server has made it. No guide comes: there is no tutorial.
 
-Local storage that belongs to one herzie gets keyed by friend code, as the tutorial and bag order already are: the hotbar and its keys, duel requests, home drop spots, "met".
+**Entering a herzie** (a switch, a hatching, or a switch seen through `sync`) is one Rust routine, `enter_herzie` (`lib.rs`). The command first bills what the outgoing herzie has listened to (`flush_pending_sync`) and asks the server; then `ManagedState::enter_herzie` clears what was held for the herzie before, as a logout does, drops its unbilled minutes, and bumps `herzie_epoch` so a sync or cache refresh still on its way for the old herzie is dropped when it lands. A sync and a cache refresh for the new one follow at once.
+
+**A switch made on another device** is noticed in `sync_tick`: the server answers as a herzie with another id than the one held, and the app enters it.
+
+**In the webview** (`main.tsx`) the herzie's id changing sends the app Home with nothing open, leaves the Town room and comes back in on the new herzie's ticket (`TownConnection.changeHerzie`), and remounts the herzie's own windows (they're keyed by its id), so nothing one herzie had open or picked is shown for another. The Realtime topics are per account and survive.
+
+**Local storage.** The hotbar is per herzie now (`hotbarSlots.ts`, keyed by friend code; the bar saved before goes to the first herzie to come), as the tutorial's flags and the bag's order already were. The hotbar's keys, who may ask for a duel, and the "!"s over visitors are the person's own choices and stay per device.
 
 ## Phases and files
 **Phase 1: the identity split (no visible change, built)**
@@ -158,10 +166,13 @@ Local storage that belongs to one herzie gets keyed by friend code, as the tutor
 - `scripts/local.sh alt <email> <name> [level]`: another herzie for a login, benched, with a slot opened for it.
 - `herzies.integration.test.ts` covers all of it.
 
-**Phase 3: desktop**
-- `TabBar.tsx`, `main.tsx`, new `components/SelectHerzieView.tsx`; `HatchForm.tsx` gets Cancel.
-- Rust: `list_herzies`, `create_herzie`, `switch_herzie` in `lib.rs` and `api.rs`; the enter-herzie routine; `state.rs` `clear_app_cache`; `register_herzie` loses its "already have one" refusal on the extra-herzie path.
-- The local-storage keys.
+**Phase 3: desktop (built)**
+- `TabBar.tsx` (the menu item), `main.tsx`, new `components/SelectHerzieView.tsx` and `components/icons/CreaturePortrait.tsx` (the small portraits, shared with `VisitorIcon`).
+- `components/town/hatch.ts` and `HatchForm.tsx`: hatching another herzie, with Cancel.
+- Rust: `list_herzies`, `switch_herzie` and `register_herzie(another)` in `lib.rs`; `api_list_herzies`, `api_switch_herzie` and the `/herzies` path in `api.rs`; `enter_herzie` and `herzie_epoch` in `state.rs`; the switch seen through `sync_tick`.
+- `town/net/TownConnection.ts` and `townNet.ts`: `changeHerzie`, and the boss door's `sibling` refusal told to the player.
+- `town/hotbarSlots.ts`: a bar per herzie.
+- Not driven end to end in the native app (see Verification).
 
 **Phase 4: delete, restore, purge**
 - Migration: `delete_herzie`, `restore_herzie`, `purge_deleted_herzies`, the select policy, the `deleted_at` filters.
@@ -199,13 +210,14 @@ The Town server needs no deploy.
   - a second herzie is created with `tutorial = false`;
   - a GM's second herzie is a GM in chat and in the Town ticket;
   - a streak alive at benching survives three benched days and extends on the first day back; a streak already broken at benching stays broken.
+- **What phase 3 was checked with:** the hatch store's unit tests (another herzie is let go only once it's the one drawn; Cancel; no guide), the Rust build with clippy and its tests, and the Select herzie screen driven in a browser with the Tauri bridge mocked (the list, Play, the refusal shown, the locked slots). The native app itself has not been run against the local stack: the steps below are still to do by hand.
 - **Local end to end:** level a herzie to 10 with `scripts/local.sh herzie`, hatch a second from the screen and see that no tutorial starts, switch back and forth with music playing and with the Town open, delete with a wrong then a right name, restore, purge by back-dating `deleted_at`. Repeat the switch with a second app instance logged into the same account, and with the installed beta build pointed at local.
 
 ## Rabbit holes
 - **Routes that need the account, not the player.** A wrong pick works for every first herzie and fails only for later ones. The test helper change in phase 1 is the guard.
 - **Paid goods on purge.** Emotes and bank expansions are fields on the herzie row and merge easily. Items need to know which unit was bought: check whether `item_units` records a store order; if not, move up to the purchased count of that item. The receiving bag can overflow.
 - **`listen_log`.** Planned as per herzie (repointed). If the website shows it as the person's history, it should stay per account instead.
-- **Old builds seeing a switch.** A shipped build has no reset routine. Check what it does when `sync` returns another herzie.
+- **Old builds seeing a switch.** A shipped build has no reset routine: its `sync_tick` copies the answering herzie's level, XP, minutes and coins onto the herzie it holds, and keeps that one's name and look. Someone who switches on a new build and still runs an old one elsewhere sees that mix there until they update. Switching needs the new build, so nobody else is affected.
 - **The extra lookup on every request.** If it shows up in `sync` timings, fold it into `sync_context`.
 - **Orphan rows in production.** See phase 5.
 - **The weekly limit and the old delete.** `DELETE /api/me` removes the row outright, so a herzie deleted that way no longer counts towards three a week. The limit only holds fully once phase 4 replaces it with the soft delete.

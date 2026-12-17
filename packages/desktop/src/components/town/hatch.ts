@@ -25,6 +25,11 @@ import { RIFT, type Rift } from "./vfx/Rifts";
  * so the camera stands where Home's does, and its shaders are compiled
  * with the world's.
  *
+ * An account's second and third herzies hatch the same way (hatchAnother,
+ * from the Select herzie screen), beside the one that's there: that one
+ * steps out of sight while the name's given, and the hole lets go of the
+ * new one. They get no guide: their player has had the tutorial.
+ *
  * A module store, like homeMode: the app says who's there and what's asked
  * (main.tsx, HatchForm); the scene draws from it every frame (HatchHole,
  * Player).
@@ -44,6 +49,8 @@ export type HatchState = {
   /** The settings' preview: nothing's registered, the player's own herzie
    * hatches again. */
   preview: boolean;
+  /** Another herzie, beside the one the account is playing. */
+  another: boolean;
 };
 
 /** Every knob in one place. */
@@ -94,6 +101,9 @@ export type HatchPose = {
 
 let phase: HatchPhase = "none";
 let preview = false;
+/** Hatching another herzie: the seed of the one that was there, which the
+ * hole mustn't let go of. Null: not hatching another. */
+let beside: string | null = null;
 /** Who's there: the herzie's seed; null: nobody yet; undefined: not known
  * (nobody's logged in, the app's still loading). */
 let seed: string | null | undefined;
@@ -105,13 +115,19 @@ let rift: Rift | null = null;
 let landedAt: number | null = null;
 let hum: { stop: () => void } | null = null;
 let timers: ReturnType<typeof setTimeout>[] = [];
-let snapshot: HatchState = { phase, preview };
+let snapshot: HatchState = { phase, preview, another: false };
 const listeners = new Set<() => void>();
 const pose: HatchPose = { scale: 0, wide: 1, tall: 1, fall: 1, shadow: 0 };
 
 function publish(): void {
-  if (snapshot.phase === phase && snapshot.preview === preview) return;
-  snapshot = { phase, preview };
+  const another = beside !== null;
+  if (
+    snapshot.phase === phase &&
+    snapshot.preview === preview &&
+    snapshot.another === another
+  )
+    return;
+  snapshot = { phase, preview, another };
   for (const l of listeners) l();
 }
 
@@ -153,6 +169,7 @@ function end(): void {
   quiet();
   phase = "none";
   preview = false;
+  beside = null;
   rift = null;
   publish();
 }
@@ -163,9 +180,14 @@ function giveUpAfter(now: number): void {
   later(() => {
     if (phase !== "hole") return;
     landedAt = performance.now();
-    if (!preview) awaitGuide(false);
+    if (guided()) awaitGuide(false);
     end();
   }, now + HATCH.giveUpMs);
+}
+
+/** Whether the herzie hatching gets a guide: an account's first does. */
+function guided(): boolean {
+  return !preview && beside === null;
 }
 
 /** From main.tsx: who's logged in has this herzie (its seed), has none
@@ -195,6 +217,19 @@ export function closeHatchPreview(): void {
   if (preview) end();
 }
 
+/** From the Select herzie screen: another herzie, beside the one that's
+ * there. Its name's asked for; cancelHatch calls it off. */
+export function hatchAnother(): void {
+  if (phase !== "none" || typeof seed !== "string") return;
+  beside = seed;
+  name(false);
+}
+
+/** No other herzie after all: the one that's there steps back in. */
+export function cancelHatch(): void {
+  if (phase === "naming" && beside !== null) end();
+}
+
 /** Hatch was pressed: the hole opens, and works away. */
 export function pressHatch(): void {
   if (phase !== "naming" || !rift) return;
@@ -206,8 +241,10 @@ export function pressHatch(): void {
   sfxRiftOpen();
   hum = sfxRiftWork((rift.ejectAt - now) / 1000, rift.tier);
   // Its guide comes to it once it's out (GuideEntrance).
-  if (!preview) awaitGuide();
-  if (typeof seed === "string") giveUpAfter(now);
+  if (guided()) awaitGuide();
+  // Who's hatching is there already (the preview): out even if nothing
+  // draws it. Another herzie isn't until the server's made it (feedHatch).
+  if (typeof seed === "string" && seed !== beside) giveUpAfter(now);
   publish();
 }
 
@@ -230,7 +267,7 @@ export function failHatch(): void {
  */
 export function stepHatch(now: number, drawn: string): void {
   if (phase !== "hole" || !rift) return;
-  if (seed !== drawn) {
+  if (seed !== drawn || seed === beside) {
     // Not there yet (the server's slow): it keeps working, rather than
     // letting go of nothing. Put off from frame to frame, its rim not yet
     // settling: once the herzie's there it's out as soon as the rim has.

@@ -559,16 +559,22 @@ pub enum RegisterError {
     Server(String),
 }
 
+/// Hatches `herzie` on the server. `another`: beside the herzies the account
+/// already has, into a free slot (`/herzies`); otherwise the account's own
+/// (`/herzie`, which answers with the one it has if there is one). Either
+/// way the herzie that comes back is the one the account is now playing.
 pub async fn api_register_herzie(
     client: &Client,
     herzie: &Herzie,
+    another: bool,
 ) -> Result<Herzie, RegisterError> {
     let body = serde_json::json!({
         "name": herzie.name,
         "appearance": herzie.appearance,
         "friendCode": herzie.friend_code,
     });
-    let resp = api_fetch(client, reqwest::Method::POST, "/herzie", Some(body))
+    let path = if another { "/herzies" } else { "/herzie" };
+    let resp = api_fetch(client, reqwest::Method::POST, path, Some(body))
         .await
         .ok_or(RegisterError::Network)?;
     let status = resp.status();
@@ -580,6 +586,15 @@ pub async fn api_register_herzie(
     }
 
     let msg = data["error"].as_str().unwrap_or("").to_string();
+    // The server says why in one word. Anything but these two (no free slot,
+    // too many this week, on the Wilds) is told to the player as it is.
+    match data["reason"].as_str() {
+        Some("code-taken") => return Err(RegisterError::FriendCodeCollision),
+        Some("name-taken") => return Err(RegisterError::NameTaken),
+        Some(_) => return Err(RegisterError::Server(msg)),
+        None => {}
+    }
+    // A server from before reasons: a conflict is one of the two.
     if status == reqwest::StatusCode::CONFLICT {
         if msg.contains("Friend code") {
             return Err(RegisterError::FriendCodeCollision);
@@ -591,6 +606,21 @@ pub async fn api_register_herzie(
     } else {
         msg
     }))
+}
+
+/// The account's herzies and the slots it has opened (`HerzieList` in
+/// @herzies/shared), for the Select herzie screen.
+pub async fn api_list_herzies(client: &Client) -> Result<serde_json::Value, String> {
+    api_get(client, "/herzies").await
+}
+
+/// Makes another of the account's herzies the one being played, on every
+/// device. `id` is its `Herzie.id`. Returns that herzie; errs with the
+/// server's reason (it's on the Wilds, it's not yours).
+pub async fn api_switch_herzie(client: &Client, id: &str) -> Result<Herzie, String> {
+    let data =
+        api_post_surfacing(client, "/herzies/switch", serde_json::json!({ "id": id })).await?;
+    serde_json::from_value(data["herzie"].clone()).map_err(|e| format!("Malformed response: {e}"))
 }
 
 /// POST a friend-request action and parse the JSON body, surfacing the

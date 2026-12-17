@@ -192,12 +192,61 @@ fn get_account_email() -> Option<String> {
     auth::session_email(&storage::load_session()?.access_token)
 }
 
+/// `herzie` is the one being played from here on: one just hatched, one
+/// switched to, or one the server says the account switched to somewhere
+/// else. What was held for the herzie before goes, and the new one's is
+/// fetched.
+fn enter_herzie(app: &AppHandle, herzie: Herzie) {
+    storage::save_herzie(&herzie);
+    let state = app.state::<SharedState>();
+    let mut s = state.lock().unwrap();
+    s.enter_herzie(herzie);
+    let app_state = s.to_app_state(env!("CARGO_PKG_VERSION"));
+    drop(s);
+    let _ = app.emit("state-update", &app_state);
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let client = api::http();
+        // A sync at once, not at the loop's next turn: it carries the
+        // Crystal, which says whether a new herzie's in the tutorial.
+        let _ = sync_tick(&app_clone, &client).await;
+        refresh_app_cache(&app_clone, &client, true).await;
+    });
+}
+
+/// The account's herzies and its opened slots (`HerzieList`).
 #[tauri::command]
-async fn register_herzie(
-    name: String,
+async fn list_herzies() -> Result<serde_json::Value, String> {
+    api::api_list_herzies(&api::http()).await
+}
+
+/// Plays another of the account's herzies (`id`: its `Herzie.id`). What the
+/// one being left has listened to is billed to it first.
+#[tauri::command]
+async fn switch_herzie(
+    id: String,
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
 ) -> Result<(), String> {
+    if state.lock().unwrap().herzie.as_ref().map(|h| h.id.as_str()) == Some(id.as_str()) {
+        return Ok(());
+    }
+    flush_pending_sync(&app).await;
+    let herzie = api::api_switch_herzie(&api::http(), &id).await?;
+    enter_herzie(&app, herzie);
+    Ok(())
+}
+
+/// Hatches a herzie. `another`: beside the ones the account has, into a
+/// free slot, instead of as its first.
+#[tauri::command]
+async fn register_herzie(
+    name: String,
+    another: Option<bool>,
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<(), String> {
+    let another = another.unwrap_or(false);
     let trimmed = name.trim().to_string();
     if trimmed.is_empty() || trimmed.len() > 20 {
         return Err("Name must be 1-20 characters.".into());
@@ -210,15 +259,18 @@ async fn register_herzie(
     }
 
     // Refuse if a herzie already exists locally — caller should know.
-    {
-        let s = state.lock().unwrap();
-        if s.herzie.is_some() {
-            return Err("Herzie already exists.".into());
-        }
+    if !another && state.lock().unwrap().herzie.is_some() {
+        return Err("Herzie already exists.".into());
     }
 
     if !api::is_logged_in() {
         return Err("Not logged in.".into());
+    }
+
+    // The new herzie is played at once: what the one before it has listened
+    // to is billed to it first.
+    if another {
+        flush_pending_sync(&app).await;
     }
 
     let client = api::http();
@@ -227,23 +279,10 @@ async fn register_herzie(
     let mut last_err: Option<String> = None;
     for _ in 0..5 {
         let candidate = hatch::new_herzie(trimmed.clone());
-        match api::api_register_herzie(&client, &candidate).await {
+        match api::api_register_herzie(&client, &candidate, another).await {
             Ok(registered) => {
-                storage::save_herzie(&registered);
-                let mut s = state.lock().unwrap();
-                s.herzie = Some(registered);
-                let app_state = s.to_app_state(env!("CARGO_PKG_VERSION"));
-                drop(s);
-                let _ = app.emit("state-update", &app_state);
+                enter_herzie(&app, registered);
                 let _ = app.emit("activity", format!("{} has hatched!", trimmed));
-                let app_clone = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let client = api::http();
-                    // A sync at once, not at the loop's next turn: it carries
-                    // the Crystal, which says the new herzie's in the tutorial.
-                    let _ = sync_tick(&app_clone, &client).await;
-                    refresh_app_cache(&app_clone, &client, true).await;
-                });
                 return Ok(());
             }
             Err(api::RegisterError::FriendCodeCollision) => {
@@ -1891,15 +1930,18 @@ async fn refresh_app_cache(app: &AppHandle, client: &Client, include_inventory: 
         return;
     }
     let shared = app.state::<SharedState>();
-    let friend_codes = {
+    let (friend_codes, herzie_epoch_before) = {
         let s = shared.lock().unwrap();
         if s.herzie.is_none() {
             return;
         }
-        s.herzie
-            .as_ref()
-            .map(|h| h.friend_codes.clone())
-            .unwrap_or_default()
+        (
+            s.herzie
+                .as_ref()
+                .map(|h| h.friend_codes.clone())
+                .unwrap_or_default(),
+            s.herzie_epoch,
+        )
     };
 
     let friends_fut = async {
@@ -1926,6 +1968,11 @@ async fn refresh_app_cache(app: &AppHandle, client: &Client, include_inventory: 
     let mut changed = false;
     {
         let mut s = shared.lock().unwrap();
+        // Another herzie is being played since this was asked for: it's the
+        // last one's bag and friends.
+        if s.herzie_epoch != herzie_epoch_before {
+            return;
+        }
         if let Some(snapshot) = inv_result {
             apply_inventory(&mut s, snapshot, Some(equip_epoch_before));
             changed = true;
@@ -2868,6 +2915,7 @@ async fn sync_tick_with(
         return Ok(());
     }
 
+    let herzie_epoch_before = state.lock().unwrap().herzie_epoch;
     let sync_issued_at = Instant::now();
     let result = api::api_sync(client, np_payload, minutes_to_sync, genres).await;
     // /sync can fail for non-network reasons (5xx, schema mismatch, etc.) while
@@ -2883,6 +2931,27 @@ async fn sync_tick_with(
     if let Some(sync_resp) = result {
         let mut s = state.lock().unwrap();
         s.last_sync_ok = sync_ok;
+
+        // Another herzie became the one being played here while this /sync
+        // was out: it was asked for as the one before, and none of it is
+        // the new one's.
+        if s.herzie_epoch != herzie_epoch_before {
+            return Ok(());
+        }
+        // The server answers as another herzie than the one held here: the
+        // account switched to it somewhere else, and this app follows. (The
+        // same herzie under another id is one saved before the server gave
+        // it its id: taken up without a word.)
+        if let Some(held) = s.herzie.as_ref().filter(|h| h.id != sync_resp.herzie.id) {
+            let switched = held.friend_code != sync_resp.herzie.friend_code;
+            let name = sync_resp.herzie.name.clone();
+            drop(s);
+            enter_herzie(app, sync_resp.herzie);
+            if switched {
+                let _ = app.emit("activity", format!("Now playing as {name}"));
+            }
+            return Ok(());
+        }
 
         // The server can credit less than minutes_to_sync (its own elapsed-
         // wall-clock cap, or the per-sync cooldown, can reduce this to zero —
@@ -3341,6 +3410,8 @@ pub fn run() {
             logout,
             get_account_email,
             register_herzie,
+            list_herzies,
+            switch_herzie,
             friend_add,
             friend_remove,
             friend_lookup,

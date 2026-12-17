@@ -9,6 +9,7 @@ import type {
   GameEvent,
   Herzie,
   HerzieClass,
+  HerzieList,
   HerzieProfile,
   HerzieSkill,
   Inventory,
@@ -306,7 +307,16 @@ export const herzies = {
   logout: () => invoke<void>("logout"),
   /** The email of who's logged in; null with nobody logged in. */
   getAccountEmail: () => invoke<string | null>("get_account_email"),
-  registerHerzie: (name: string) => invoke<void>("register_herzie", { name }),
+  /** Hatches a herzie and plays it. `another`: beside the ones the account
+   * has, into a free slot. Rejects with what to tell the player. */
+  registerHerzie: (name: string, another = false) =>
+    invoke<void>("register_herzie", { name, another }),
+  /** The account's herzies and the slots it has opened. */
+  listHerzies: () => invoke<HerzieList>("list_herzies"),
+  /** Plays another of the account's herzies (its `Herzie.id`), on every
+   * device. The app's state brings it. Rejects with what to tell the
+   * player (it's on the Wilds). */
+  switchHerzie: (id: string) => invoke<void>("switch_herzie", { id }),
 
   /** `name` labels the activity line; the code is the fallback. */
   friendAdd: (code: string, name?: string) =>
