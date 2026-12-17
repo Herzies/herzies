@@ -69,7 +69,9 @@ export const RAINBOW_RAMP = [
 
 /**
  * Ocean-blue ramp for the Poseidon's Gift colour scheme, shared by the
- * creature renderer's colour scheme and this item's inventory card.
+ * creature renderer's colour scheme and this item's inventory card. The
+ * skin is water (WATER_SKINS in creature-renderer.ts): the 3D view fills a
+ * glass body with it, this ramp running down from its surface to the deep.
  */
 export const OCEAN_RAMP = [
   "#BFEFFF",
@@ -112,8 +114,7 @@ export const FF_PINK_RAMP = [
 
 /**
  * Black ramp for Fylling's Black: a deep, slightly cool black. Opaque: just a
- * colour for the whole herzie (the scheme paints one band of it, so there
- * are no stripes).
+ * colour for the whole herzie (the scheme paints one colour of it).
  */
 export const FYLLINGS_BLACK_RAMP = [
   "#4A4A52",
@@ -196,8 +197,8 @@ export const NANDOR_RAMP = [
 
 /**
  * Boboku, the instrument seller who's always in Town. Like GOLD_RAMP no item
- * grants it: one solid tangerine, top to toe (every step the same, so no
- * bands), unlike the striped Pumpkin Spice skin.
+ * grants it: one solid tangerine, top to toe (every step the same), unlike
+ * the Pumpkin Spice skin's gradient.
  */
 export const BOBOKU_RAMP = [
   "#F5922F",
@@ -274,6 +275,20 @@ export const MADAS_RAMP = [
   "#D4A017",
   "#F5C518",
   "#FFE066",
+] as const;
+
+/**
+ * The Lil Prince, who's been round the universe and lets herzies pick a
+ * class. No item grants it: golden hair at the crown over a pale green coat
+ * that deepens toward his feet.
+ */
+export const LIL_PRINCE_RAMP = [
+  "#F6D258",
+  "#EDC240",
+  "#D2E6B8",
+  "#BCDAA8",
+  "#A4CC98",
+  "#86B588",
 ] as const;
 
 /**

@@ -6,6 +6,7 @@
 export * from "./animation.js";
 export * from "./cat.js";
 export * from "./companion.js";
+export * from "./gearDisplay.js";
 export * from "./HerzieModel.js";
 export * from "./HerzieView.js";
 export * from "./herzieMaterial.js";

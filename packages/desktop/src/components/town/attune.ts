@@ -1,4 +1,5 @@
 import { canAttune } from "@herzies/shared";
+import { useSyncExternalStore } from "react";
 import { notify } from "../../lib/notices";
 import { herzies } from "../../tauri-bridge";
 import { burstCrystal, getCrystal, setCrystal } from "./crystalState";
@@ -42,6 +43,23 @@ export function isAttuning(): boolean {
 
 let busy = false;
 
+const attuningListeners = new Set<() => void>();
+const attuningChanged = () => {
+  for (const l of attuningListeners) l();
+};
+
+/** Attuning, from the cast's start to the server's answer; re-renders as
+ * that starts and ends. */
+export function useAttuning(): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      attuningListeners.add(l);
+      return () => attuningListeners.delete(l);
+    },
+    () => crystalCast.active || busy,
+  );
+}
+
 /** E at the Crystal with something in it: start the cast. */
 export function startAttune(): void {
   if (crystalCast.active || busy || !crystalHasSomething()) return;
@@ -53,6 +71,7 @@ export function startAttune(): void {
     x: townSave.x,
     z: townSave.z,
   });
+  attuningChanged();
   sfxCrystalCharge();
   const watch = () => {
     if (!crystalCast.active) return;
@@ -60,12 +79,15 @@ export function startAttune(): void {
       Math.hypot(townSave.x - crystalCast.x, townSave.z - crystalCast.z) > DRIFT
     ) {
       crystalCast.active = false;
+      attuningChanged();
       notify("Attuning interrupted", { kind: "info" });
       return;
     }
     if (performance.now() >= crystalCast.until) {
       crystalCast.active = false;
+      // Busy by the time this returns: it runs up to its request.
       void finish();
+      attuningChanged();
       return;
     }
     requestAnimationFrame(watch);
@@ -96,5 +118,6 @@ async function finish(): Promise<void> {
     notify(e instanceof Error ? e.message : String(e));
   } finally {
     busy = false;
+    attuningChanged();
   }
 }

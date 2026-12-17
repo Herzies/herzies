@@ -7,6 +7,9 @@ export type ChatBubble = {
   /** Changes with every new message, so the typewriter restarts. */
   key: string;
   text: string;
+  /** The guide talking you through the tutorial (lib/tutorial), not chat:
+   * typed out, wider, and kept at Home, where chat isn't shown. */
+  coach?: boolean;
 };
 
 /** Bubbles by the speaker's friend code (the Town's render seed). */

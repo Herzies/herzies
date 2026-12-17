@@ -1,10 +1,12 @@
 import { CLASS_DEFS, CLASS_IDS, type HerzieClass } from "@herzies/shared";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { useEffect, useState } from "react";
+import { notify } from "../lib/notices";
 import { IS_MAC } from "../lib/platform";
+import { restartTutorial } from "../lib/tutorial";
 import { cn } from "../lib/utils";
 import type { AppState, ListeningSources } from "../tauri-bridge";
-import { herzies, useGhostMode, useWindowPinned } from "../tauri-bridge";
+import { herzies, useGhostMode } from "../tauri-bridge";
 
 import { Checkbox } from "./Checkbox";
 import { HotbarKeySettings } from "./HotbarKeySettings";
@@ -22,7 +24,7 @@ import {
   duelRequests as readDuelRequests,
   setDuelRequests,
 } from "./town/duel/store";
-import { setFpsShown, useFpsShown } from "./town/fps";
+import { setBpmShown, setFpsShown, useBpmShown, useFpsShown } from "./town/fps";
 import {
   defaultPixelSize,
   PIXEL_SIZE_MAX,
@@ -121,6 +123,18 @@ export function SettingsView({
   onSpawnDebugDrop: (diceOnly?: boolean) => void;
 }) {
   const [loggingIn, setLoggingIn] = useState(false);
+  // Whose account it is: asked as someone logs in, forgotten as they log out.
+  const [email, setEmail] = useState<string | null>(null);
+  useEffect(() => {
+    if (!state.isOnline) {
+      setEmail(null);
+      return;
+    }
+    herzies
+      .getAccountEmail()
+      .then(setEmail)
+      .catch(() => {});
+  }, [state.isOnline]);
   const [mediaRemoteDebug, setMediaRemoteDebug] = useState<string | null>(null);
   const townMap = useTownMap();
   const [savingPrivacy, setSavingPrivacy] = useState(false);
@@ -128,12 +142,12 @@ export function SettingsView({
   const [aim, setAim] = useState(aimSensitivity);
   const [townSounds, setTownSounds] = useState(() => !sfxMuted());
   const fpsShown = useFpsShown();
+  const bpmShown = useBpmShown();
   const [duelRequests, setDuelRequestsShown] = useState(readDuelRequests);
   const pixelSize = useTownPixelSize();
   const supersample = useTownSupersample();
   const [tab, setTab] = useState<SettingsTab>("Account");
   const shareListening = state.herzie?.shareListening ?? true;
-  const pinned = useWindowPinned();
   const ghostMode = useGhostMode();
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   useEffect(() => {
@@ -192,13 +206,21 @@ export function SettingsView({
         <div className="mb-4">
           <div className="mb-1.5 text-ui text-text-dim">Account</div>
           {state.isOnline ? (
-            <button
-              type="button"
-              className="btn text-red"
-              onClick={() => herzies.logout()}
-            >
-              Logout
-            </button>
+            <>
+              {email && (
+                <div className="mb-2 text-ui">
+                  <span className="text-text-dim">Logged in as </span>
+                  <span className="break-all">{email}</span>
+                </div>
+              )}
+              <button
+                type="button"
+                className="btn text-red"
+                onClick={() => herzies.logout()}
+              >
+                Logout
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -360,28 +382,6 @@ export function SettingsView({
               </span>
             </Checkbox>
           </div>
-          {/* On macOS the window is a regular app window: it never hides
-              on its own, so there's nothing to pin. */}
-          {!IS_MAC && (
-            <div className="mb-4">
-              <Checkbox
-                checked={pinned}
-                // setWindowPinned updates the shared cache synchronously, so
-                // this ticks at once.
-                onChange={(pin) => {
-                  herzies.setWindowPinned(pin).catch(() => {});
-                }}
-                className="items-start"
-              >
-                <span className="min-w-0">
-                  <span className="block text-ui">Pin window</span>
-                  <span className="block text-ui-sm text-text-dim">
-                    Keep Herzies open when you click away from it.
-                  </span>
-                </span>
-              </Checkbox>
-            </div>
-          )}
           <div className="mb-4">
             <div className="mb-1.5 text-ui text-text-dim">Aiming</div>
             <label className="flex items-center gap-2 text-ui">
@@ -450,6 +450,19 @@ export function SettingsView({
               <span className="block text-ui">Show FPS</span>
               <span className="block text-ui-sm text-text-dim">
                 Frames per second, top right in Town.
+              </span>
+            </span>
+          </Checkbox>
+          <Checkbox
+            checked={bpmShown}
+            onChange={setBpmShown}
+            className="items-start"
+          >
+            <span className="min-w-0">
+              <span className="block text-ui">Show BPM</span>
+              <span className="block text-ui-sm text-text-dim">
+                The tempo of the music your herzie dances to, and how far its
+                beat has moved lately, next to the FPS.
               </span>
             </span>
           </Checkbox>
@@ -574,6 +587,18 @@ export function SettingsView({
               </button>
               <button type="button" className="btn" onClick={onPreviewLoading}>
                 Preview Loading
+              </button>
+              <button
+                type="button"
+                className="btn"
+                title="Puts this herzie back at the start of the new-player tutorial (the owner's account, or a local stack)"
+                onClick={() => {
+                  restartTutorial().catch((e: unknown) =>
+                    notify(e instanceof Error ? e.message : String(e)),
+                  );
+                }}
+              >
+                Restart Tutorial
               </button>
               <button type="button" className="btn" onClick={onTestUpdateAlert}>
                 Test Update Alert

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildCreatureModel,
   castHand,
@@ -11,6 +11,7 @@ import {
 } from "../creature-renderer.js";
 import { SKILL_DEFS } from "../skills.js";
 import { DEFAULT_THREAD_CONFIG } from "../thread-physics.js";
+import { volumeBelow } from "../water-physics.js";
 import { WALK_SPEED } from "./animation.js";
 import {
   CAST_RELEASE_SECONDS,
@@ -1407,6 +1408,220 @@ describe("FF Pink (a see-through skin)", () => {
   });
 });
 
+describe("Poseidon's Gift (filled with water)", () => {
+  const look = {
+    seed: "water-test",
+    stage: 3,
+    equipped: { color: "poseidons-gift" },
+  };
+  /** The glass its water is drawn in. */
+  const waterOf = (h: HerzieModel) => {
+    const found = new Set<THREE.ShaderMaterial>();
+    h.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (m?.defines && "WATER" in m.defines) found.add(m);
+    });
+    return [...found];
+  };
+  /** What that glass is told of its water. */
+  const told = (h: HerzieModel) => {
+    const u = waterOf(h)[0].uniforms;
+    return {
+      frame: u.uWaterFrame.value as THREE.Matrix4,
+      parts: u.uWaterParts.value as Float32Array,
+      count: u.uWaterPartCount.value as number,
+      surface: u.uWaterSurface.value as THREE.Vector4,
+      motion: u.uWaterMotion.value as THREE.Vector4,
+    };
+  };
+  /** The middle of its surface, in the world. */
+  const surfaceAt = (h: HerzieModel) =>
+    new THREE.Vector3().applyMatrix4(told(h).frame.clone().invert());
+  /** How much water its glass shows: what's under the surface it's told
+   * of, in the parts it's told of. */
+  const shown = (h: HerzieModel) => {
+    const { parts, count, surface } = told(h);
+    const n = Math.hypot(surface.x, 1, surface.y);
+    return volumeBelow(parts, count, -surface.x / n, 1 / n, -surface.y / n, 0);
+  };
+  /** Walks it along z for `seconds`. */
+  const walk = (h: HerzieModel, seconds: number) => {
+    for (let t = 0; t < seconds - 1e-9; t += 1 / 60) {
+      h.root.position.z += WALK_SPEED / 60;
+      h.update(1 / 60, WALK_SPEED);
+    }
+  };
+  const stand = (h: HerzieModel, seconds: number) => {
+    for (let t = 0; t < seconds - 1e-9; t += 1 / 60) h.update(1 / 60, 0);
+  };
+
+  it("draws its whole body as one glass of water, its eyes solid", () => {
+    const h = new HerzieModel(look);
+    const water = waterOf(h);
+    expect(water.length).toBeGreaterThan(0);
+    for (const m of water) {
+      expect("GLASS" in m.defines).toBe(true);
+      expect(m.uniforms.uWaterFrame).toBe(water[0].uniforms.uWaterFrame);
+    }
+    // Head, body, two arms, two legs, at the least.
+    expect(told(h).count).toBeGreaterThanOrEqual(6);
+    h.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (m?.uniforms?.uScheme?.value === false && m.defines)
+        expect("WATER" in m.defines).toBe(false);
+    });
+  });
+
+  it("is filled to under its eyes, level with the world however it faces", () => {
+    const h = new HerzieModel(look);
+    for (const heading of [0, 1.3, 4]) {
+      h.heading = heading;
+      h.update(0, 0);
+      const at = surfaceAt(h);
+      expect(at.y).toBeGreaterThan(h.height * 0.5);
+      expect(at.y).toBeLessThan(h.height * 0.7);
+      // Its water's own up and x are the world's.
+      const { frame } = told(h);
+      const up = new THREE.Vector3(0, 1, 0).transformDirection(frame);
+      const x = new THREE.Vector3(1, 0, 0).transformDirection(frame);
+      expect(up.y).toBeCloseTo(1, 5);
+      expect(x.x).toBeCloseTo(1, 5);
+    }
+  });
+
+  it("tips its water back as it sets off, levels, and tips it forward as it stops", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    expect(Math.abs(told(h).surface.y)).toBeLessThan(0.01);
+    // Along z: higher behind, so falling away ahead.
+    walk(h, 0.2);
+    expect(told(h).surface.y).toBeLessThan(-0.05);
+    expect(Math.abs(told(h).surface.x)).toBeLessThan(0.01);
+    walk(h, 4);
+    expect(Math.abs(told(h).surface.y)).toBeLessThan(0.03);
+    stand(h, 0.2);
+    expect(told(h).surface.y).toBeGreaterThan(0.05);
+  });
+
+  it("carries its water up with a jump, and is churned up by the landing", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    const rest = surfaceAt(h).y;
+    const calm = told(h).motion.x;
+    h.jump();
+    stand(h, JUMP_AIR_SECONDS / 2);
+    expect(surfaceAt(h).y - rest).toBeGreaterThan(JUMP_HEIGHT * 0.8);
+    stand(h, JUMP_AIR_SECONDS / 2 + 0.2);
+    expect(told(h).motion.x).toBeGreaterThan(calm + 0.4);
+    // Thrown up the walls, or rocking back from them.
+    expect(Math.abs(told(h).surface.z)).toBeGreaterThan(0.05);
+    stand(h, 8);
+    expect(surfaceAt(h).y).toBeCloseTo(rest, 1);
+    expect(Math.abs(told(h).surface.z)).toBeLessThan(0.02);
+  });
+
+  it("holds the same water whatever it does", () => {
+    const h = new HerzieModel(look);
+    h.update(1 / 60, 0);
+    const volume = shown(h);
+    expect(volume).toBeGreaterThan(0);
+    const same = () => expect(shown(h) / volume).toBeCloseTo(1, 3);
+    for (let i = 0; i < 40; i++) {
+      walk(h, 1 / 60);
+      same();
+    }
+    h.jump();
+    for (let i = 0; i < 40; i++) {
+      stand(h, 1 / 60);
+      same();
+    }
+    h.dancing = true;
+    for (let i = 0; i < 90; i++) {
+      stand(h, 1 / 60);
+      same();
+    }
+    h.heading = 2;
+    h.root.rotation.z = 0.3;
+    for (let i = 0; i < 30; i++) {
+      stand(h, 1 / 60);
+      same();
+    }
+  });
+
+  it("isn't thrown by being put somewhere else", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    h.root.position.set(300, 12, -80);
+    stand(h, 0.2);
+    expect(Math.hypot(told(h).surface.x, told(h).surface.y)).toBeLessThan(0.01);
+    expect(told(h).motion.x).toBeLessThan(0.05);
+  });
+
+  it("is carried by a ship's deck without being thrown, and tips the way it walks there", () => {
+    const deck = new THREE.Group();
+    deck.rotation.y = Math.PI / 2;
+    const h = new HerzieModel(look);
+    deck.add(h.root);
+    h.setFrame(deck);
+    // The deck lurches about under it.
+    for (let i = 0; i < 90; i++) {
+      deck.position.set(Math.sin(i * 0.4) * 3, Math.sin(i * 0.3), i * 0.2);
+      deck.updateMatrixWorld(true);
+      h.update(1 / 60, 0);
+    }
+    expect(Math.hypot(told(h).surface.x, told(h).surface.y)).toBeLessThan(0.01);
+    // Along the deck's z, which lies along the world's x.
+    for (let i = 0; i < 12; i++) {
+      h.root.position.z += WALK_SPEED / 60;
+      deck.updateMatrixWorld(true);
+      h.update(1 / 60, WALK_SPEED);
+    }
+    expect(told(h).surface.x).toBeLessThan(-0.05);
+    expect(Math.abs(told(h).surface.y)).toBeLessThan(0.02);
+  });
+
+  it("keeps its tilt, as the world sees it, stepping onto a deck", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    walk(h, 0.2);
+    const { x, y } = told(h).surface;
+    expect(y).toBeLessThan(-0.05);
+    const deck = new THREE.Group();
+    deck.rotation.y = 1.1;
+    deck.updateMatrixWorld(true);
+    deck.attach(h.root);
+    h.setFrame(deck);
+    h.update(0, 0);
+    expect(told(h).surface.x).toBeCloseTo(x, 3);
+    expect(told(h).surface.y).toBeCloseTo(y, 3);
+  });
+
+  it("goes on sloshing when its gear changes", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    walk(h, 0.2);
+    const next = new HerzieModel({
+      ...look,
+      equipped: { ...look.equipped, head: "headphones" },
+    });
+    next.carryOver(h);
+    next.update(0, 0);
+    expect(told(next).surface.y).toBeCloseTo(told(h).surface.y, 3);
+    expect(told(next).surface.y).toBeLessThan(-0.05);
+  });
+
+  it("holds none turned to stone: its body is carved solid", () => {
+    const h = new HerzieModel(look);
+    const body = waterOf(h);
+    h.petrify();
+    expect(waterOf(h)).toHaveLength(0);
+    for (const m of body) {
+      expect("GLASS" in m.defines).toBe(false);
+      expect("STONE" in m.defines).toBe(true);
+    }
+  });
+});
+
 describe("shoes", () => {
   /** Whether a point in a shoe's own frame (built at a leg radius of 1, y
    * down, toe −z) is inside it: its upper (SHOE_UPPER's ellipsoid, before
@@ -1938,4 +2153,333 @@ describe("Eivind's wings", () => {
     }
     expect(quiet).toBe(true);
   });
+});
+
+describe("Eivind's halo", () => {
+  const LOOK = {
+    seed: "model-test",
+    stage: 3,
+    equipped: { head: "eivinds-halo" },
+  };
+  type Flown = {
+    halo: {
+      model: {
+        group: THREE.Group;
+        settled: boolean;
+        /** Seconds until its next act, and whether that's an escape. */
+        nextAct: number;
+        leaving: boolean;
+      };
+      at: number;
+    };
+    meshes: THREE.Mesh[];
+  };
+  /** Has its halo start its next act now: a look, or an escape attempt. */
+  const cue = (h: HerzieModel, leaving: boolean) => {
+    const { model } = (h as unknown as Flown).halo;
+    model.leaving = leaving;
+    model.nextAct = 0;
+  };
+  /** Whether its eyes, or its wings, are showing. */
+  const shows = (h: HerzieModel, name: "eye" | "wing") =>
+    (h as unknown as Flown).halo.model.group.getObjectByName(name)?.visible;
+  /** How far over the sphere it flies from the halo is (creature space is
+   * y down: over is less), in creature units. */
+  const liftOf = (h: HerzieModel) => {
+    const { halo, meshes } = h as unknown as Flown;
+    return meshes[halo.at].position.y - halo.model.group.position.y;
+  };
+  const run = (h: HerzieModel, frames: number, speed = 0) => {
+    for (let i = 0; i < frames; i++) h.update(1 / 60, speed);
+  };
+  /** A herzie whose halo isn't about to do anything but hover. */
+  const content = () => {
+    const h = new HerzieModel(LOOK);
+    (h as unknown as Flown).halo.model.nextAct = 1e9;
+    return h;
+  };
+
+  it("hovers clear of everything on the head", () => {
+    const h = content();
+    run(h, 120);
+    const { halo } = h as unknown as Flown;
+    const { spheres } = buildCreatureModel(
+      LOOK.seed,
+      LOOK.stage,
+      LOOK.equipped,
+    );
+    let top = Number.POSITIVE_INFINITY;
+    for (const s of spheres) {
+      if (s.zone === "wearable") continue;
+      if (s.part !== "head" && s.part !== "ear" && s.part !== "spike") continue;
+      top = Math.min(top, s.center[1] - s.radius);
+    }
+    expect(halo.model.group.position.y).toBeLessThan(top);
+  });
+
+  it("is left behind in the air by a hop, and catches up", () => {
+    const h = content();
+    run(h, 120);
+    const resting = liftOf(h);
+    h.jump();
+    let most = resting;
+    let least = resting;
+    for (let i = 0; i < 90; i++) {
+      h.update(1 / 60, 0);
+      most = Math.max(most, liftOf(h));
+      least = Math.min(least, liftOf(h));
+    }
+    // Pushed up by the head on the way up, never through it; left well
+    // over it on the way down.
+    expect(least).toBeGreaterThan(resting - 0.35);
+    expect(most).toBeGreaterThan(resting + 0.15);
+    run(h, 180);
+    expect(Math.abs(liftOf(h) - resting)).toBeLessThan(0.1);
+  });
+
+  it("trails behind a run", () => {
+    const h = content();
+    const { halo } = h as unknown as Flown;
+    run(h, 60);
+    const z = halo.model.group.position.z;
+    // Running the way it faces: forward is −z in creature space.
+    for (let i = 0; i < 60; i++) {
+      h.root.position.z += (4 * 1) / 60;
+      h.update(1 / 60, 4);
+    }
+    expect(halo.model.group.position.z).toBeGreaterThan(z + 0.05);
+  });
+
+  it("lands on the head when it sits, and takes off again", () => {
+    const h = content();
+    run(h, 120);
+    const hovering = liftOf(h);
+    h.sitting = true;
+    run(h, 240);
+    const landed = liftOf(h);
+    expect(landed).toBeLessThan(hovering - 0.2);
+    h.sitting = false;
+    run(h, 240);
+    expect(liftOf(h)).toBeGreaterThan(landed + 0.2);
+  });
+
+  it("goes quiet once there's nothing to chase", () => {
+    const h = new HerzieModel(LOOK);
+    const { halo } = h as unknown as Flown;
+    h.jump();
+    run(h, 10);
+    expect(halo.model.settled).toBe(false);
+    expect(h.dangleSettled).toBe(false);
+    // It may have a look meanwhile: wait that out, to a still moment.
+    let quiet = false;
+    for (let i = 0; i < 1200 && !quiet; i++) {
+      h.update(1 / 60, 0);
+      quiet = halo.model.settled;
+    }
+    expect(quiet).toBe(true);
+  });
+
+  it("has a look now and then: eyes out and in again, and no more", () => {
+    const h = content();
+    const { halo } = h as unknown as Flown;
+    run(h, 120);
+    const resting = liftOf(h);
+    expect(shows(h, "eye")).toBe(false);
+    cue(h, false);
+    let looked = false;
+    for (let i = 0; i < 240; i++) {
+      h.update(1 / 60, 0);
+      looked ||= shows(h, "eye") === true;
+      expect(shows(h, "wing")).toBe(false);
+      expect(Math.abs(liftOf(h) - resting)).toBeLessThan(0.15);
+    }
+    expect(looked).toBe(true);
+    expect(shows(h, "eye")).toBe(false);
+    // Next time, it tries to leave; the time after, it only looks.
+    expect(halo.model.leaving).toBe(true);
+    halo.model.nextAct = 0;
+    run(h, 150);
+    expect(shows(h, "wing")).toBe(true);
+    expect(halo.model.leaving).toBe(false);
+  });
+
+  it("is a plain ring until it tries to leave: eyes, then wings, up, and back", () => {
+    const h = content();
+    const { halo } = h as unknown as Flown;
+    run(h, 120);
+    const resting = liftOf(h);
+    expect(shows(h, "eye")).toBe(false);
+    expect(shows(h, "wing")).toBe(false);
+    cue(h, true);
+    let eyesAt = -1;
+    let wingsAt = -1;
+    let highest = resting;
+    let highAt = -1;
+    for (let i = 0; i < 460; i++) {
+      h.update(1 / 60, 0);
+      if (eyesAt < 0 && shows(h, "eye")) eyesAt = i;
+      if (wingsAt < 0 && shows(h, "wing")) wingsAt = i;
+      if (liftOf(h) > highest) {
+        highest = liftOf(h);
+        highAt = i;
+      }
+    }
+    // Its eyes pop out first, its wings a while after; only then does it
+    // go, and it gets a good way up.
+    expect(eyesAt).toBeGreaterThanOrEqual(0);
+    expect(wingsAt).toBeGreaterThan(eyesAt + 30);
+    expect(highAt).toBeGreaterThan(wingsAt + 60);
+    expect(highest).toBeGreaterThan(resting + 0.4);
+    // It doesn't get away: back where it hovers, a plain ring again.
+    halo.model.nextAct = 1e9;
+    run(h, 120);
+    expect(Math.abs(liftOf(h) - resting)).toBeLessThan(0.1);
+    expect(shows(h, "eye")).toBe(false);
+    expect(shows(h, "wing")).toBe(false);
+    expect(halo.model.settled).toBe(true);
+  });
+
+  it("cuts an attempt short when the herzie sits down under it", () => {
+    const h = content();
+    cue(h, true);
+    run(h, 150);
+    expect(shows(h, "wing")).toBe(true);
+    h.sitting = true;
+    run(h, 180);
+    expect(shows(h, "eye")).toBe(false);
+    expect(shows(h, "wing")).toBe(false);
+  });
+});
+
+describe("dancing to the music's beat", () => {
+  /** Runs `seconds` of 60fps frames on a clock it controls, returning how
+   * far off the music's beat its own lands at the end (in beats, 0..0.5). */
+  function danceFor(
+    h: HerzieModel,
+    seconds: number,
+    clock: { now: number },
+    beat: { at: number; ms: number },
+  ) {
+    for (let i = 0; i < seconds * 60; i++) {
+      clock.now += 1000 / 60;
+      h.update(1 / 60, 0);
+    }
+    let ms = beat.ms;
+    while (ms < 300) ms *= 2;
+    while (ms >= 600) ms /= 2;
+    const want = ((((clock.now - beat.at) / ms) % 1) + 1) % 1;
+    const d = Math.abs(h.danceBeat - want);
+    return Math.min(d, 1 - d);
+  }
+
+  function withClock<T>(run: (clock: { now: number }) => T): T {
+    const clock = { now: 10_000 };
+    const now = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => clock.now);
+    try {
+      return run(clock);
+    } finally {
+      now.mockRestore();
+    }
+  }
+
+  it("starts on the beat, and keeps on it at the song's tempo", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      const beat = { at: 9_870, ms: 60000 / 124 };
+      h.musicBeat = beat;
+      h.dancing = true;
+      expect(danceFor(h, 0.05, clock, beat)).toBeLessThan(0.02);
+      expect(danceFor(h, 20, clock, beat)).toBeLessThan(0.02);
+    }));
+
+  it("dances a slow song's beat in halves, a fast one's every other beat", () =>
+    withClock((clock) => {
+      for (const bpm of [72, 196, 230]) {
+        const h = new HerzieModel(LOOK);
+        const beat = { at: clock.now - 123, ms: 60000 / bpm };
+        h.musicBeat = beat;
+        h.dancing = true;
+        expect(danceFor(h, 10, clock, beat)).toBeLessThan(0.02);
+      }
+    }));
+
+  it("keeps dancing a beat the same way while its tempo hovers at 100 BPM", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      // Heard a hair to either side of 600 ms from one estimate to the
+      // next: first as over it, so danced in halves.
+      const at = clock.now - 123;
+      const over = { at, ms: 600.02 };
+      h.musicBeat = over;
+      h.dancing = true;
+      danceFor(h, 2, clock, over);
+      let worst = 0;
+      for (let i = 0; i < 40; i++) {
+        h.musicBeat = i % 2 ? over : { at, ms: 599.98 };
+        worst = Math.max(worst, danceFor(h, 0.25, clock, over));
+      }
+      // Still in halves throughout, not now whole and now halved.
+      expect(worst).toBeLessThan(0.03);
+    }));
+
+  it("moves onto a beat that shifts, without a jump", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      const beat = { at: clock.now, ms: 500 };
+      h.musicBeat = beat;
+      h.dancing = true;
+      danceFor(h, 2, clock, beat);
+      // The song changes: the same tempo, a third of a beat later.
+      const later = { at: beat.at + 500 / 3, ms: 500 };
+      h.musicBeat = later;
+      let last = h.danceBeat;
+      let biggest = 0;
+      for (let i = 0; i < 60; i++) {
+        clock.now += 1000 / 60;
+        h.update(1 / 60, 0);
+        let d = h.danceBeat - last;
+        d -= Math.round(d);
+        biggest = Math.max(biggest, Math.abs(d));
+        last = h.danceBeat;
+      }
+      // A frame moves it about 1/30 of a beat at 500 ms beats, plus a pull.
+      expect(biggest).toBeLessThan(0.08);
+      expect(danceFor(h, 3, clock, later)).toBeLessThan(0.02);
+    }));
+
+  it("sways at half its own pace to music with no beat, and takes up a beat once one's heard", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      h.musicBeat = "none";
+      h.dancing = true;
+      h.update(1 / 60, 0);
+      const start = h.danceBeat;
+      for (let i = 0; i < 39; i++) {
+        clock.now += 10;
+        h.update(0.01, 0);
+      }
+      // 390 ms: half a beat of the dance's own pace.
+      const half = Math.abs(h.danceBeat - start);
+      expect(Math.min(half, 1 - half)).toBeCloseTo(0.5, 1);
+      const beat = { at: clock.now - 77, ms: 60000 / 124 };
+      h.musicBeat = beat;
+      expect(danceFor(h, 6, clock, beat)).toBeLessThan(0.02);
+    }));
+
+  it("dances at its own pace with no beat", () =>
+    withClock((clock) => {
+      const h = new HerzieModel(LOOK);
+      h.dancing = true;
+      h.update(1 / 60, 0);
+      const start = h.danceBeat;
+      for (let i = 0; i < 39; i++) {
+        clock.now += 10;
+        h.update(0.01, 0);
+      }
+      // 390 ms a beat: a whole one on from where it began.
+      const d = Math.abs(h.danceBeat - start);
+      expect(Math.min(d, 1 - d)).toBeLessThan(0.01);
+    }));
 });

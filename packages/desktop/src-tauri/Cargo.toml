@@ -1,6 +1,6 @@
 [package]
 name = "herzies-desktop"
-version = "0.1.0-beta.82"
+version = "0.1.0-beta.83"
 edition = "2021"
 
 [dependencies]
@@ -30,6 +30,9 @@ rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
 tauri-plugin-process = "2.3.1"
 dotenvy = "0.15"
+# System-audio capture (live_audio): the audio callback hands samples to the
+# processing thread through a lock-free single-producer ring.
+rtrb = "0.4"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -53,6 +56,10 @@ libc = "0.2"
 mac-notification-sys = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSWindow", "NSView", "NSControl", "NSButton"] }
+# System-audio capture (live_audio/macos.rs): CATapDescription is created
+# through the objc runtime and the aggregate device's composition is an
+# NSDictionary.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSObject", "NSString", "NSUUID", "NSValue"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
@@ -61,3 +68,7 @@ windows = { version = "0.62", features = [
     "Foundation_Collections",
     "Storage_Streams",
 ] }
+# System-audio capture's WASAPI loopback (live_audio/wasapi.rs). Windows only:
+# on macOS cpal hard-links the 14.2+ process-tap symbols, which breaks launch
+# on older systems.
+cpal = "0.18"

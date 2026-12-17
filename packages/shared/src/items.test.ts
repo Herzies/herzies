@@ -495,17 +495,39 @@ describe("seasonal drop windows", () => {
     expect(bossLootWeights().map((w) => w.itemId)).toContain("eivinds-wings");
   });
 
-  it("makes the shoes and wings Eivind's set: +10 luck, +25% move speed", () => {
-    const set = getItemSet("eivinds-wings");
-    expect(set?.itemIds).toEqual(["eivinds-evasive-pair", "eivinds-wings"]);
+  it("puts Eivind's Halo on the head as mythic boss loot, +20 luck", () => {
+    const item = getItem("eivinds-halo");
+    expect(item?.rarity).toBe("mythic");
+    expect(item?.equipSlot).toBe("head");
+    expect(item?.minStage).toBe(2);
+    expect(getHerzieStats({ head: "eivinds-halo" }).luck).toBe(20);
+    expect(NON_DROPPABLE_ITEM_IDS).not.toContain("eivinds-halo");
+    expect(bossLootWeights().map((w) => w.itemId)).toContain("eivinds-halo");
+  });
+
+  it("makes the shoes, wings and halo Eivind's set: +10 luck with all three", () => {
+    const set = getItemSet("eivinds-halo");
+    expect(set?.itemIds).toEqual([
+      "eivinds-evasive-pair",
+      "eivinds-wings",
+      "eivinds-halo",
+    ]);
     expect(getHerzieStats({ back: "eivinds-wings" }).luck).toBe(15);
-    const both = getHerzieStats({
+    // Two of the three: their own stats, no set bonus.
+    const two = getHerzieStats({
       feet: "eivinds-evasive-pair",
       back: "eivinds-wings",
     });
-    expect(both.moveSpeed).toBe(25);
-    // The wings' 15, and the set's 10.
-    expect(both.luck).toBe(25);
+    expect(two.moveSpeed).toBe(25);
+    expect(two.luck).toBe(15);
+    const all = getHerzieStats({
+      feet: "eivinds-evasive-pair",
+      back: "eivinds-wings",
+      head: "eivinds-halo",
+    });
+    expect(all.moveSpeed).toBe(25);
+    // The wings' 15, the halo's 20, and the set's 10.
+    expect(all.luck).toBe(45);
   });
 });
 
@@ -1889,9 +1911,9 @@ describe("boss loot", () => {
       new URL(`../../../supabase/migrations/${name}`, import.meta.url),
       "utf8",
     );
-  // settle_boss_fight lives in 00114; the roll was last replaced in 00167.
+  // settle_boss_fight lives in 00114; the roll was last replaced in 00177.
   const sql = migration("00114_boss_bonus_loot.sql");
-  const rollSql = migration("00167_streetsmart_wearables.sql");
+  const rollSql = migration("00177_eivinds_halo.sql");
 
   it("rolls from the same weights as bossLootWeights", () => {
     const roll = rollSql.slice(

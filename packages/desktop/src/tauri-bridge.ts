@@ -30,9 +30,10 @@ import type {
   TownLook,
   TradeState,
   TradeUpdate,
+  TutorialAction,
   Vitals,
 } from "@herzies/shared";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -249,6 +250,26 @@ export type QuestBoard = {
   quests: Quest[];
 };
 
+/** A batch of system-audio envelope frames (10 ms each, 100 fps), for
+ * dancing to the beat. */
+export interface LiveFrames {
+  /** Index of the first frame since capture start; a jump means frames were lost. */
+  frame: number;
+  /** Wall-clock time (ms since epoch) of the first frame's audio: when it's heard, or when it was captured, per `LiveCaptureInfo.stampsHeard`. */
+  epochMs: number;
+  /** RMS per 10 ms frame of the mono downmix through each band (same length). */
+  low: number[];
+  mid: number[];
+  high: number[];
+}
+
+export interface LiveCaptureInfo {
+  sampleRate: number;
+  backend: "coreaudio-tap" | "wasapi-loopback";
+  /** `epochMs` is when the audio comes out of the output device; when false, it's the capture time and the output's delay is still to come. */
+  stampsHeard: boolean;
+}
+
 export const herzies = {
   getState: () => invoke<AppState>("get_state"),
 
@@ -283,6 +304,8 @@ export const herzies = {
   login: () => invoke<void>("login"),
   cancelLogin: () => invoke<void>("cancel_login"),
   logout: () => invoke<void>("logout"),
+  /** The email of who's logged in; null with nobody logged in. */
+  getAccountEmail: () => invoke<string | null>("get_account_email"),
   registerHerzie: (name: string) => invoke<void>("register_herzie", { name }),
 
   /** `name` labels the activity line; the code is the fallback. */
@@ -527,6 +550,11 @@ export const herzies = {
    * next sync. */
   attuneCrystal: (attunes: number) =>
     invoke<AttuneCrystalReply>("attune_crystal", { attunes }),
+  /** A step of the tutorial (lib/tutorial.ts): "charge" fills the first
+   * resonance, "skip" leaves it, "restart" starts it over (dev builds). The
+   * Crystal it leaves arrives in the app's state too. */
+  tutorial: (action: TutorialAction) =>
+    invoke<{ crystal: CrystalState }>("tutorial", { action }),
   /** Spend shards to grow the Crystal a tier. */
   upgradeCrystal: () =>
     invoke<
@@ -575,12 +603,35 @@ export const herzies = {
   fetchOngoingTrades: () =>
     invoke<{ trades: OngoingTrade[] }>("fetch_ongoing_trades"),
 
-  /** The Town's bigger window, on or off. Nothing outside the app (the
-   * sandboxes run in a plain browser). */
-  setTownExpanded: (expanded: boolean) =>
+  /** Whether this system can capture its audio output (macOS 14.2+, or
+   * Windows). False outside the app. */
+  liveCaptureSupported: () =>
     isTauri()
-      ? invoke<void>("set_town_expanded", { expanded })
-      : Promise.resolve(),
+      ? invoke<boolean>("live_capture_supported")
+      : Promise.resolve(false),
+  /** Start capturing system audio, replacing a running capture; batches
+   * arrive about every 50 ms until `liveCaptureStop`. Rejects with the
+   * reason (e.g. the permission prompt was left open). */
+  liveCaptureStart: (onFrames: (f: LiveFrames) => void) => {
+    // A Channel needs the Tauri runtime; outside the app this rejects like
+    // any other failed start.
+    if (!isTauri())
+      return Promise.reject(new Error("Live capture needs the desktop app"));
+    const channel = new Channel<LiveFrames>(onFrames);
+    return invoke<LiveCaptureInfo>("live_capture_start", {
+      onFrames: channel,
+    });
+  },
+  liveCaptureStop: () =>
+    isTauri() ? invoke<void>("live_capture_stop") : Promise.resolve(),
+
+  /** The big window, on or off. Nothing outside the app (the sandboxes run
+   * in a plain browser). */
+  setWindowBig: (big: boolean) =>
+    isTauri() ? invoke<void>("set_window_big", { big }) : Promise.resolve(),
+  /** The player's pick of window size, for the app to open at next launch. */
+  saveBigWindow: (big: boolean) =>
+    isTauri() ? invoke<void>("save_big_window", { big }) : Promise.resolve(),
   /** Real OS full screen (macOS: the window's own Space, not just
    * maximised), on or off; useFullscreen follows the result. Nothing
    * outside the app. */
@@ -588,17 +639,6 @@ export const herzies = {
     isTauri()
       ? getCurrentWindow().setFullscreen(on).finally(refreshFullscreen)
       : Promise.resolve(),
-
-  /** Keep the window open when it loses focus (not always-on-top). */
-  setWindowPinned: (pinned: boolean) => {
-    updatePinnedCache(pinned);
-    return invoke<void>("set_window_pinned", { pinned });
-  },
-  getWindowPinned: () =>
-    invoke<boolean>("get_window_pinned").then((pinned) => {
-      updatePinnedCache(pinned);
-      return pinned;
-    }),
 
   /** Float the window above all other windows. */
   setAlwaysOnTop: (on: boolean) => invoke<void>("set_always_on_top", { on }),
@@ -733,38 +773,9 @@ export const herzies = {
   },
 };
 
-// Pin state only changes through herzies.setWindowPinned above, so a
-// module-level cache + listener set is enough to keep hooks in sync without
-// a dedicated Tauri event.
-// Pinned by default (see SettingsFile in storage.rs).
-let pinnedCache = true;
-const pinnedListeners = new Set<(pinned: boolean) => void>();
-
-function updatePinnedCache(pinned: boolean) {
-  if (pinnedCache === pinned) return;
-  pinnedCache = pinned;
-  for (const listener of pinnedListeners) listener(pinned);
-}
-
-/** Tracks the "pin window" preference (window stays open on blur). */
-export function useWindowPinned(): boolean {
-  const [pinned, setPinned] = useState(pinnedCache);
-  useEffect(() => {
-    pinnedListeners.add(setPinned);
-    setPinned(pinnedCache);
-    if (isTauri()) {
-      herzies.getWindowPinned().catch(() => {});
-    }
-    return () => {
-      pinnedListeners.delete(setPinned);
-    };
-  }, []);
-  return pinned;
-}
-
-// Ghost mode mirrors the pin pattern: a module-level cache + listener set
-// keeps every hook in sync. It changes through herzies.setGhostMode, or from
-// the macOS tray menu, which emits "ghost-mode".
+// Ghost mode: a module-level cache + listener set keeps every hook in sync,
+// without a Tauri event of its own for Settings' changes. It changes through
+// herzies.setGhostMode, or from the tray menu, which emits "ghost-mode".
 let ghostModeCache = false;
 const ghostModeListeners = new Set<(enabled: boolean) => void>();
 

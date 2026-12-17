@@ -1,6 +1,7 @@
 import {
   BOBOKU_SCHEME_ID,
   GOLD_SCHEME_ID,
+  LIL_PRINCE_SCHEME_ID,
   MADAS_SCHEME_ID,
   MEDEA_SCHEME_ID,
   NAKATA_SCHEME_ID,
@@ -89,8 +90,8 @@ export const PIP_EQUIPPED: Equipped = {
   color: PIP_SCHEME_ID,
 };
 
-/** Blåmann the skipper's look: grown up (stage 3), sea blue (Poseidon's
- * Gift), in a red Fisherman Beanie (one that has been near a boat) and the Sailor's
+/** Blåmann the skipper's look: grown up (stage 3), teal (Thanks for all the
+ * fish!), in a red Fisherman Beanie (one that has been near a boat) and the Sailor's
  * Starter Pack — a white walrus moustache and his pipe, smoking: an old
  * hand who's crossed the sky more times than he's crossed the street. */
 export const SKIPPER_SEED = "npc:skipper";
@@ -98,7 +99,7 @@ export const SKIPPER_STAGE = 3;
 export const SKIPPER_EQUIPPED: Equipped = {
   head: "fisherman-beanie",
   face: "sailors-starter-pack",
-  color: "poseidons-gift",
+  color: "thanks-for-all-the-fish",
 };
 
 /** Madas's look: stage 2, gold from the bottom up and still grubby at the
@@ -111,4 +112,17 @@ export const MADAS_EQUIPPED: Equipped = {
   head: "plutus-crown",
   face: "fyllings-monocle",
   color: MADAS_SCHEME_ID,
+};
+
+/** The Lil Prince's look: small (stage 2, the size a class is chosen
+ * at), golden hair over a pale green coat (LIL_PRINCE_RAMP), and one of
+ * nearly everything: a lute in one hand, a stick in the other and a cymbal
+ * on his back. (He carries them drawn: see lookOf's `armed`.) */
+export const LIL_PRINCE_SEED = "npc:lil-prince";
+export const LIL_PRINCE_STAGE = 2;
+export const LIL_PRINCE_EQUIPPED: Equipped = {
+  main_hand: "lute",
+  off_hand: "worn-stick",
+  back: "old-cymbal",
+  color: LIL_PRINCE_SCHEME_ID,
 };

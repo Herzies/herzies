@@ -612,10 +612,13 @@ export function ChatPanel({
     switch (actionId) {
       case "add": {
         if (!canAddFriend(code)) return;
+        // Closed first, not once the server has answered: the backend lists
+        // the request as sent before it asks.
+        closeUserMenu();
         const result = await herzies.friendAdd(code!, userMenu.username);
         // Success is logged by the backend, with their name.
         if (!result.success) onActivity?.(result.message);
-        break;
+        return;
       }
       case "profile": {
         if (!code) return;

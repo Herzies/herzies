@@ -93,4 +93,14 @@ describe("footprints", () => {
     trail.step(map, prints, MID - 2, 0, 0, 1, 0.1, 0.6);
     expect(prints.live(0.1)).toEqual([]);
   });
+
+  it("leaves none for the way walked while the Town wasn't drawn", () => {
+    const prints = new Footprints(64);
+    const map = emptyMap();
+    const trail = new Trail(0.35);
+    trail.step(map, prints, 0, 0, 0, 1, 0, 0);
+    // Paused a minute: it's a few steps further on when the Town's back.
+    trail.step(map, prints, 1.5, 0, 0, 1, 60, 0.5);
+    expect(prints.prints).toEqual([]);
+  });
 });

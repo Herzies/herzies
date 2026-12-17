@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { ambient, gustAt, seasonNow } from "./ambient";
 import { chimneysOf } from "./Buildings";
-import { FOOTPRINT_LIFE, footprints, Trail } from "./footprints";
+import { FOOTPRINT_LIFE, footprints, printNow, Trail } from "./footprints";
 import { homeMode } from "./homeMode";
 import {
   cellCenter,
@@ -684,15 +684,15 @@ const printMaterial = new THREE.ShaderMaterial({
   depthWrite: false,
   polygonOffset: true,
   polygonOffsetFactor: -2,
-  uniforms: { uTime: ambient.uTime, uLight: ambient.uLight },
+  uniforms: { uNow: { value: 0 }, uLight: ambient.uLight },
   vertexShader: /* glsl */ `
     attribute float born;
     attribute float depth;
-    uniform float uTime;
+    uniform float uNow;
     varying float vAlpha;
     void main() {
-      float age = uTime - born;
-      vAlpha = depth * 0.8 * ( 1.0 - smoothstep( ${(FOOTPRINT_LIFE * 0.4).toFixed(2)}, ${FOOTPRINT_LIFE.toFixed(2)}, age ) ) * step( 0.0, age );
+      float age = uNow - born;
+      vAlpha = depth * 0.8 * ( 1.0 - smoothstep( ${(FOOTPRINT_LIFE * 0.4).toFixed(2)}, ${FOOTPRINT_LIFE.toFixed(2)}, age ) );
       gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4( position, 1.0 );
     }
   `,
@@ -717,6 +717,10 @@ function SnowPrints({ map }: { map: TownMap }) {
   const trail = useMemo(() => new Trail(0), []);
   const ref = useRef<THREE.InstancedMesh>(null);
   const shown = useRef(-1);
+  /** When the prints were last placed. Their times go to the shader as of
+   * then (`born`, and `uNow` each frame): seconds since the app started
+   * are more than its floats can fade by. */
+  const placedAt = useRef(0);
   const feet = useMemo(() => new THREE.Vector3(), []);
   const attrs = useMemo(
     () => ({
@@ -745,7 +749,7 @@ function SnowPrints({ map }: { map: TownMap }) {
   const scale = useMemo(() => new THREE.Vector3(), []);
 
   useFrame(() => {
-    const t = ambient.uTime.value;
+    const t = printNow();
     const body = rt.playerBody;
     if (body) {
       body.getWorldPosition(feet);
@@ -762,19 +766,22 @@ function SnowPrints({ map }: { map: TownMap }) {
       );
     }
     const mesh = ref.current;
-    if (!mesh || shown.current === footprints.version) return;
-    shown.current = footprints.version;
-    footprints.prints.forEach((p, i) => {
-      q.setFromAxisAngle(up, p.yaw);
-      m.compose(pos.set(p.x, p.y + 0.02, p.z), q, scale.setScalar(p.size));
-      mesh.setMatrixAt(i, m);
-      attrs.born.setX(i, p.born);
-      attrs.depth.setX(i, p.depth);
-    });
-    mesh.count = footprints.prints.length;
-    mesh.instanceMatrix.needsUpdate = true;
-    attrs.born.needsUpdate = true;
-    attrs.depth.needsUpdate = true;
+    if (mesh && shown.current !== footprints.version) {
+      shown.current = footprints.version;
+      placedAt.current = t;
+      footprints.prints.forEach((p, i) => {
+        q.setFromAxisAngle(up, p.yaw);
+        m.compose(pos.set(p.x, p.y + 0.02, p.z), q, scale.setScalar(p.size));
+        mesh.setMatrixAt(i, m);
+        attrs.born.setX(i, p.born - t);
+        attrs.depth.setX(i, p.depth);
+      });
+      mesh.count = footprints.prints.length;
+      mesh.instanceMatrix.needsUpdate = true;
+      attrs.born.needsUpdate = true;
+      attrs.depth.needsUpdate = true;
+    }
+    printMaterial.uniforms.uNow.value = t - placedAt.current;
   });
   return (
     <instancedMesh

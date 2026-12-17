@@ -515,9 +515,6 @@ function DeckSlot({
     // The same condensed card as the bag's. Above the box when there's room
     // (the deck sits at the bottom of the herzie), else below.
     <HoverPreview
-      alwaysAbove={false}
-      estWidth={180}
-      estHeight={80}
       content={
         <CompactItemPreview
           itemId={itemId}

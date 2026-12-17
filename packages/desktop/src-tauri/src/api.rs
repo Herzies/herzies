@@ -456,10 +456,23 @@ async fn api_function(
     let data: serde_json::Value =
         serde_json::from_str(&text).map_err(|_| format!("Server returned {status}"))?;
     if !status.is_success() {
-        let msg = data["error"].as_str().unwrap_or("Unknown error");
-        return Err(msg.to_string());
+        return Err(function_error(name, status, &data));
     }
     Ok(data)
+}
+
+/// Why an Edge Function refused: its own `error`; else what the gateway in
+/// front of it says (`message`: the function isn't deployed, the token was
+/// turned away), with which function and the status, since that's a fault
+/// in the setup rather than in what was asked.
+fn function_error(name: &str, status: reqwest::StatusCode, data: &serde_json::Value) -> String {
+    if let Some(error) = data["error"].as_str() {
+        return error.to_string();
+    }
+    match data["message"].as_str() {
+        Some(message) => format!("{name}: {message} ({})", status.as_u16()),
+        None => format!("{name}: server returned {status}"),
+    }
 }
 
 /// Cashes in the Crystal (supabase/functions/attune-crystal). `attunes` is
@@ -479,6 +492,12 @@ pub async fn api_attune_crystal(
 /// Grows the Crystal a tier for shards (supabase/functions/upgrade-crystal).
 pub async fn api_upgrade_crystal(client: &Client) -> Result<serde_json::Value, String> {
     api_function(client, "upgrade-crystal", serde_json::json!({})).await
+}
+
+/// A step of the tutorial (supabase/functions/tutorial): `action` is
+/// "charge", "skip" or "restart". Answers with the Crystal as it is now.
+pub async fn api_tutorial(client: &Client, action: &str) -> Result<serde_json::Value, String> {
+    api_function(client, "tutorial", serde_json::json!({ "action": action })).await
 }
 
 /// Dev-only: spawns a real, pickup-able world drop for the "Spawn Item
@@ -1664,6 +1683,33 @@ pub async fn api_chat_send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_error_says_what_the_function_or_its_gateway_said() {
+        let not_found = reqwest::StatusCode::NOT_FOUND;
+        // The function's own refusal, as it words it.
+        assert_eq!(
+            function_error(
+                "tutorial",
+                reqwest::StatusCode::FORBIDDEN,
+                &serde_json::json!({ "error": "Not available for this account" }),
+            ),
+            "Not available for this account"
+        );
+        // A function that isn't deployed: the gateway answers, with no `error`.
+        assert_eq!(
+            function_error(
+                "tutorial",
+                not_found,
+                &serde_json::json!({ "code": "NOT_FOUND", "message": "Requested function was not found" }),
+            ),
+            "tutorial: Requested function was not found (404)"
+        );
+        assert_eq!(
+            function_error("tutorial", not_found, &serde_json::json!({})),
+            "tutorial: server returned 404 Not Found"
+        );
+    }
 
     // One test because the helpers mutate a single process-global atomic;
     // splitting would race under cargo's parallel test runner.

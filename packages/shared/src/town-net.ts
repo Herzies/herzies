@@ -637,7 +637,36 @@ export type TownPlayer = {
   gm?: true;
   /** The title it wears (titles.ts), shown over its name. */
   title?: string;
+  /** The beat of the music it's listening to, when its app hears one;
+   * "none", music with no beat (its herzie sways). */
+  beat?: TownBeat | "none";
 };
+
+/** The beat of a player's music, which its herzie dances on. */
+export type TownBeat = {
+  bpm: number;
+  /** A beat's time, server ms. */
+  at: number;
+};
+
+/** The tempos a beat may have: anything outside isn't music's. */
+export const TOWN_BEAT_MIN_BPM = 40;
+export const TOWN_BEAT_MAX_BPM = 260;
+/** The most often a player's beat goes out. */
+export const TOWN_BEAT_EVERY_MS = 500;
+
+/** Whether `x` is a beat as the wire carries it. */
+export function isTownBeat(x: unknown): x is TownBeat {
+  if (typeof x !== "object" || x === null) return false;
+  const { bpm, at } = x as Record<string, unknown>;
+  return (
+    typeof bpm === "number" &&
+    bpm >= TOWN_BEAT_MIN_BPM &&
+    bpm <= TOWN_BEAT_MAX_BPM &&
+    typeof at === "number" &&
+    Number.isFinite(at)
+  );
+}
 
 /** What a duelist sends about a duel (see duel.ts). */
 export type DuelClientOp =
@@ -764,6 +793,11 @@ export type ClientMessage =
    * unless the ticket says you own it, and at most one per
    * EMOTE_COOLDOWN_MS. */
   | { t: "emote"; e: string }
+  /** The beat of the music you're listening to ("none": music with no
+   * beat; null: nothing heard), for your herzie to dance (or sway) on in
+   * everyone's Town. Sent when it changes; one sooner than
+   * TOWN_BEAT_EVERY_MS after the last is dropped. */
+  | { t: "beat"; beat: TownBeat | "none" | null }
   /** Knocked out in a raid, and giving up: out of the fight for good (no
    * reward). The app then respawns you in town. */
   | { t: "forfeit" }
@@ -1075,6 +1109,9 @@ export type ServerMessage =
   | { t: "stance"; id: number; heal: boolean }
   /** Someone in the room played an emote. Older apps ignore it. */
   | { t: "emote"; id: number; e: string }
+  /** Someone's music has a new beat ("none": music with no beat; null:
+   * nothing heard). Older apps ignore it. */
+  | { t: "beat"; id: number; beat: TownBeat | "none" | null }
   /** A Bard began a resurrect on `target` (done at `until`), or it stopped
    * (`target` null). */
   | { t: "channel"; by: number; target: number | null; until: number }

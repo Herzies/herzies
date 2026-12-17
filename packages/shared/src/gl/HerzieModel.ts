@@ -42,14 +42,17 @@ import {
   castWeight,
   creaturePoseOffsets,
   creatureSeatDrop,
+  DANCE_BEAT_FRAMES,
   DANCE_LOOP_FRAMES,
   danceHopLift,
   dangledAxis,
+  type HaloProp,
   HELD_ARM,
   HUSH,
   hasDangleEquipped,
   hasTranslucentSkin,
   hasTweedSkin,
+  hasWaterSkin,
   heldPoses,
   heldSwing,
   hushBody,
@@ -98,6 +101,19 @@ import {
   type TieSim,
 } from "../tie-physics.js";
 import {
+  createWaterSim,
+  DEFAULT_WATER_CONFIG,
+  levelFor,
+  reframeWater,
+  stepWater,
+  volumeBelow,
+  type WaterConfig,
+  type WaterInput,
+  type WaterSim,
+  type WaterSurface,
+  waterSurface,
+} from "../water-physics.js";
+import {
   type AnimationState,
   IDLE_FPS,
   newAnimationState,
@@ -118,6 +134,7 @@ import {
   seededRandom,
   stepCompanion,
 } from "./companion.js";
+import { Halo, haloReach } from "./halo.js";
 import {
   GLASS_ORDER,
   GLASS_PREPASS_ORDER,
@@ -126,8 +143,13 @@ import {
   glassShadowMaterial,
   type HerzieLighting,
   herzieMaterial,
+  ledMaterial,
+  MAX_WATER_PARTS,
   type SchemeUniforms,
   setRestPlace,
+  type WaterUniforms,
+  waterClock,
+  waterUniforms,
 } from "./herzieMaterial.js";
 import { PipeSmoke } from "./pipeSmoke.js";
 import {
@@ -201,6 +223,37 @@ export type HerzieModelOptions = {
 
 /** The old renderer's dance loop: 65ms a frame. */
 const DANCE_FPS = 1000 / 65;
+/** Seconds of the dance between beats at its own pace (390 ms). */
+const DANCE_BEAT_S = DANCE_BEAT_FRAMES / DANCE_FPS;
+/** A music beat is danced to within these lengths (ms): a slower song's
+ * beat is danced in halves, a faster one's every other beat, so the dance
+ * never drags or blurs (100–200 BPM). */
+const MUSIC_BEAT_MIN_MS = 300;
+const MUSIC_BEAT_MAX_MS = 600;
+/** How far past either of those (a share of it) a beat being danced may go
+ * before it's danced another way. A tempo right at one (100 BPM is) is
+ * heard a hair to either side of it from one moment to the next, and would
+ * be danced now whole, now in halves. */
+const MUSIC_BEAT_SLACK = 0.06;
+/** How quickly the dance's beat is pulled onto the music's, per second. */
+const MUSIC_BEAT_PULL = 3;
+
+/** The music's beat, to dance on (`HerzieModel.musicBeat`). */
+export type MusicBeat = {
+  /** A beat's time, `performance.now()` ms. */
+  at: number;
+  /** A beat's length, ms. */
+  ms: number;
+};
+/** What's heard of the music's beat: the beat; "none", music with no beat
+ * to be heard (ambient, or one still being listened for), swayed to calmly
+ * rather than danced; or null, the music unheard, danced to at its own
+ * pace. */
+export type HeardBeat = MusicBeat | "none" | null;
+/** How quickly it eases between the dance and the calm sway, per second. */
+const CALM_BLEND_RATE = 2;
+/** The calm sway's pace, against the dance's own. */
+const SWAY_PACE = 0.5;
 /** How quickly dancing fades in and out, per second. */
 const DANCE_BLEND_RATE = 6;
 /** How quickly it sits down and stands up (per second). */
@@ -509,6 +562,16 @@ const SURGE_MAX_STRETCH = 0.07;
 const SURGE_TILT = 0.1;
 const SURGE_MAX_TILT = 0.12;
 
+/** How full a water-filled herzie is (a water skin, see hasWaterSkin): its
+ * surface, at rest, this far up what its scheme paints. Just under a grown
+ * one's eyes. */
+const WATER_FILL = 0.6;
+/** How its water moves: under the gravity it jumps in. */
+const WATER_CONFIG: WaterConfig = {
+  ...DEFAULT_WATER_CONFIG,
+  gravity: JUMP_GRAVITY,
+};
+
 // Geometries are shared between herzies, cached by size, and kept for the
 // app's lifetime: there are only a handful of distinct ones.
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 20, 14);
@@ -517,6 +580,22 @@ const UP = new THREE.Vector3(0, 1, 0);
 const scratch = new THREE.Vector3();
 const scratchScale = new THREE.Vector3();
 const scratchBox = new THREE.Box3();
+/** Scratch for stepWater: the middle of the water; the world's up, x and z
+ * as creature space has them; its surface's normal; its space; and what
+ * its sim is handed and hands back. */
+const waterAt = new THREE.Vector3();
+const waterUp = new THREE.Vector3();
+const waterX = new THREE.Vector3();
+const waterZ = new THREE.Vector3();
+const waterNormal = new THREE.Vector3();
+const waterSpace = new THREE.Matrix4();
+const waterInput: WaterInput = { position: [0, 0, 0], turnRate: 0, radius: 0 };
+const waterShown: WaterSurface = {
+  slopeX: 0,
+  slopeZ: 0,
+  dish: 0,
+  agitation: 0,
+};
 
 /** A string's hash, to seed something by it. */
 function hashSeed(text: string): number {
@@ -846,6 +925,9 @@ export class HerzieModel {
   readonly anim: AnimationState;
   /** Music is playing: dance (fades in and out). */
   dancing = false;
+  /** The music's beat, when it's known: the dance lands on it. "none"
+   * sways calmly instead; null dances at its own pace. */
+  musicBeat: HeardBeat = null;
   /** On a seat: legs out in front, resting on its bottom (eased). */
   sitting = false;
   /** Aiming: its class gear in its hands, drawn off its back (see DRAW).
@@ -883,6 +965,8 @@ export class HerzieModel {
   /** 0 not dancing to 1 dancing, eased. */
   private danceWeight = 0;
   private danceTime = 0;
+  /** 0 the dance to 1 the calm sway (music with no beat), eased. */
+  private calmWeight = 0;
   /** 0 standing to 1 seated, eased. */
   private sitWeight = 0;
   /** How far it settles when seated, in creature units (see
@@ -893,6 +977,10 @@ export class HerzieModel {
   private readonly surgeTuning: SurgeTuning;
   /** Seconds since it started dancing (0 when it isn't): the surges' beat. */
   private danceClock = 0;
+  /** How many of the music's beats one of the dance's is (0.5: danced in
+   * halves, 2: every other beat): kept from frame to frame (see
+   * dancedBeatMs). 0 with no beat to dance to. */
+  private beatScale = 0;
   /** The companion's biggest part (its core), and which side of the herzie
    * it's on (+1: the herzie is toward +x), for surging it in place. */
   private readonly surgeCore: number;
@@ -1013,6 +1101,11 @@ export class HerzieModel {
   /** Its wings (Eivind's), beaten by hand rather than simulated; null
    * without them. */
   private readonly wings: Wings | null = null;
+  /** Its halo (Eivind's), which flies over the head rather than riding it
+   * (halo.ts): the sphere whose pose says where the head has got to, and
+   * where the halo rests from there. Null without one. */
+  private halo: { model: Halo; at: number; offset: THREE.Vector3 } | null =
+    null;
   /** For a herzie with no arms: the hand it grows to cast with, beside its
    * head, and where on the head it grows from. */
   private readonly popHand: {
@@ -1121,6 +1214,19 @@ export class HerzieModel {
    * for it, whatever setTint says. */
   private readonly overGlass: THREE.Mesh[] = [];
   private readonly overGlassMaterials = new Set<THREE.Material>();
+  /** Its water (a water skin, see hasWaterSkin): how it's sloshing; the
+   * parts of its body that hold it (each a sphere: its mesh, and its
+   * radius in creature space); how much of it there is (see volumeBelow);
+   * what its glass draws it by; and, from its last step, its surface's
+   * radius in the world and which way the body faced. Null without any. */
+  private water: {
+    sim: WaterSim;
+    parts: { mesh: THREE.Mesh; radius: number }[];
+    volume: number;
+    uniforms: WaterUniforms;
+    radius: number;
+    facing: number;
+  } | null = null;
   /** Creature-space y of the feet, and of the scheme's painted span. */
   private readonly feetY: number;
   private readonly span: [number, number];
@@ -1198,7 +1304,7 @@ export class HerzieModel {
     this.height = (feet - top) * MODEL_SCALE;
     this.centerHeight = feet * MODEL_SCALE;
     this.span = schemeSpan(spheres);
-    // The scheme's bands, painted on at rest (see setRestPlace).
+    // The scheme's gradient, painted on at rest (see setRestPlace).
     this.scheme.uTop.value = this.span[0];
     this.scheme.uSpan.value = Math.max(1e-6, this.span[1] - this.span[0]);
     // A cloak, on a herzie with a back to hang it from.
@@ -1268,6 +1374,16 @@ export class HerzieModel {
         radius: this.wings.reach.radius,
         zone: "wearable",
         part: "wings",
+      });
+    }
+    // A halo gets left behind in the air: as far as a hop can leave it.
+    const haloProp = spheres.find((s) => s.prop?.kind === "halo")?.prop;
+    if (haloProp?.kind === "halo") {
+      drawing.push({
+        center: haloProp.center,
+        radius: haloReach(haloProp),
+        zone: "wearable",
+        part: "halo",
       });
     }
     this.bounds = turnBounds([...spheres, ...drawing], feet);
@@ -1362,6 +1478,12 @@ export class HerzieModel {
     const ramp = scheme ? schemeShades(scheme) : null;
     const glass = hasTranslucentSkin(look.equipped, look.params);
     const tweed = hasTweedSkin(look.equipped, look.params);
+    // A water skin: what its glass draws its water by, and the parts that
+    // hold it, found as they're built.
+    const water = hasWaterSkin(look.equipped, look.params)
+      ? waterUniforms()
+      : null;
+    const waterParts: { mesh: THREE.Mesh; radius: number }[] = [];
     // The ground props (the boombox) go in a group of their own that can be
     // scaled about where they stand: shown or hidden apart from the herzie
     // (see setAccessories). Two groups, so the parts keep their places in
@@ -1421,6 +1543,25 @@ export class HerzieModel {
         this.meshes.push(mesh);
         parent.add(mesh);
         if (!propGroups.has(s.prop)) {
+          if (s.prop.kind === "halo") {
+            // It flies itself (see stepHalo), from where the pose has this
+            // sphere of it.
+            const model = this.dressHalo(
+              s.prop,
+              options.lighting,
+              hashSeed(look.seed) ^ (options.seed ?? 0),
+            );
+            parent.add(model.group);
+            propGroups.set(s.prop, model.group);
+            this.halo = {
+              model,
+              at: i,
+              offset: new THREE.Vector3(...s.prop.center).sub(
+                new THREE.Vector3(...s.center),
+              ),
+            };
+            continue;
+          }
           const isGround = s.part === "ground";
           const group = buildPropModel(s.prop, (color, matte, gloss) => {
             const shading = primitiveShading(
@@ -1562,6 +1703,7 @@ export class HerzieModel {
           undefined,
           isGlass,
           isTweed,
+          water ?? undefined,
         );
         byShading.set(key, material);
         this.materials.push(material);
@@ -1599,6 +1741,40 @@ export class HerzieModel {
               ? this.anchored
               : this.creature;
       parent.add(mesh);
+      // The body's glass holds its water: each sphere of it.
+      if (
+        water &&
+        isGlass &&
+        shading.schemePainted &&
+        !s.shape &&
+        parent === this.creature
+      ) {
+        waterParts.push({ mesh, radius: s.radius });
+      }
+    }
+    if (water && waterParts.length > 0) {
+      // The biggest first (its glass draws the water to its scale), and
+      // only the biggest, should there be more than the glass works through.
+      waterParts.sort((a, b) => b.radius - a.radius);
+      waterParts.length = Math.min(waterParts.length, MAX_WATER_PARTS);
+      // How much water: what's under its level as it stands at rest.
+      // Creature space is y down: flipped, for a surface that faces up.
+      const held = water.uWaterParts.value;
+      waterParts.forEach(({ mesh, radius }, i) => {
+        const { x, y, z } = mesh.position;
+        held.set([x, -y, z, radius], i * 4);
+      });
+      const level =
+        this.span[0] + (1 - WATER_FILL) * (this.span[1] - this.span[0]);
+      water.uWaterPartCount.value = waterParts.length;
+      this.water = {
+        sim: createWaterSim(),
+        parts: waterParts,
+        volume: volumeBelow(held, waterParts.length, 0, 1, 0, -level),
+        uniforms: water,
+        radius: 0,
+        facing: Number.NaN,
+      };
     }
     this.armAt = {
       "arm-l": spheres.findIndex((sp) => sp.part === "arm-l"),
@@ -1734,6 +1910,7 @@ export class HerzieModel {
     this.pose();
     this.animateBody();
     this.drawCloak();
+    this.stepWater(0);
   }
 
   /** Cast a sonic wave from its hand, aimed `pitch` radians above level:
@@ -1880,6 +2057,50 @@ export class HerzieModel {
     return parent ? parent.localToWorld(out) : out;
   }
 
+  /**
+   * Puts its class gear on display: nothing else of it is drawn, and `root`
+   * is turned and moved so the gear stands about its parent's origin, its
+   * length up (+y) and its face to the front (+z). `box` is set to what the
+   * gear takes up there. False (and nothing done) with no gear. For a model
+   * made only for that: called before `root` is put anywhere, and it isn't
+   * update()d again.
+   */
+  displayGear(box: THREE.Box3): boolean {
+    const at = Object.values(this.heldMeshes).flat();
+    const socket = at.length > 0 ? this.model.spheres[at[0]].held : undefined;
+    if (!socket) return false;
+    // Posed as it rests: slung on the back.
+    this.root.position.set(0, 0, 0);
+    this.root.quaternion.identity();
+    this.update(0, 0);
+    this.root.updateMatrixWorld(true);
+    const gear = new Set(at.map((i) => this.meshes[i]));
+    this.root.traverse((o) => {
+      const drawn = o as THREE.Mesh & THREE.Points & THREE.Line;
+      if (drawn.isMesh || drawn.isPoints || drawn.isLine)
+        o.visible = gear.has(drawn);
+    });
+    const inRoot = new THREE.Matrix4()
+      .copy(this.root.matrixWorld)
+      .invert()
+      .multiply(this.creature.matrixWorld);
+    const up = new THREE.Vector3(...socket.long).transformDirection(inRoot);
+    const front = new THREE.Vector3(...socket.face).transformDirection(inRoot);
+    front.addScaledVector(up, -front.dot(up)).normalize();
+    const turn = new THREE.Matrix4()
+      .makeBasis(new THREE.Vector3().crossVectors(up, front), up, front)
+      .transpose();
+    this.root.quaternion.setFromRotationMatrix(turn);
+    this.root.updateMatrixWorld(true);
+    box.makeEmpty();
+    for (const mesh of gear) box.expandByObject(mesh);
+    // About the middle of what it takes up.
+    const middle = box.getCenter(new THREE.Vector3());
+    this.root.position.sub(middle);
+    box.translate(middle.negate());
+    return true;
+  }
+
   /** Advances the animation and poses the parts. Call every frame. */
   update(dt: number, speed: number): void {
     // A frame after a long stall (hidden page, wake) must not simulate the
@@ -1891,11 +2112,12 @@ export class HerzieModel {
     stepAnimation(this.anim, dt, speed);
     this.stepDance(dt);
     if (this.surge) {
+      // No surges on a sway: there's no beat to land them on.
       stepSurge(
         this.surge,
         dt,
         this.danceClock,
-        this.dancing,
+        this.dancing && this.calmWeight < 0.5,
         this.surgeTuning,
       );
     }
@@ -1919,6 +2141,7 @@ export class HerzieModel {
       cheer;
     this.pose();
     this.animateBody();
+    this.stepWater(dt);
     this.drawCloak();
     this.follow(dt, speed);
     this.stepWalkerAlong(dt, speed);
@@ -2424,9 +2647,12 @@ export class HerzieModel {
     this.lastHeading = from.lastHeading;
     Object.assign(this.anim, from.anim);
     this.dancing = from.dancing;
+    this.musicBeat = from.musicBeat;
     this.danceWeight = from.danceWeight;
     this.danceTime = from.danceTime;
+    this.calmWeight = from.calmWeight;
     this.danceClock = from.danceClock;
+    this.beatScale = from.beatScale;
     this.sitting = from.sitting;
     this.floorSit = from.floorSit;
     this.layAngle = from.layAngle;
@@ -2443,6 +2669,12 @@ export class HerzieModel {
     this.homeFacing = from.homeFacing;
     if (from.lastWorld) this.lastWorld = from.lastWorld.clone();
     this.worldVelocity.copy(from.worldVelocity);
+    // Its water, sloshing as it was.
+    if (this.water && from.water) {
+      this.water.sim = from.water.sim;
+      this.water.facing = from.water.facing;
+      this.water.radius = from.water.radius;
+    }
     // Its set shimmer's sparkles, so equipping something doesn't blink them.
     if (this.shimmer && from.shimmer) this.shimmer.carryOver(from.shimmer);
     // Its pipe's smoke, likewise.
@@ -2493,6 +2725,7 @@ export class HerzieModel {
       at(this.cloak.lastWorld);
       along(this.cloak.worldVelocity);
     }
+    if (this.water) reframeWater(this.water.sim, yaw);
     const f = this.follower?.state;
     if (f) {
       at(f.position);
@@ -2542,6 +2775,12 @@ export class HerzieModel {
   get companionKind(): "flyer" | "walker" | null {
     if (this.walker && !this.walker.pinned) return "walker";
     return this.follower ? "flyer" : null;
+  }
+
+  /** Its floating companion's own node (the companion's core at its
+   * origin), to hang something over it; null with none, or one on foot. */
+  get companionNode(): THREE.Object3D | null {
+    return this.follower?.group ?? null;
   }
 
   /** On foot, sent to fetch: whether it has pounced on it yet. */
@@ -2642,6 +2881,7 @@ export class HerzieModel {
     this.stepThreads(dt, turned, motion);
     this.stepTie(dt, turned, motion);
     this.stepWings(dt, motion);
+    this.stepHalo(dt, motion);
     this.stepCloak(dt, turned);
     if (!this.dangles || !this.canDangle) {
       this.dangleSim = null;
@@ -2770,12 +3010,182 @@ export class HerzieModel {
     });
   }
 
+  /** Flies its halo on, after where the pose has the head and with how it
+   * moved this frame. */
+  private stepHalo(
+    dt: number,
+    motion: ReturnType<HerzieModel["motionThisFrame"]>,
+  ) {
+    const halo = this.halo;
+    if (!halo) return;
+    const at = this.meshes[halo.at].position;
+    halo.model.update(dt, {
+      anchor: [
+        at.x + halo.offset.x,
+        at.y + halo.offset.y,
+        at.z + halo.offset.z,
+      ],
+      velocity: motion.velocity,
+      jump: this.jumpHeight / (this.creature.scale.y || MODEL_SCALE),
+      sit: this.sitWeight,
+    });
+  }
+
+  /** Moves its water on with how its body moved this frame, finds where
+   * its surface sits now, and tells its glass (herzieMaterial's WATER).
+   * With no time passed (a held view), only the last two: the body may
+   * have been turned. */
+  private stepWater(dt: number) {
+    const water = this.water;
+    if (!water) return;
+    const { sim, parts, uniforms } = water;
+    this.creature.updateWorldMatrix(true, false);
+    const world = this.creature.matrixWorld;
+    const e = world.elements;
+
+    // The middle of its water: its parts', by their size. Followed in its
+    // frame's space, so a ship's deck carries it along without throwing it.
+    let size = 0;
+    waterAt.set(0, 0, 0);
+    for (const { mesh, radius } of parts) {
+      const k = radius ** 3;
+      waterAt.addScaledVector(mesh.position, k);
+      size += k;
+    }
+    waterAt.divideScalar(size).applyMatrix4(world);
+    this.frameSpace?.worldToLocal(waterAt);
+    const facing = this.turn.rotation.y;
+    if (dt > 0) {
+      let turned = Number.isNaN(water.facing) ? 0 : facing - water.facing;
+      turned -= Math.round(turned / (Math.PI * 2)) * Math.PI * 2;
+      waterInput.position[0] = waterAt.x;
+      waterInput.position[1] = waterAt.y;
+      waterInput.position[2] = waterAt.z;
+      waterInput.turnRate = turned / dt;
+      waterInput.radius = water.radius;
+      stepWater(sim, dt, waterInput, WATER_CONFIG);
+    }
+    water.facing = facing;
+
+    // Its surface's normal in the world: straight up, tipped by its slope
+    // (which is along its frame's axes).
+    const surface = waterSurface(sim, WATER_CONFIG, waterShown);
+    waterNormal.set(-surface.slopeX, 0, -surface.slopeZ);
+    const steep = waterNormal.length();
+    if (this.frameSpace && steep > 0) {
+      waterNormal
+        .transformDirection(this.frameSpace.matrixWorld)
+        .multiplyScalar(steep);
+    }
+    waterNormal.y += 1;
+    // The world's up and x (z follows) as creature space has them, by how
+    // its planes lie: a squashed body's axes aren't quite the world's.
+    waterUp.set(e[1], e[5], e[9]).normalize();
+    waterX.set(e[0], e[4], e[8]);
+    waterX.addScaledVector(waterUp, -waterX.dot(waterUp)).normalize();
+    waterZ.crossVectors(waterX, waterUp);
+    // And the surface's normal, along those.
+    scratch.set(
+      e[0] * waterNormal.x + e[1] * waterNormal.y + e[2] * waterNormal.z,
+      e[4] * waterNormal.x + e[5] * waterNormal.y + e[6] * waterNormal.z,
+      e[8] * waterNormal.x + e[9] * waterNormal.y + e[10] * waterNormal.z,
+    );
+    let nx = scratch.dot(waterX);
+    let ny = scratch.dot(waterUp);
+    let nz = scratch.dot(waterZ);
+    const long = Math.hypot(nx, ny, nz);
+    nx /= long;
+    ny /= long;
+    nz /= long;
+
+    // The parts that hold it, as posed, along those axes too; and the
+    // level that has all its water under it, however they lie.
+    const held = uniforms.uWaterParts.value;
+    for (let i = 0; i < parts.length; i++) {
+      const at = parts[i].mesh.position;
+      held[i * 4] = at.dot(waterX);
+      held[i * 4 + 1] = at.dot(waterUp);
+      held[i * 4 + 2] = at.dot(waterZ);
+      held[i * 4 + 3] = parts[i].radius;
+    }
+    const level = levelFor(held, parts.length, nx, ny, nz, water.volume);
+    // The middle of the surface: of the discs it cuts the parts in, by
+    // their area. The widest of them is its radius.
+    let ox = 0;
+    let oy = 0;
+    let oz = 0;
+    let area = 0;
+    let widest = 0;
+    let lowest = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < parts.length; i++) {
+      const x = held[i * 4];
+      const y = held[i * 4 + 1];
+      const z = held[i * 4 + 2];
+      const r = held[i * 4 + 3];
+      const along = nx * x + ny * y + nz * z;
+      lowest = Math.min(lowest, along - r);
+      const over = level - along;
+      const disc = r * r - over * over;
+      if (disc <= 0) continue;
+      ox += disc * (x + nx * over);
+      oy += disc * (y + ny * over);
+      oz += disc * (z + nz * over);
+      area += disc;
+      widest = Math.max(widest, disc);
+    }
+    if (area > 0) {
+      ox /= area;
+      oy /= area;
+      oz /= area;
+    } else {
+      // Between parts, cutting none: the nearest point of it will do.
+      ox = nx * level;
+      oy = ny * level;
+      oz = nz * level;
+      widest = held[3] * held[3];
+    }
+    const radius = Math.sqrt(widest);
+    // Its own space: those axes, about the middle of its surface.
+    for (let i = 0; i < parts.length; i++) {
+      held[i * 4] -= ox;
+      held[i * 4 + 1] -= oy;
+      held[i * 4 + 2] -= oz;
+    }
+    waterSpace.set(
+      waterX.x,
+      waterX.y,
+      waterX.z,
+      -ox,
+      waterUp.x,
+      waterUp.y,
+      waterUp.z,
+      -oy,
+      waterZ.x,
+      waterZ.y,
+      waterZ.z,
+      -oz,
+      0,
+      0,
+      0,
+      1,
+    );
+    uniforms.uWaterFrame.value.copy(world).invert().premultiply(waterSpace);
+    uniforms.uWaterSurface.value.set(-nx / ny, -nz / ny, surface.dish, radius);
+    const motion = uniforms.uWaterMotion.value;
+    motion.x = surface.agitation;
+    motion.y = Math.max(level - lowest, 1e-3);
+    waterClock(sim.time, motion);
+    // In the world's units, for its next step's vortex.
+    water.radius = radius * Math.hypot(e[0], e[1], e[2]);
+  }
+
   /** Nothing dangling is still moving. */
   get dangleSettled(): boolean {
     return (
       this.dangleSim === null &&
       (!this.tie || isTieSettled(this.tie.sim)) &&
       (!this.wings || this.wings.settled) &&
+      (!this.halo || this.halo.model.settled) &&
       (!this.threads || isThreadSettled(this.threads.sim)) &&
       (!this.cloak ||
         this.clothDetail === "frozen" ||
@@ -2800,6 +3210,18 @@ export class HerzieModel {
       if (!body || s.radius > body.radius) body = s;
     }
     if (!body) return null;
+    return new Wings(
+      { center: body.center, radius: body.radius },
+      this.featherCloth(lighting),
+      0,
+    );
+  }
+
+  /** Eivind's feathers (his wings', his halo's): pale silk, each one
+   * tipped blue. */
+  private featherCloth(
+    lighting: HerzieLighting | undefined,
+  ): THREE.ShaderMaterial {
     const { colors } = this.model;
     const shadesOf = (hex: string) =>
       primitiveShading({ zone: "wearable", color: hex }, colors).shades;
@@ -2820,7 +3242,51 @@ export class HerzieModel {
       },
     );
     this.materials.push(material);
-    return new Wings({ center: body.center, radius: body.radius }, material, 0);
+    return material;
+  }
+
+  /** Builds its halo: a ring that's a light of its own (as bright by night
+   * as by day), a deeper gold round its edge, and, for when they come out,
+   * feathered wings and a herzie's eyes. */
+  private dressHalo(
+    prop: HaloProp,
+    lighting: HerzieLighting | undefined,
+    seed: number,
+  ): Halo {
+    const glow = (hex: string) => {
+      const material = ledMaterial(this.scheme, lighting);
+      (material.uniforms.uShades.value as THREE.Color[])[2].set(hex);
+      this.materials.push(material);
+      return material;
+    };
+    const light = glow(prop.colors.light);
+    const rim = glow(prop.colors.rim);
+    // The wider shell, seen only where it stands out round the light.
+    rim.side = THREE.BackSide;
+    const { colors } = this.model;
+    const paint = (zone: "eye" | "pupil") => {
+      const material = herzieMaterial(
+        primitiveShading({ zone }, colors),
+        0,
+        null,
+        this.scheme,
+        lighting,
+      );
+      this.materials.push(material);
+      return material;
+    };
+    return new Halo(
+      prop,
+      {
+        light,
+        rim,
+        feather: this.featherCloth(lighting),
+        eye: paint("eye"),
+        pupil: paint("pupil"),
+        lid: glow(prop.colors.lid),
+      },
+      seed,
+    );
   }
 
   /** Builds its cloak's cloth, mesh and brooches. */
@@ -3163,18 +3629,68 @@ export class HerzieModel {
     });
   }
 
+  /** The length the dance makes of a music beat of `beatMs` (see
+   * MUSIC_BEAT_MIN_MS): as it has been dancing it, while that's still near
+   * enough those lengths, else worked out anew. */
+  private dancedBeatMs(beatMs: number): number {
+    const kept = beatMs * this.beatScale;
+    if (
+      kept >= MUSIC_BEAT_MIN_MS * (1 - MUSIC_BEAT_SLACK) &&
+      kept < MUSIC_BEAT_MAX_MS * (1 + MUSIC_BEAT_SLACK)
+    )
+      return kept;
+    let scale = 1;
+    while (beatMs * scale < MUSIC_BEAT_MIN_MS) scale *= 2;
+    while (beatMs * scale >= MUSIC_BEAT_MAX_MS) scale /= 2;
+    this.beatScale = scale;
+    return beatMs * scale;
+  }
+
   private stepDance(dt: number) {
+    // No beat: the next (another song's) is danced as it comes, not as the
+    // last one was.
+    if (!this.musicBeat || this.musicBeat === "none") this.beatScale = 0;
     const target = this.dancing ? 1 : 0;
+    const starting = this.danceWeight === 0;
     this.danceWeight +=
       (target - this.danceWeight) * (1 - Math.exp(-DANCE_BLEND_RATE * dt));
     if (Math.abs(this.danceWeight - target) < 1e-3) this.danceWeight = target;
     if (this.danceWeight === 0) {
       this.danceTime = 0;
       this.danceClock = 0;
+      this.calmWeight = 0;
       return;
     }
-    this.danceTime = (this.danceTime + dt) % (DANCE_LOOP_FRAMES / DANCE_FPS);
-    this.danceClock += dt;
+    const beat = this.musicBeat;
+    // Starting, it sways or dances as the music is; after, it eases from
+    // one into the other (a beat found, or lost).
+    const calm = beat === "none" ? 1 : 0;
+    this.calmWeight = starting
+      ? calm
+      : this.calmWeight +
+        (calm - this.calmWeight) * (1 - Math.exp(-CALM_BLEND_RATE * dt));
+    if (Math.abs(this.calmWeight - calm) < 1e-3) this.calmWeight = calm;
+    // Dance seconds to move on: real ones at its own pace (slower, as far
+    // as it sways), or as many as keep its beats on the music's, pulled
+    // onto them a little each frame (starting, it begins on them).
+    let step = dt * (1 - this.calmWeight * (1 - SWAY_PACE));
+    if (beat && beat !== "none" && beat.ms > 0) {
+      const ms = this.dancedBeatMs(beat.ms);
+      const into = (performance.now() - beat.at) / ms;
+      const want = into - Math.floor(into);
+      if (starting) step = want * DANCE_BEAT_S;
+      else {
+        // On at the music's tempo, then how far that is off its beat.
+        const beats = (dt * 1000) / ms;
+        let err = want - beatPhase(this.danceTime * DANCE_FPS) - beats;
+        err -= Math.round(err);
+        step =
+          (beats + err * (1 - Math.exp(-MUSIC_BEAT_PULL * dt))) * DANCE_BEAT_S;
+      }
+    }
+    const loop = DANCE_LOOP_FRAMES / DANCE_FPS;
+    this.danceTime = (((this.danceTime + step) % loop) + loop) % loop;
+    this.danceClock = Math.max(0, this.danceClock + step);
   }
 
   private stepDraw(dt: number) {
@@ -3348,6 +3864,7 @@ export class HerzieModel {
       walkWeight,
       danceFrame: this.danceTime * DANCE_FPS,
       danceWeight: this.danceWeight,
+      danceCalm: this.calmWeight,
       dangle: this.dangle,
       sitWeight: this.sitWeight,
       layAngle: Math.abs(this.layAngle) > 1e-4 ? this.layAngle : undefined,
@@ -3492,7 +4009,8 @@ export class HerzieModel {
       // Each hop lands with a squash, walking or dancing.
       lift = Math.abs(Math.sin(walkPhase * Math.PI * 2)) * w;
       squash = (1 - lift) ** 4 * 0.08 * w;
-      const dw = this.danceWeight * (1 - w);
+      // Swaying, it doesn't hop.
+      const dw = this.danceWeight * (1 - w) * (1 - this.calmWeight);
       if (dw > 0) {
         const hop = danceHopLift(this.danceTime * DANCE_FPS);
         squash = Math.max(squash, (1 - hop) ** 4 * 0.08 * dw);
@@ -3715,8 +4233,10 @@ export class HerzieModel {
     this.sparkles?.dispose();
     this.sparkles = null;
     // Stone isn't see-through: glass goes solid.
+    this.water = null;
     for (const m of this.glassMaterials) {
       delete m.defines.GLASS;
+      delete m.defines.WATER;
       m.transparent = this.tintOpacity < 1;
       m.depthWrite = true;
       m.needsUpdate = true;
@@ -3761,6 +4281,7 @@ export class HerzieModel {
     // Its own, unlike the shared part geometries.
     this.cloak?.geometry.dispose();
     this.wings?.dispose();
+    this.halo?.model.dispose();
     this.tie?.ribbon.dispose();
     for (const p of this.props) disposeProp(p.group);
   }

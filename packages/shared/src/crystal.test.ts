@@ -114,7 +114,12 @@ describe("crystalDropsWaiting / crystalStateFromRow", () => {
       attunes: 3,
       shards: 7,
       enabled: true,
+      tutorial: false,
     });
+  });
+  it("is the tutorial's only with the Crystal on", () => {
+    expect(crystalStateFromRow({ tutorial: true }, true).tutorial).toBe(true);
+    expect(crystalStateFromRow({ tutorial: true }, false).tutorial).toBe(false);
   });
 });
 

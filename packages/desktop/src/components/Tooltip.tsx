@@ -120,8 +120,6 @@ export function Tooltip({
 }
 
 const TRIGGER_GAP = 8;
-const PREVIEW_EST_WIDTH = 260;
-const PREVIEW_EST_HEIGHT = 300;
 
 /** How long the cursor has to rest on an item before its first preview opens,
  * so sweeping across the grid on the way somewhere else doesn't flash cards. */
@@ -138,34 +136,30 @@ const previewWarm = () =>
 
 /**
  * Shows `content` anchored to the trigger element's own position, not the
- * cursor — unlike `Tooltip`, position is measured once (on hover) from the
- * trigger's bounding rect and centred horizontally on it, so it stays put
- * instead of drifting as the cursor moves around inside a large trigger
- * (e.g. a grid cell). Meant for content too big to comfortably chase the
- * cursor (a full item preview card, say); for a short text label, use
+ * cursor — unlike `Tooltip`, it's centred horizontally on the trigger, so it
+ * stays put instead of drifting as the cursor moves around inside a large
+ * trigger (e.g. a grid cell). Meant for content too big to comfortably chase
+ * the cursor (a full item preview card, say); for a short text label, use
  * `Tooltip` instead. Portals to `document.body` for the same reasons as
  * `Tooltip`.
+ *
+ * Above the trigger where it fits, else below where it fits, else on the
+ * side with more room; always kept inside the window. Placed from the
+ * content's own measured size before it's painted, and again whenever that
+ * size changes (Shift bringing in a comparison), so a card near an edge
+ * isn't cut off.
  */
 export function HoverPreview({
   content,
   children,
   className,
-  /** Skip the above/below fit check and always place it above the trigger —
-   * for a caller whose layout already guarantees room there. */
-  alwaysAbove = true,
-  /** `content`'s real (or best-guess) footprint, used to centre it over the
-   * trigger and to judge whether it fits above. */
-  estWidth = PREVIEW_EST_WIDTH,
-  estHeight = PREVIEW_EST_HEIGHT,
 }: {
   content: React.ReactNode;
   children: React.ReactNode;
   className?: string;
-  alwaysAbove?: boolean;
-  estWidth?: number;
-  estHeight?: number;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const bubble = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -207,21 +201,32 @@ export function HoverPreview({
     setVisible(false);
   };
 
-  const bubbleStyle = (): React.CSSProperties => {
-    const rect = ref.current?.getBoundingClientRect();
-    if (!rect) return { display: "none" };
-    const left = Math.min(
-      Math.max(rect.left + rect.width / 2 - estWidth / 2, EDGE_PADDING),
-      window.innerWidth - estWidth - EDGE_PADDING,
-    );
-    const fitsAbove =
-      alwaysAbove || rect.top - TRIGGER_GAP - estHeight >= EDGE_PADDING;
-    return {
-      left,
-      top: fitsAbove ? rect.top - TRIGGER_GAP : rect.bottom + TRIGGER_GAP,
-      transform: `translateY(${fitsAbove ? "-100%" : "0"})`,
+  // The content can change size while it's up without this component
+  // rendering again (Shift is the preview's own state), so it's watched:
+  // a ResizeObserver reports after layout and before paint, as this does.
+  useLayoutEffect(() => {
+    const el = bubble.current;
+    const trigger = ref.current;
+    if (!visible || !el || !trigger) return;
+    const place = () => {
+      const rect = trigger.getBoundingClientRect();
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      const roomAbove = rect.top - TRIGGER_GAP - EDGE_PADDING;
+      const roomBelow =
+        window.innerHeight - EDGE_PADDING - rect.bottom - TRIGGER_GAP;
+      const above = h <= roomAbove || (h > roomBelow && roomAbove > roomBelow);
+      const top = above
+        ? rect.top - TRIGGER_GAP - h
+        : rect.bottom + TRIGGER_GAP;
+      el.style.left = `${clamp(rect.left + rect.width / 2 - w / 2, EDGE_PADDING, window.innerWidth - EDGE_PADDING - w)}px`;
+      el.style.top = `${clamp(top, EDGE_PADDING, window.innerHeight - EDGE_PADDING - h)}px`;
     };
-  };
+    place();
+    const resized = new ResizeObserver(place);
+    resized.observe(el);
+    return () => resized.disconnect();
+  }, [visible]);
 
   return (
     <span
@@ -243,8 +248,8 @@ export function HoverPreview({
       {visible &&
         createPortal(
           <div
-            className="pointer-events-none fixed z-100"
-            style={bubbleStyle()}
+            ref={bubble}
+            className="pointer-events-none fixed top-0 left-0 z-100"
           >
             {content}
           </div>,

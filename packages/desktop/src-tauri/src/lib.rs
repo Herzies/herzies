@@ -7,6 +7,7 @@ mod enrichment;
 mod frame_rate;
 mod game;
 mod hatch;
+mod live_audio;
 #[cfg(target_os = "macos")]
 mod media_remote_adapter;
 mod nowplaying;
@@ -184,6 +185,13 @@ fn logout(app: AppHandle, state: tauri::State<SharedState>) {
     let _ = app.emit("state-update", &app_state);
 }
 
+/// The email of who's logged in, as their session's token has it; None with
+/// nobody logged in.
+#[tauri::command]
+fn get_account_email() -> Option<String> {
+    auth::session_email(&storage::load_session()?.access_token)
+}
+
 #[tauri::command]
 async fn register_herzie(
     name: String,
@@ -231,6 +239,9 @@ async fn register_herzie(
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let client = api::http();
+                    // A sync at once, not at the loop's next turn: it carries
+                    // the Crystal, which says the new herzie's in the tutorial.
+                    let _ = sync_tick(&app_clone, &client).await;
                     refresh_app_cache(&app_clone, &client, true).await;
                 });
                 return Ok(());
@@ -317,23 +328,50 @@ async fn friend_add(
         });
     }
 
+    // Optimistic: listed as sent now, before the round trip, so every button
+    // for it answers the click at once. Taken back below if the server
+    // refuses.
+    let shown_name = name.as_deref().unwrap_or(&code).to_string();
+    let listed = state
+        .lock()
+        .unwrap()
+        .list_friend_request_sent(&code, &shown_name);
+    if !listed {
+        // What the server says to a second request, without the round trip.
+        return Ok(FriendResult {
+            success: false,
+            message: "Friend request already sent".into(),
+        });
+    }
+    emit_state_update(&app);
+
     let client = api::http();
     match api::api_send_friend_request(&client, &friend_code, &code).await {
         Ok(accepted) => {
             if accepted {
-                // They had already requested us, so the friendship is live now.
+                // They had already requested us, so the friendship is live
+                // now, and nothing was sent after all.
+                state.lock().unwrap().unlist_friend_request_sent(&code);
                 add_friend_locally(&app, &state, &code, name.as_deref());
                 Ok(FriendResult {
                     success: true,
                     message: "Friend added!".into(),
                 })
             } else {
+                // A /sync that asked the server before it had the request
+                // lists none: one still in flight is held off, and one that
+                // has answered since (dropping the row) is undone.
+                let relisted = {
+                    let mut s = state.lock().unwrap();
+                    s.bump_friend_epoch();
+                    s.list_friend_request_sent(&code, &shown_name)
+                };
+                if relisted {
+                    emit_state_update(&app);
+                }
                 let _ = app.emit(
                     "activity",
-                    format!(
-                        "Friend request sent to \"{}\"",
-                        name.as_deref().unwrap_or(&code)
-                    ),
+                    format!("Friend request sent to \"{shown_name}\""),
                 );
                 Ok(FriendResult {
                     success: true,
@@ -341,10 +379,17 @@ async fn friend_add(
                 })
             }
         }
-        Err(message) => Ok(FriendResult {
-            success: false,
-            message,
-        }),
+        Err(message) => {
+            // Not sent: back to how it was.
+            let unlisted = state.lock().unwrap().unlist_friend_request_sent(&code);
+            if unlisted {
+                emit_state_update(&app);
+            }
+            Ok(FriendResult {
+                success: false,
+                message,
+            })
+        }
     }
 }
 
@@ -1086,6 +1131,31 @@ async fn upgrade_crystal(
     Ok(data)
 }
 
+/// A step of the tutorial: "charge" fills the first resonance, "skip" leaves
+/// the tutorial, "restart" (dev builds, staff accounts) starts it over. Each
+/// changes the Crystal, which the answer carries.
+#[tauri::command]
+async fn tutorial(
+    action: String,
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<serde_json::Value, String> {
+    let client = api::http();
+    let data = api::api_tutorial(&client, &action).await?;
+    let changed = {
+        let mut s = state.lock().unwrap();
+        let changed = s.accept_crystal(&data["crystal"]);
+        if changed {
+            s.crystal_epoch = s.crystal_epoch.wrapping_add(1);
+        }
+        changed
+    };
+    if changed {
+        emit_state_update(&app);
+    }
+    Ok(data)
+}
+
 #[tauri::command]
 async fn buy_from_medea(
     item_id: String,
@@ -1387,19 +1457,7 @@ fn set_ui_active(active: bool) {
     tray::set_ui_active(active);
 }
 
-#[tauri::command]
-fn set_window_pinned(pinned: bool) {
-    tray::set_pinned(pinned);
-    storage::save_pin_window(pinned);
-}
-
-#[tauri::command]
-fn get_window_pinned() -> bool {
-    tray::is_pinned()
-}
-
-/// Float the window above other windows. Unlike "pin window" (stay open on
-/// blur), this keeps it visible on top.
+/// Float the window above other windows.
 #[tauri::command]
 fn set_always_on_top(app: tauri::AppHandle, on: bool) {
     if let Some(window) = app.get_webview_window("main") {
@@ -1413,10 +1471,19 @@ fn get_always_on_top() -> bool {
     storage::load_always_on_top()
 }
 
-/// The Town's bigger window, on or off (see tray::set_town_expanded).
+/// The big window, on or off (see tray::set_window_big).
 #[tauri::command]
-fn set_town_expanded(app: tauri::AppHandle, expanded: bool) {
-    tray::set_town_expanded(&app, expanded);
+fn set_window_big(app: tauri::AppHandle, big: bool) {
+    tray::set_window_big(&app, big);
+}
+
+/// The player's pick of window size, for the app to open at next launch
+/// (the webview's copy is the one it goes by once it's up).
+#[tauri::command]
+fn save_big_window(big: bool) {
+    if storage::load_big_window() != big {
+        storage::save_big_window(big);
+    }
 }
 
 #[tauri::command]
@@ -2449,8 +2516,8 @@ async fn sync_loop(
         // 10s while focused: the server only bills a sync every 8s (see the
         // cooldown note in sync_tick), so the old 5s cadence made every other
         // call a full-cost no-op. Trade invites and chat no longer depend on
-        // this — they arrive over Realtime. 30s for a pinned window the user
-        // has moved away from (still on screen, nobody interacting), 60s when
+        // this — they arrive over Realtime. 30s for a window the user has
+        // moved away from (still on screen, nobody interacting), 60s when
         // hidden. Every track that ends is also synced on its own via
         // `OutgoingTrack` (which restarts this timer), so short songs are
         // never missed between ticks.
@@ -2849,8 +2916,13 @@ async fn sync_tick_with(
         let friend_state_stale = s.friend_epoch != friend_epoch_before;
         let s_currency_current = s.currency_epoch == currency_epoch_before;
         let s_title_current = s.title_epoch == title_epoch_before;
+        // Whether this sync made the herzie old enough for a class (see
+        // state::needs_class); announced below, once the state's out. Only a
+        // change seen here counts: one that already was says nothing.
+        let mut class_due = false;
         let friend_codes_changed = if let Some(ref mut herzie) = s.herzie {
             let server = &sync_resp.herzie;
+            let needed_class = state::needs_class(herzie);
             herzie.xp = server.xp;
             herzie.level = server.level;
             herzie.stage = server.stage;
@@ -2859,6 +2931,7 @@ async fn sync_tick_with(
             if server.class.is_some() {
                 herzie.class = server.class.clone();
             }
+            class_due = !needed_class && state::needs_class(herzie);
             // Stat points can go down (a reset), so whatever the server
             // says wins, zeros included; only an older server's silence
             // keeps what's here.
@@ -3089,6 +3162,13 @@ async fn sync_tick_with(
             }
         }
 
+        if class_due {
+            let title = "You can choose a class";
+            let body = "Your herzie has grown arms. Find The Lil Prince in the World.";
+            send_notification(app, title, body, Some("events"));
+            let _ = app.emit("activity", activity_line(title, body));
+        }
+
         if crystal_filled {
             let title = "Your resonance is full";
             let body = "Attune at the Crystal in Town to collect it. Past full, it only charges at a quarter speed.";
@@ -3126,9 +3206,7 @@ async fn recover_class(app: AppHandle) {
     let needs = {
         let state = app.state::<SharedState>();
         let s = state.lock().unwrap();
-        s.herzie
-            .as_ref()
-            .is_some_and(|h| h.stage >= 2 && h.class.is_none())
+        s.herzie.as_ref().is_some_and(state::needs_class)
     };
     if !needs {
         return;
@@ -3224,9 +3302,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            // Passed only when macOS launches us at login, so a cold start can
-            // tell "user opened the app" (show the window) apart from "launched
-            // at login" (stay hidden in the menu bar).
+            // Passed only when the system launches us at login, so a cold
+            // start can tell "user opened the app" (show the window) apart
+            // from "launched at login" (stay hidden in the menu bar or tray).
             Some(vec!["--autostart"]),
         ))
         .register_uri_scheme_protocol(artwork::SCHEME, |_ctx, request| {
@@ -3242,11 +3320,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // Show window when second instance tries to launch
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            // Opened again while it's running (the Start menu, a shortcut):
+            // the window comes up, as RunEvent::Reopen brings it on macOS.
+            tray::ensure_visible(app);
         }))
         .manage(Mutex::new(ManagedState::new(herzie)) as SharedState)
         .manage(EnrichmentService::new())
@@ -3263,6 +3339,7 @@ pub fn run() {
             login,
             cancel_login,
             logout,
+            get_account_email,
             register_herzie,
             friend_add,
             friend_remove,
@@ -3286,6 +3363,7 @@ pub fn run() {
             claim_quest,
             attune_crystal,
             upgrade_crystal,
+            tutorial,
             buy_from_medea,
             market_list,
             market_cancel,
@@ -3315,11 +3393,10 @@ pub fn run() {
             trade_cancel,
             trade_poll,
             fetch_ongoing_trades,
-            set_window_pinned,
-            get_window_pinned,
             set_always_on_top,
             get_always_on_top,
-            set_town_expanded,
+            set_window_big,
+            save_big_window,
             set_ghost_mode,
             get_ghost_mode,
             set_listening_sources,
@@ -3330,6 +3407,9 @@ pub fn run() {
             fetch_previous_hunt,
             play_hint_audio,
             fetch_leaderboard,
+            live_audio::live_capture_supported,
+            live_audio::live_capture_start,
+            live_audio::live_capture_stop,
             get_auth_config,
             chat_fetch,
             chat_send,
@@ -3408,18 +3488,20 @@ pub fn run() {
             // Set up tray icon
             tray::setup_tray(app.handle())?;
 
-            // Restore the "pin window" preference (keep window open on blur)
-            tray::set_pinned(storage::load_pin_window());
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(storage::load_always_on_top());
             }
             // Restore which players count toward listening — before the
             // poll loop below makes its first read.
             nowplaying::set_listening_sources(storage::load_listening_sources());
+            // Open at the size the player picked, before it's first shown.
+            if storage::load_big_window() {
+                tray::open_big_window(app.handle());
+            }
 
-            // Closing the window (red button, Cmd-W) keeps Herzies running in
-            // the menu bar, listening; Quit is in the tray menu and Cmd-Q.
-            #[cfg(target_os = "macos")]
+            // Closing the window (Cmd-W on macOS, Alt-F4 on Windows) keeps
+            // Herzies running in the menu bar or tray, listening; Quit is in
+            // the tray menu and Settings (and Cmd-Q on macOS).
             if let Some(window) = app.get_webview_window("main") {
                 let app_handle = app.handle().clone();
                 window.on_window_event(move |event| {
@@ -3430,13 +3512,13 @@ pub fn run() {
                 });
             }
 
-            // Set up window hide-on-blur (production only)
+            // Follow the window's focus (production only)
             if !tauri::is_dev() {
                 if let Some(window) = app.get_webview_window("main") {
                     let app_handle = app.handle().clone();
                     window.on_window_event(move |event| match event {
                         tauri::WindowEvent::Focused(false) => {
-                            tray::on_blur(&app_handle);
+                            tray::on_blur();
                         }
                         tauri::WindowEvent::Focused(true) => {
                             tray::on_focus(&app_handle);
@@ -3448,11 +3530,11 @@ pub fn run() {
 
             // Cold start surfaces the window, whether the user opened the app
             // or it's dev. Launched at login (the `--autostart` the plugin
-            // passes) it stays in the menu bar instead: listening, tray up,
-            // no window until it's opened. Goes through the tray's show path
-            // rather than a bare window.show(): that also activates the app,
-            // without which the window opens behind whatever is frontmost
-            // and nothing visibly happens.
+            // passes) it stays in the menu bar or tray instead: listening,
+            // tray up, no window until it's opened. Goes through the tray's
+            // show path rather than a bare window.show(): that also activates
+            // the app, without which the window opens behind whatever is
+            // frontmost and nothing visibly happens.
             let at_login = std::env::args().any(|a| a == "--autostart");
             if !at_login {
                 tray::ensure_visible(app.handle());

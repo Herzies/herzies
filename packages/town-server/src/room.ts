@@ -31,10 +31,12 @@ import {
   decodeStateFrame,
   type EatRefusal,
   encodeSnapshot,
+  isTownBeat,
   isTownMapId,
   quantizeState,
   type ServerMessage,
   type SnapshotEntry,
+  TOWN_BEAT_EVERY_MS,
   TOWN_CLOSE,
   TOWN_FLAG_AFK,
   TOWN_FLAG_SITTING,
@@ -51,6 +53,7 @@ import {
   TOWN_WATCH_CAPACITY,
   TOWN_WATCH_MAPS,
   TOWN_WATCHER_ID,
+  type TownBeat,
   type TownLook,
   type TownMapId,
   type TownPlayer,
@@ -180,6 +183,9 @@ type Attachment = {
     /** Its ticket's wilds claim (the "wilds" event on when it was issued),
      * for the Wilds' loot and who's on the Wilds. */
     wilds?: TownTicketPayload["wilds"];
+    /** The beat of the music it's listening to, as its app last said
+     * ("none": music with no beat). */
+    beat?: TownBeat | "none";
   };
 };
 
@@ -209,6 +215,8 @@ type Session = {
   stanceAt?: number;
   /** When it last played an emote (Date.now() ms). */
   emoteAt?: number;
+  /** When it last said its music's beat (Date.now() ms). */
+  beatAt?: number;
   /** When each emote was last played (ms), for the ones with their own
    * cooldown (see emoteCooldownMs). */
   emoteAtById?: Map<string, number>;
@@ -418,6 +426,7 @@ export class TownRoom extends DurableObject<Env> {
         on?: unknown;
         heal?: unknown;
         e?: unknown;
+        beat?: unknown;
         op?: unknown;
         to?: unknown;
         from?: unknown;
@@ -441,6 +450,7 @@ export class TownRoom extends DurableObject<Env> {
       else if (m?.t === "stance" && s.player) this.onStance(s, m.heal);
       else if (m?.t === "forfeit" && s.player) this.onForfeit(s, now);
       else if (m?.t === "emote" && s.player) this.onEmote(s, m.e, now);
+      else if (m?.t === "beat" && s.player) this.onBeat(s, m.beat, now);
       else if (m?.t === "duel" && s.player) this.onDuel(s, m, now);
       else if (m?.t === "wildsTake" && s.player) this.onWildsTake(s, m.id, now);
       else if (m?.t === "chestOpen" && s.player) this.onChestOpen(s, now);
@@ -1333,6 +1343,29 @@ export class TownRoom extends DurableObject<Env> {
     this.broadcast({ t: "emote", id: p.id, e }, s);
   }
 
+  /** The beat of the music it's listening to, for everyone here to see its
+   * herzie dance on, and kept for whoever arrives later (playerOf). One
+   * sooner than TOWN_BEAT_EVERY_MS after the last is dropped: the app
+   * waits that long between them. */
+  private onBeat(s: Session, beat: unknown, now: number) {
+    const p = s.player;
+    if (!p) return;
+    if (beat !== null && beat !== "none" && !isTownBeat(beat)) {
+      this.strike(s);
+      return;
+    }
+    if (s.beatAt !== undefined && now - s.beatAt < TOWN_BEAT_EVERY_MS - 100)
+      return;
+    s.beatAt = now;
+    p.beat =
+      beat === null
+        ? undefined
+        : beat === "none"
+          ? beat
+          : { bpm: beat.bpm, at: beat.at };
+    this.broadcast({ t: "beat", id: p.id, beat: p.beat ?? null }, s);
+  }
+
   /** Knocked out in a raid, and giving up. */
   private onForfeit(s: Session, now: number) {
     const p = s.player;
@@ -1807,6 +1840,7 @@ function playerOf(p: {
   down?: boolean;
   gm?: boolean;
   title?: string;
+  beat?: TownBeat | "none";
 }): TownPlayer {
   return {
     id: p.id,
@@ -1815,6 +1849,7 @@ function playerOf(p: {
     ...(p.down ? { down: true as const } : {}),
     ...(p.gm ? { gm: true as const } : {}),
     ...(p.title ? { title: p.title } : {}),
+    ...(p.beat ? { beat: p.beat } : {}),
   };
 }
 

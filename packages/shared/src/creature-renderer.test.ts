@@ -21,6 +21,7 @@ import {
   renderCreatureAtAngle,
   renderCreaturePose,
   SPIRIT_DANCE_HOP_VARIANT_COUNT,
+  schemeShades,
 } from "./creature-renderer.js";
 import type { DangleState } from "./dangle-physics.js";
 import type { Equipped } from "./items.js";
@@ -529,11 +530,6 @@ describe("prism colour scheme", () => {
     expect(hueSet(prism).size).toBeGreaterThan(hueSet(plain).size);
   });
 
-  it("spans the whole rainbow, not one hue", () => {
-    // 7 bands x 3 shades, minus whatever the silhouette hides.
-    expect(hueSet(prism).size).toBeGreaterThanOrEqual(15);
-  });
-
   it("leaves the face readable", () => {
     const colors = hueSet(prism);
     expect(colors).toContain("#FFF8DC"); // eye
@@ -550,17 +546,15 @@ describe("prism colour scheme", () => {
     expect(colors).toContain("#666666");
   });
 
-  it("does not crawl through rotation", () => {
-    // Hue comes from the hit point's Y, which rotY preserves, so spinning must
-    // not invent colours. Lighting may reveal a shade of a band that happened
-    // to be unlit head-on, so the bound is 3 shades per band plus eye + pupil
-    // rather than strict per-frame equality.
-    expect(hueSet(prism).size).toBeLessThanOrEqual(7 * 3 + 2);
-  });
-
-  it("shows every band of the ramp", () => {
-    const colors = hueSet(prism);
-    for (const hue of RAINBOW_RAMP) expect(colors).toContain(hue);
+  it("blends each colour of the ramp into the next", () => {
+    // Stripes drew the ramp's colours in their three shades, and nothing in
+    // between.
+    const stripes = new Set(schemeShades(RAINBOW_RAMP).flat());
+    const colors = [...hueSet(prism)];
+    expect(colors.filter((c) => !stripes.has(c)).length).toBeGreaterThan(
+      stripes.size,
+    );
+    for (const c of colors) expect(c).toMatch(/^#[0-9A-F]{6}$/);
   });
 
   it("restores the seeded colour when unequipped", () => {
@@ -665,7 +659,7 @@ describe("spirit orb pet", () => {
   });
 });
 
-describe("prism band spread", () => {
+describe("prism gradient spread", () => {
   // The first cut coloured whole spheres, so the head and body — each one big
   // sphere — came out flat: an orange herzie with a red hat and blue socks.
   // Hue now comes from the ray hit point, so every body type spans the ramp.

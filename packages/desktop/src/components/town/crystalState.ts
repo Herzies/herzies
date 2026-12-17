@@ -43,7 +43,8 @@ export function setCrystal(next: CrystalState | null | undefined): void {
       value.tier === current.tier &&
       value.attunes === current.attunes &&
       value.shards === current.shards &&
-      value.enabled === current.enabled)
+      value.enabled === current.enabled &&
+      value.tutorial === current.tutorial)
   )
     return;
   current = value;
@@ -54,6 +55,13 @@ export function setCrystal(next: CrystalState | null | undefined): void {
 
 export function getCrystal(): CrystalState | null {
   return current;
+}
+
+/** Calls `listener` whenever the Crystal changes; returns its undoing. For
+ * what isn't React (lib/tutorial). */
+export function onCrystal(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 export function useCrystal(): CrystalState | null {

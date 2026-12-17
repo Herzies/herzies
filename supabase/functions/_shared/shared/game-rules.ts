@@ -44,5 +44,7 @@ export * from "./items.ts";
 export * from "./leveling.ts";
 export * from "./skills.ts";
 export * from "./stats.ts";
+// The tutorial: a new herzie's first, sped-up trip round the Crystal.
+export * from "./tutorial.ts";
 // Core domain types (Herzie, Stage, drops, events, friend/trade requests).
 export * from "./types.ts";

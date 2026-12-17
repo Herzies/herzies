@@ -86,6 +86,7 @@ import {
   type TitleId,
   titleGoalReached,
 } from "./titles.ts";
+import { TUTORIAL_XP, type TutorialAction, tutorialFinds } from "./tutorial.ts";
 import {
   rollBit,
   WILDS_LISTEN_BIT_SHARE,
@@ -1789,7 +1790,11 @@ export async function attuneCrystal(
   const picked: string[] = [];
   let rollsUsed = 0;
   let groundFull = false;
-  if (droppable.length > 0) {
+  if (row.tutorial === true) {
+    // The tutorial's attune (00178) puts down its starter finds instead of
+    // rolling; what's been charged meanwhile waits for the next attune.
+    picked.push(...tutorialFinds(droppable));
+  } else if (droppable.length > 0) {
     for (let i = 0; i < rollsAvailable; i++) {
       const ids: string[] = [];
       const main = pickWeightedDrop(droppable, luck);
@@ -1882,6 +1887,50 @@ export async function upgradeCrystal(
   return res.ok
     ? { ok: true, cost: Number(res.cost), crystal }
     : { ok: false, reason: res.reason ?? "max-tier", crystal };
+}
+
+/**
+ * A step of the tutorial (00178), asked for by the app: `charge` fills a
+ * tutorial herzie's resonance at once, with TUTORIAL_XP waiting in it;
+ * `skip` leaves the tutorial; `restart` puts the herzie back at its start
+ * with an empty resonance (whoever calls this decides who may). Each
+ * answers with the Crystal as it is now; null without a herzie.
+ */
+export async function tutorialStep(
+  admin: SupabaseClient,
+  userId: string,
+  action: TutorialAction,
+  options: { crystalEnabled?: boolean } = {},
+): Promise<{ crystal: CrystalState } | null> {
+  const enabled = options.crystalEnabled ?? true;
+  let row: Record<string, unknown> | null;
+  if (action === "charge") {
+    const { data, error } = await admin.rpc("tutorial_charge", {
+      p_user: userId,
+      p_xp: TUTORIAL_XP,
+    });
+    if (error) {
+      if (error.message.includes("herzie not found")) return null;
+      throw new Error(`tutorial_charge failed: ${error.message}`);
+    }
+    row = data as Record<string, unknown>;
+  } else {
+    // herzieToRow doesn't know these columns, so a sync writing the row as
+    // it read it can't put them back.
+    const { data, error } = await admin
+      .from("herzies")
+      .update(
+        action === "skip"
+          ? { tutorial: false }
+          : { tutorial: true, crystal_fill: 0 },
+      )
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) throw new Error(`tutorial ${action} failed: ${error.message}`);
+    row = data;
+  }
+  return row ? { crystal: crystalStateFromRow(row, enabled) } : null;
 }
 
 /** Whether the Crystal flag is on (game_flags, 00140). Off on a database

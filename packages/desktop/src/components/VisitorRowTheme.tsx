@@ -100,6 +100,12 @@ export const VISITOR_THEMES: Record<string, VisitorTheme> = {
     dim: "#d9c58f",
     accent: "#f5c518",
   },
+  // The Lil Prince: the pale green of his coat, his hair's gold on it.
+  lil_prince: {
+    background: "linear-gradient(90deg, #0c1a10 0%, #24452c 55%, #08130b 100%)",
+    dim: "#bcdaa8",
+    accent: "#f6d258",
+  },
   // Plutus: dusk violet, like his coat.
   market: {
     background: "linear-gradient(90deg, #120b26 0%, #2a1c52 55%, #0d081c 100%)",

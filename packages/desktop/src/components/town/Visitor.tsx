@@ -1,3 +1,4 @@
+import { LIL_PRINCE_KEY } from "@herzies/shared";
 import { HerzieModel, turnToward } from "@herzies/shared/gl";
 import { Html } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
@@ -12,6 +13,7 @@ import {
   MathUtils,
   type Mesh,
   type MeshBasicMaterial,
+  MeshLambertMaterial,
 } from "three";
 import { cn } from "../../lib/utils";
 import { lookOf } from "../TownScene";
@@ -29,6 +31,7 @@ import {
   startRoam,
   stepRoam,
 } from "./roam";
+import { roseGeometry, roseSpot } from "./rose";
 import { NOTICE_RANGE, type TownSpot, townSave } from "./runtime";
 
 /** The boss looms: drawn this much bigger than it's built (a stage-3
@@ -44,6 +47,16 @@ const MAX_TURN_SPEED = 5;
 const RING_OPACITY = 0.85;
 const RING_FADE = 8;
 const RING_GROW_FROM = 0.85;
+
+/** The Lil Prince's rose (rose.ts), and how it nods: how far (radians) and
+ * how fast. */
+const ROSE = roseGeometry();
+const roseMaterial = new MeshLambertMaterial({
+  vertexColors: true,
+  flatShading: true,
+});
+const ROSE_NOD = 0.06;
+const ROSE_NOD_RATE = 1.3;
 
 /** Where each visitor stands now (a roamer moves), by spot key: what its
  * body (VisitorBody) follows. */
@@ -89,9 +102,11 @@ export function Visitor({
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   const herzie = useMemo(() => {
     if (!standing) return null;
-    const s = new HerzieModel(lookOf(card), {
+    const look = lookOf(card);
+    const s = new HerzieModel(look, {
       seed: at.x * 7 + at.z * 3,
       lighting: ambient,
+      armed: look.armed,
     });
     s.heading = plaza;
     s.root.position.set(at.x, ground, at.z);
@@ -116,6 +131,14 @@ export function Visitor({
     () => (map ? (x: number, z: number) => standable(map, x, z) : () => false),
     [map],
   );
+  // The Lil Prince's rose grows beside him, wherever that is.
+  const rose = useRef<Mesh>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on where he stands
+  const roseAt = useMemo<[number, number, number] | null>(() => {
+    if (card.type !== LIL_PRINCE_KEY) return null;
+    const { x, z } = roseSpot(at, map);
+    return [x, map ? groundY(map, x, z) : ground, z];
+  }, [card.type, at.x, at.z, map, ground]);
   // What goes with them: the ring, the name, the "!".
   const follow = useRef<Group>(null);
   const ring = useRef<Mesh>(null);
@@ -125,8 +148,11 @@ export function Visitor({
   const name = useRef<HTMLDivElement>(null);
   // The "!" goes with the world on the way Home, as names do.
   const marker = useRef<HTMLButtonElement>(null);
-  useFrame((_, dt) => {
+  useFrame(({ clock }, dt) => {
     if (!herzie) return;
+    if (rose.current)
+      rose.current.rotation.z =
+        Math.sin(clock.elapsedTime * ROSE_NOD_RATE) * ROSE_NOD;
     let speed = 0;
     let y = ground;
     if (roam && roamer && map) {
@@ -213,6 +239,14 @@ export function Visitor({
   return (
     <>
       {herzie && <primitive object={herzie.root} />}
+      {herzie && roseAt && (
+        <mesh
+          ref={rose}
+          geometry={ROSE}
+          material={roseMaterial}
+          position={roseAt}
+        />
+      )}
       <group ref={follow} position={[at.x, ground, at.z]}>
         {herzie && !bare && (
           <mesh

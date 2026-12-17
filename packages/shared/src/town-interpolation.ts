@@ -69,6 +69,12 @@ export class ServerClock {
     return serverTime + (this.offset ?? 0);
   }
 
+  /** A local time (`performance.now()` terms) as a server one: `toLocal`
+   * the other way. */
+  toServer(localTime: number): number {
+    return localTime - (this.offset ?? 0);
+  }
+
   /** The server time to draw remote herzies at. */
   renderTime(localNow: number): number {
     return localNow - (this.offset ?? 0) - this.delay;

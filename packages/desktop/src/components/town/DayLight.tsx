@@ -9,6 +9,7 @@ import {
   type Hour,
   localHours,
   skyLights,
+  solarHours,
 } from "./DayCycle";
 import { CLOUD_SHADE, townLook } from "./depth";
 import { skyUniforms } from "./Islands";
@@ -16,7 +17,7 @@ import { nightLights } from "./Lamps";
 import { hash01, type RoomKind } from "./map";
 import { ISLAND_RADIUS } from "./runtime";
 import { dayOfYear, type Season, seasonLook } from "./Seasons";
-import { lightning } from "./weather";
+import { lightning, snowShowerAt } from "./weather";
 
 /** The sun's shadow covers the whole island, from a fixed box: no edge
  * where shadows stop, and nothing shimmers as the player walks. A sphere
@@ -322,7 +323,9 @@ export function DayLight({
     )
       return;
     last.current = { at: t, hour: h, day: d };
-    const look = dayLook(h);
+    // The day's own clock: in winter the sun sets early (solarHours).
+    const sky = solarHours(h, d);
+    const look = dayLook(sky);
     const year = seasonLook(d);
     // No weather indoors (the boss's cave, the Tower's hall): no snow lying
     // or falling, no ice, and no rain or wet left over from outside (the
@@ -334,11 +337,15 @@ export function DayLight({
       ambient.uRain.value = 0;
       ambient.uWet.value = 0;
     }
+    // Under the calendar's sky, the season's snow falls in showers, most
+    // of the time not (snowShowerAt). A time of year being looked at (the
+    // sandbox, the map editor) shows its snow falling.
+    else if (season == null) year.snowfall *= snowShowerAt(Date.now());
     applySeason(year);
     look.sun.multiply(year.light);
     look.hemiSky.multiply(year.light);
     overcast(look, ambient.uRain.value);
-    const lights = skyLights(h);
+    const lights = skyLights(sky);
 
     skyUniforms.uTop.value.copy(look.skyTop);
     skyUniforms.uHorizon.value.copy(look.skyHorizon);

@@ -26,6 +26,11 @@ export const HOME_SMOOTH_TIME = 0.3;
  * the world (HomeLayer), and the world to start fading. */
 const OVERLAY_FROM = 0.12;
 
+/** Where the herzie can be grabbed and spun (Player): the camera's nearly
+ * there (about half a second in), rather than waiting out the spring's
+ * long settle (another second or so). */
+const SPIN_FROM = 0.85;
+
 /** How Home frames the herzie, as the app's shell lays Home out: where its
  * feet stand (window px from the top), how tall the box Home's own view
  * would draw it in is (px: its size on screen follows from that, see
@@ -163,6 +168,10 @@ export const homeMode = {
   /** At Home with a window open over it: nothing walks. */
   get locked(): boolean {
     return state.target === 1 && state.locked;
+  },
+  /** At Home, and near enough there for a drag to spin the herzie. */
+  get spinnable(): boolean {
+    return state.target === 1 && state.blend >= SPIN_FROM;
   },
   /** Settled at Home: the world's all gone, so only what Home shows needs
    * drawing. */

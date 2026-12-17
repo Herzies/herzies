@@ -37,6 +37,13 @@ export const RIFT = {
   flashMs: 200,
   /** How big it is (world units, its outer edge), by tier. */
   radius: [0.62, 0.68, 0.74, 0.82, 0.9],
+  /** The ones a herzie's guide comes and goes by, and the one a herzie
+   * hatches out of (town/hatch): smaller than any a drop falls from. They
+   * open close up in Home's wide lens, where a drop's would loom. */
+  small: 0.42,
+  /** ...and are open this long before what they bring comes out: there's
+   * nothing to decide, they know what it is. */
+  smallOpenMs: 650,
   /** How high its middle hangs over the ground. */
   height: 1.55,
   /** Taken back: open, draw it in, close — quicker. */
@@ -52,6 +59,9 @@ export type Rift = {
   /** Where its middle is. */
   at: THREE.Vector3;
   tier: LootTier;
+  /** How big it is (as RIFT.radius), when not its tier's size (RIFT.small,
+   * HATCH.radius). */
+  radius?: number;
   /** What it settles on: the rarity's colour. */
   color: THREE.Color;
   /** performance.now() ms: opening, letting go, starting to close. */
@@ -266,7 +276,7 @@ export function RiftView({
   const hole = useMemo(holeMaterial, []);
   const motes = useMemo(motesMaterial, []);
   const tint = useMemo(() => new THREE.Color(), []);
-  const radius = RIFT.radius[rift.tier];
+  const radius = rift.radius ?? RIFT.radius[rift.tier];
   useLayoutEffect(() => {
     onGroup?.(group.current);
     return () => {

@@ -1,5 +1,6 @@
 import {
   BOBOKU_KEY,
+  LIL_PRINCE_KEY,
   MADAS_KEY,
   MARKET_KEY,
   MEDEA_KEY,
@@ -34,6 +35,7 @@ import {
 import { Supersample } from "../components/town/Supersample";
 import "../components/town/shadows";
 import { statueSpots } from "../components/town/Statues";
+import { useSteadyClock } from "../components/town/steadyClock";
 import { Visitor } from "../components/town/Visitor";
 import { World } from "../components/town/World";
 import type { WatchConnection } from "./WatchConnection";
@@ -164,6 +166,7 @@ const RESIDENTS = [
   NAKATA_KEY,
   SKIPPER_KEY,
   MADAS_KEY,
+  LIL_PRINCE_KEY,
   TOWER_GUARD_KEY,
 ];
 
@@ -231,8 +234,11 @@ function Orbit({ still }: { still?: boolean }) {
 }
 
 /** The shared uniforms the wind, water and sky read (see ambient.ts), as
- * the Town's own frame loop sets them. Nobody is walking the grass aside. */
+ * the Town's own frame loop sets them, on a clock that keeps on from where
+ * it stopped when the tab's back in sight (see useSteadyClock). Nobody is
+ * walking the grass aside. */
 function Uniforms() {
+  useSteadyClock();
   useFrame(({ clock }) => {
     ambient.uTime.value = clock.elapsedTime;
     ambient.uPlayer.value.set(1e4, 0, 1e4);

@@ -4,6 +4,7 @@ import {
   encodeStateFrame,
   type ServerMessage,
   signTownTicket,
+  TOWN_BEAT_EVERY_MS,
   TOWN_CLOSE,
   TOWN_MAPS,
   TOWN_PROTOCOL,
@@ -332,7 +333,8 @@ describe("room", () => {
     expect(look.player.name).toBe("renamed");
   });
 
-  it("relays an owned emote, once per cooldown, and drops one not owned", async () => {
+  // One room for both: the tests have only TOWN_MAX_SHARDS of them.
+  it("relays an owned emote, once per cooldown, and drops one not owned; and a beat, once per interval, kept for whoever arrives later", async () => {
     const shard = ++shardSeq;
     const a = await join(shard, "a", at(0, 0), ["wave"]);
     const b = await join(shard, "b");
@@ -346,6 +348,31 @@ describe("room", () => {
     await sleep(200);
     expect(b.messages.some((m) => m.t === "emote")).toBe(false);
     expect(a.messages.some((m) => m.t === "emote")).toBe(false);
+
+    const beat = { bpm: 124, at: 1_000 };
+    a.ws.send(JSON.stringify({ t: "beat", beat }));
+    expect(await b.next("beat")).toEqual({ t: "beat", id: a.id, beat });
+    // Too soon after: dropped.
+    a.ws.send(JSON.stringify({ t: "beat", beat: null }));
+    await sleep(200);
+    expect(b.messages.some((m) => m.t === "beat")).toBe(false);
+    // A newcomer gets the beat with the player.
+    const c = await join(shard, "c");
+    if (c.welcome.t !== "welcome") throw new Error("no welcome");
+    expect(c.welcome.players.find((p) => p.id === a.id)?.beat).toEqual(beat);
+    // Later on, music with no beat goes out too (their herzie sways), and
+    // the music stopping.
+    await sleep(TOWN_BEAT_EVERY_MS);
+    a.ws.send(JSON.stringify({ t: "beat", beat: "none" }));
+    expect(await c.next("beat")).toEqual({ t: "beat", id: a.id, beat: "none" });
+    await sleep(TOWN_BEAT_EVERY_MS);
+    a.ws.send(JSON.stringify({ t: "beat", beat: null }));
+    expect(await c.next("beat")).toEqual({ t: "beat", id: a.id, beat: null });
+    // A beat no music has counts against its sender: past MAX_STRIKES
+    // (90), well short of a flood.
+    for (let i = 0; i < 95; i++)
+      b.ws.send(JSON.stringify({ t: "beat", beat: { bpm: 9000, at: 0 } }));
+    expect(await b.closed).toBe(TOWN_CLOSE.kicked);
   });
 
   it("refuses someone else's ticket as a renewal", async () => {

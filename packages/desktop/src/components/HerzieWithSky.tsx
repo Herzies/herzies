@@ -9,7 +9,7 @@ import {
   Sky,
   type ThreadConfig,
 } from "@herzies/shared";
-import { HerzieView } from "@herzies/shared/gl";
+import { type HeardBeat, HerzieView } from "@herzies/shared/gl";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useHerzieStage } from "../lib/overlayStage";
@@ -61,6 +61,8 @@ interface Props {
   armed?: boolean;
   /** Turn from the default three-quarter view, radians (HerzieView). */
   defaultAngle?: number;
+  /** The music's beat, read every frame: dancing, it lands on it. */
+  musicBeat?: () => HeardBeat;
 }
 
 /**
@@ -89,6 +91,7 @@ export function HerzieWithSky({
   zoomEase,
   armed,
   defaultAngle,
+  musicBeat,
 }: Props) {
   // Full-window-width column count, shared by the sky and the creature
   // viewport so both span the window without stretching their contents.
@@ -167,6 +170,7 @@ export function HerzieWithSky({
         zoomEase={zoomEase}
         armed={armed}
         defaultAngle={defaultAngle}
+        musicBeat={musicBeat}
         onStage={onStage}
         wrapperStyle={
           showSky && !inOverlay

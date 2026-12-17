@@ -139,6 +139,10 @@ export interface CrystalState {
   shards: number;
   /** Server feature flag: false means listening still pays out directly. */
   enabled: boolean;
+  /** The herzie is in the tutorial (tutorial.ts): this fill-up is its first,
+   * and attuning pays the starter finds. Absent from a server older than
+   * the tutorial. */
+  tutorial?: boolean;
 }
 
 /** One item an attune paid out, in the order it was rolled. */
@@ -163,5 +167,6 @@ export function crystalStateFromRow(
     attunes: Number(row.crystal_attunes ?? 0),
     shards: Number(row.crystal_shards ?? 0),
     enabled,
+    tutorial: enabled && row.tutorial === true,
   };
 }

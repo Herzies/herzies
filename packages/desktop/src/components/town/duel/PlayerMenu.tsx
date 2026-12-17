@@ -55,7 +55,7 @@ export function PlayerMenu({
       });
     else
       items.push({
-        label: "Challenge to duel",
+        label: "Duel",
         disabled: busy || far,
         ...(busy ? { hint: "In a duel" } : far ? { hint: "Get closer" } : {}),
         onClick: () => {

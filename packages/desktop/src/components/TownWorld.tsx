@@ -1,9 +1,12 @@
 import {
   type ActiveMultiplier,
+  BOBOKU_KEY,
   type Equipped,
   type HerzieStats,
+  hasPickupSpiritEquipped,
   type ItemUnit,
   isTownMapId,
+  LIL_PRINCE_KEY,
   MADAS_KEY,
   TOWER_GUARD_KEY,
 } from "@herzies/shared";
@@ -19,7 +22,15 @@ import {
   useRef,
   useState,
 } from "react";
+import { beatRecorder } from "../lib/beatRecorder";
+import { type BeatStatus, musicBeat } from "../lib/musicBeat";
 import { startupMark } from "../lib/startup";
+import {
+  skipTutorial,
+  tutorialLine,
+  useTutorial,
+  withGuide,
+} from "../lib/tutorial";
 import { cn } from "../lib/utils";
 import type { AppState, ChatMessage } from "../tauri-bridge";
 import { NowPlayingBox } from "./NowPlayingBox";
@@ -35,18 +46,20 @@ import { type EventCard, formatIn, isDown } from "./TownScene";
 import { TownVitals } from "./TownVitals";
 import { useAboardNear } from "./town/airship/frames";
 import { SkyDockHud } from "./town/airship/SkyDockHud";
+import { useAttuning } from "./town/attune";
 import { BossHud, MusicBonus } from "./town/BossHud";
 import { BossResults } from "./town/BossResults";
 import { setCave } from "./town/cave";
 import { useChatBubbles } from "./town/chatBubbles";
 import { leaveCombat } from "./town/combat/Combat";
 import { bossFight, resetBossFight, useBossFight } from "./town/combat/fight";
-import { onLootLog } from "./town/combat/lootFeed";
+import { onLootLog, setSpiritIdle } from "./town/combat/lootFeed";
 import { useBossResultsShown } from "./town/combat/results";
 import { useCombat } from "./town/combat/state";
 import { DuelHud } from "./town/duel/DuelHud";
-import { drawn, useFpsShown } from "./town/fps";
+import { drawn, useBpmShown, useFpsShown } from "./town/fps";
 import { Hotbar } from "./town/Hotbar";
+import { useHatch } from "./town/hatch";
 import { homeMode, markWorldSettled } from "./town/homeMode";
 import { useHotbarDrag } from "./town/hotbarDrop";
 import { Key } from "./town/Key";
@@ -92,9 +105,9 @@ export function TownWorld({
   chatMessages,
   cards,
   paused,
-  backdrop = false,
   hudHidden = paused,
   windowOpen = false,
+  visitorOpen = false,
   onOpen,
   onOpenProfile,
   player,
@@ -106,7 +119,11 @@ export function TownWorld({
   profile,
   units = [],
   home = false,
+  unhatched = false,
 }: {
+  /** Nobody's hatched yet (town/hatch): `player` is a stand-in nobody
+   * sees, and nobody else is told it's here. */
+  unhatched?: boolean;
   /** At Home: the world's seen from in front of your herzie, faded away
    * round it (see town/homeMode); its labels go with it. */
   home?: boolean;
@@ -141,10 +158,6 @@ export function TownWorld({
   expanded?: boolean;
   cards: EventCard[];
   paused: boolean;
-  /** Paused behind a visitor's panel: still load and draw up to the first
-   * frame (opened straight onto a visitor, there'd be nothing behind the
-   * glass), then hold still. */
-  backdrop?: boolean;
   /** The HUD (player card, hotbar, vitals, ...) is hidden. Defaults to
    * `paused`; the Town passes it apart so a world paused only because the
    * app lost focus keeps its HUD, as Home does. */
@@ -153,6 +166,8 @@ export function TownWorld({
    * world keeps going, walking included; only the boss's end screen stops
    * taking every key, so typing reaches the window. */
   windowOpen?: boolean;
+  /** A visitor's panel is open (EventsView): no E prompts under it. */
+  visitorOpen?: boolean;
   onOpen: (openKey: string) => void;
   /** Another player's name was clicked: open their profile. */
   onOpenProfile?: (friendCode: string) => void;
@@ -177,27 +192,34 @@ export function TownWorld({
   const fighting = useCombat();
   const hotbarDrag = useHotbarDrag();
   const fpsShown = useFpsShown();
+  const bpmShown = useBpmShown();
   // Everyone else with the Town open, on the same island.
-  const net = useTownNet(!paused);
+  const net = useTownNet(!paused && !unhatched);
   useTownNetVersion(net);
   const bubbles = useChatBubbles(chatMessages, !paused);
+  // The tutorial: a spirit at your herzie's side talks you through it.
+  const tutorial = useTutorial();
+  // There (unseen) from its herzie's hatching on, until its hole lets it
+  // out (GuideEntrance): its shaders are compiled with the world's.
+  const hatch = useHatch();
+  const guided =
+    tutorial.step !== null ||
+    tutorial.arriving ||
+    (hatch.phase !== "none" && !hatch.preview);
+  const attuning = useAttuning();
   // The Town tab is mounted (hidden) for the app's whole life, so wait for
   // it to be opened before loading the 3D world and starting a WebGL
   // context — then keep them.
-  const [opened, setOpened] = useState(!paused || backdrop);
+  const [opened, setOpened] = useState(!paused);
   useEffect(() => {
-    if (!paused || backdrop) setOpened(true);
-  }, [paused, backdrop]);
+    if (!paused) setOpened(true);
+  }, [paused]);
   // The world's first frame is up.
-  const [ready, setReady] = useState(false);
   const onReady = useCallback(() => {
-    setReady(true);
     startupMark("first-frame");
     // Home can now be shown in the world, rather than the app's stand-in.
     homeMode.setReady(true);
   }, []);
-  // A backdrop runs until that first frame is up.
-  const canvasPaused = paused && !(backdrop && !ready);
 
   // The visitors stand on islands with spots for them (home), not out in
   // the Tower or the cave.
@@ -278,20 +300,46 @@ export function TownWorld({
     );
   }, [cards, island]);
 
+  const coachLine = tutorialLine(tutorial, {
+    home,
+    crystalHere: map.id === "home",
+    nearCrystal: bench === "attune",
+    attuning,
+    wearing:
+      tutorial.item !== null &&
+      Object.values(player.equipped ?? {}).includes(tutorial.item),
+    teacherHere: LIL_PRINCE_KEY in map.spots,
+    nearTeacher: near?.card.type === LIL_PRINCE_KEY,
+    shopHere: BOBOKU_KEY in map.spots,
+    nearShop: near?.card.type === BOBOKU_KEY,
+  });
+  const coach = useMemo(
+    () => (coachLine ? { key: coachLine, text: coachLine, coach: true } : null),
+    [coachLine],
+  );
+
   const equippedKey = JSON.stringify(player.equipped ?? null);
   // Ground accessories (the boombox) belong to the herzie's Home, not to a
   // herzie out walking: they're in its model, but only shown at Home (see
   // HerzieModel.setAccessories). Everyone else sees it as the town ticket
   // has it, without them.
+  // The guide is drawn at its side while it has something to say: only
+  // here, so nobody else sees it and nothing's worn.
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the look's content
   const look = useMemo(
     () => ({
       seed: player.seed,
       stage: player.stage,
-      equipped: player.equipped ?? undefined,
+      equipped: withGuide(player.equipped, guided) ?? undefined,
     }),
-    [player.seed, player.stage, equippedKey],
+    [player.seed, player.stage, equippedKey, guided],
   );
+  // ...and fetches nothing, unless there's a spirit worn under it that does.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the look's content
+  useEffect(() => {
+    setSpiritIdle(guided && !hasPickupSpiritEquipped(player.equipped));
+    return () => setSpiritIdle(false);
+  }, [guided, equippedKey]);
   // A new outfit: a fresh ticket carries it to everyone else (after a beat,
   // so the server has the change saved).
   // Stats too (stat points, an upgrade): the server rolls casts from them.
@@ -473,8 +521,8 @@ export function TownWorld({
           />
         )}
       </div>
-      {fpsShown && opened && !hudHidden ? (
-        <FrameRate className="pointer-events-none absolute top-[calc(var(--hud-top,0px)+0.75rem)] z-30 rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white/70 tabular-nums" />
+      {(fpsShown || bpmShown) && opened && !hudHidden ? (
+        <Meters fps={fpsShown} bpm={bpmShown} />
       ) : null}
       {opened && (
         <TownBoundary>
@@ -483,10 +531,11 @@ export function TownWorld({
               spots={spots}
               net={net}
               bubbles={bubbles}
+              coach={coach}
               player={look}
               playerName={profile?.name}
               playerTitle={profile?.title}
-              paused={canvasPaused}
+              paused={paused}
               onOpen={onOpen}
               onOpenProfile={onOpenProfile}
               onNearChange={setNear}
@@ -513,8 +562,9 @@ export function TownWorld({
         </>
       ) : null}
 
-      {/* At Home nothing's in reach: the world's faded away round you. */}
-      {home ? null : talkTo && near ? (
+      {/* At Home nothing's in reach: the world's faded away round you. Nor
+          with a visitor's panel open: you're already talking. */}
+      {home || visitorOpen ? null : talkTo && near ? (
         <button
           type="button"
           onClick={() => {
@@ -609,6 +659,8 @@ class TownBoundary extends Component<
       info.componentStack,
     );
     homeMode.setReady(false);
+    // No world to finish the tutorial in (nor to say its lines).
+    skipTutorial();
     // Nothing more to wait for: don't hold the loading screen.
     markWorldSettled();
   }
@@ -623,13 +675,36 @@ class TownBoundary extends Component<
   }
 }
 
-/** Frames drawn per second, counted over each half second from the Town
- * canvas's own draws. Shown from Settings → Controls. Top right; in a raid
- * the boss's card has that corner, so it sits just left of it (the card's
- * width, BossHud's BOSS_CARD). */
-function FrameRate({ className }: { className?: string }) {
+/** The meters switched on in Settings → Graphics, side by side: frames
+ * drawn per second, and the music's tempo. Top right; in a raid the boss's
+ * card has that corner, so they sit just left of it (the card's width,
+ * BossHud's BOSS_CARD). A dev build has the beat recorder's buttons after
+ * them: the row is held by its right edge, so there they stay put while
+ * the meters change width. */
+function Meters({ fps, bpm }: { fps: boolean; bpm: boolean }) {
   useBossFight();
   const bossCard = bossFight.on && !bossFight.tower;
+  return (
+    <div
+      className={cn(
+        "pointer-events-none absolute top-[calc(var(--hud-top,0px)+0.75rem)] z-30 flex gap-1.5 text-[10px] text-white/70 tabular-nums",
+        bossCard
+          ? "right-[calc(1.25rem+min(15rem,100%-174px-2.25rem))]"
+          : "right-3",
+      )}
+    >
+      {bpm && <Tempo />}
+      {fps && <FrameRate />}
+      {bpm && import.meta.env.DEV && <BeatRecording />}
+    </div>
+  );
+}
+
+const METER = "rounded bg-black/50 px-1.5 py-0.5";
+
+/** Frames drawn per second, counted over each half second from the Town
+ * canvas's own draws. */
+function FrameRate() {
   const [fps, setFps] = useState<number | null>(null);
   useEffect(() => {
     let last = drawn.frames;
@@ -642,16 +717,88 @@ function FrameRate({ className }: { className?: string }) {
     }, 500);
     return () => clearInterval(id);
   }, []);
-  return fps === null ? null : (
-    <div
-      className={cn(
-        className,
-        bossCard
-          ? "right-[calc(1.25rem+min(15rem,100%-174px-2.25rem))]"
-          : "right-3",
-      )}
-    >
-      {fps} fps
-    </div>
+  return fps === null ? null : <div className={METER}>{fps} fps</div>;
+}
+
+/** The tempo of the music playing, as the beat tracker hears it (see
+ * lib/musicBeat), and how far its beat has been moved about over the last
+ * 10 s ("±12 ms": the dance slides with it, the tempo reading right all the
+ * while), with "off-beat" while it holds its beats against music heard on
+ * the off-beats; until it has locked on, why not. Read each half second. */
+function Tempo() {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    const read = () => {
+      const beat = musicBeat.current;
+      setText(
+        beat && beat !== "none"
+          ? `${Math.round(60000 / beat.ms)} bpm ±${Math.round(musicBeat.wanderMs)} ms${musicBeat.offbeat ? " · off-beat" : ""}`
+          : (BEAT_STATUS[musicBeat.status] ?? "– bpm"),
+      );
+    };
+    read();
+    const id = setInterval(read, 500);
+    return () => clearInterval(id);
+  }, []);
+  return <div className={METER}>{text}</div>;
+}
+
+/** Dev only: records what the beat tracker hears as a fixture for its tests
+ * (lib/beatRecorder). ● starts, in a part with a beat to it; "beat ✓" is
+ * clicked to "beat ✗" where the beat drops out to your ear, and back where
+ * it returns; ■ stops and saves, and the ● then says under what name (or
+ * why not). */
+function BeatRecording() {
+  /** Whether the beat's marked as there; null when not recording. */
+  const [beat, setBeat] = useState<boolean | null>(null);
+  const [said, setSaid] = useState("rec");
+  const button = cn(METER, "pointer-events-auto cursor-pointer");
+  if (beat === null)
+    return (
+      <button
+        type="button"
+        className={button}
+        onClick={() => {
+          beatRecorder.start();
+          setBeat(true);
+        }}
+      >
+        ● {said}
+      </button>
+    );
+  return (
+    <>
+      <button
+        type="button"
+        className={button}
+        onClick={() => {
+          beatRecorder.mark(!beat);
+          setBeat(!beat);
+        }}
+      >
+        beat {beat ? "✓" : "✗"}
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={() => {
+          setBeat(null);
+          beatRecorder.stop().then(
+            (name) => setSaid(`saved ${name}`),
+            (e) => setSaid(e instanceof Error ? e.message : String(e)),
+          );
+        }}
+      >
+        ■
+      </button>
+    </>
   );
 }
+
+/** What the meter says without a beat. */
+const BEAT_STATUS: Partial<Record<BeatStatus, string>> = {
+  off: "bpm off",
+  starting: "bpm …",
+  silent: "bpm: silence",
+  listening: "bpm: listening",
+};

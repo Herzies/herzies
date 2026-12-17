@@ -10,10 +10,11 @@ import { mulberry32, simpleHash } from "./creature-params.js";
 const SKY_COLOR = "#8899aa";
 const BRIGHT_STAR_COLOR = "#ccddee";
 
+/** The usual sky's height; `renderSky` takes `rows` for a taller one. */
 const SKY_ROWS = 18;
 /** Clouds and stars were tuned for a 9-row sky; their counts scale with it
  * so a taller sky isn't sparser. */
-const SKY_DENSITY = SKY_ROWS / 9;
+const densityFor = (rows: number) => rows / 9;
 
 const CLOUD_CHARS = [".", "-", "~", ".", "~"];
 
@@ -33,11 +34,11 @@ interface Star {
   musicOnly: boolean;
 }
 
-function generateClouds(rng: () => number): Cloud[] {
-  const count = Math.round((3 + Math.floor(rng() * 2)) * SKY_DENSITY);
+function generateClouds(rng: () => number, rows: number): Cloud[] {
+  const count = Math.round((3 + Math.floor(rng() * 2)) * densityFor(rows));
   const clouds: Cloud[] = [];
   for (let i = 0; i < count; i++) {
-    const row = Math.floor(rng() * SKY_ROWS);
+    const row = Math.floor(rng() * rows);
     const fractionalCol = rng();
     const len = 4 + Math.floor(rng() * 8);
     const chars: string[] = [];
@@ -53,14 +54,15 @@ function generateClouds(rng: () => number): Cloud[] {
   return clouds;
 }
 
-function generateStars(rng: () => number): Star[] {
+function generateStars(rng: () => number, rows: number): Star[] {
   const stars: Star[] = [];
-  const count = Math.round((15 + Math.floor(rng() * 6)) * SKY_DENSITY);
-  const extraCount = Math.round((4 + Math.floor(rng() * 3)) * SKY_DENSITY);
+  const density = densityFor(rows);
+  const count = Math.round((15 + Math.floor(rng() * 6)) * density);
+  const extraCount = Math.round((4 + Math.floor(rng() * 3)) * density);
   const totalCount = count + extraCount;
 
   for (let i = 0; i < totalCount; i++) {
-    const row = Math.floor(rng() * SKY_ROWS);
+    const row = Math.floor(rng() * rows);
     const fractionalCol = rng();
     stars.push({
       row,
@@ -74,22 +76,24 @@ function generateStars(rng: () => number): Star[] {
 }
 
 let cachedUserId = "";
+let cachedRows = 0;
 let cachedClouds: Cloud[] = [];
 let cachedStars: Star[] = [];
 let cachedBats: Bat[] = [];
 let cachedMoonFraction = 0.75;
 
-function ensureCache(userId: string) {
-  if (cachedUserId === userId) return;
+function ensureCache(userId: string, rows: number) {
+  if (cachedUserId === userId && cachedRows === rows) return;
   cachedUserId = userId;
+  cachedRows = rows;
 
   const seed = simpleHash(userId + ":scenery");
   const rng = mulberry32(seed);
 
-  cachedClouds = generateClouds(rng);
-  cachedStars = generateStars(rng);
+  cachedClouds = generateClouds(rng, rows);
+  cachedStars = generateStars(rng, rows);
   // Drawn after the clouds and stars so existing skies keep their layout.
-  cachedBats = generateBats(rng);
+  cachedBats = generateBats(rng, rows);
   // Right of centre but clear of the top-right corner, where the Herzie view
   // shows the coin balance.
   cachedMoonFraction = 0.62 + rng() * 0.12;
@@ -122,9 +126,9 @@ interface Bat {
   phase: number;
 }
 
-function generateBats(rng: () => number): Bat[] {
+function generateBats(rng: () => number, rows: number): Bat[] {
   return Array.from({ length: 3 }, () => ({
-    row: 1 + Math.floor(rng() * (SKY_ROWS - 3)),
+    row: 1 + Math.floor(rng() * (rows - 3)),
     fractionalCol: rng(),
     speed: 0.5 + rng() * 0.5,
     phase: Math.floor(rng() * 4),
@@ -161,21 +165,24 @@ export function renderSky(opts: {
   cloudOffset: number;
   twinkleFrame: number;
   cols: number;
+  /** How tall the sky is (default SKY_ROWS). */
+  rows?: number;
 }): string {
   const { userId, variant, isPlaying, cloudOffset, twinkleFrame, cols } = opts;
-  ensureCache(userId);
+  const rows = opts.rows ?? SKY_ROWS;
+  ensureCache(userId, rows);
 
   const lines: string[] = [];
 
   if (variant === null) {
-    for (let r = 0; r < SKY_ROWS; r++) lines.push("");
+    for (let r = 0; r < rows; r++) lines.push("");
     return lines.join("\n");
   }
 
   if (variant === "stars" || variant === "blood-moon") {
     const skyGrid: (string | null)[][] = [];
     const colorGrid: (string | null)[][] = [];
-    for (let r = 0; r < SKY_ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       skyGrid.push(new Array(cols).fill(null));
       colorGrid.push(new Array(cols).fill(null));
     }
@@ -208,7 +215,7 @@ export function renderSky(opts: {
 
     if (variant === "blood-moon") {
       const moonCol = Math.floor(cachedMoonFraction * cols);
-      for (let r = 0; r < SKY_ROWS; r++) {
+      for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           const cell = moonCell(r, c, moonCol);
           if (!cell) continue;
@@ -234,7 +241,7 @@ export function renderSky(opts: {
       }
     }
 
-    for (let r = 0; r < SKY_ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       let line = "";
       for (let c = 0; c < cols; c++) {
         const ch = skyGrid[r][c];
@@ -248,7 +255,7 @@ export function renderSky(opts: {
     }
   } else {
     const skyGrid: (string | null)[][] = [];
-    for (let r = 0; r < SKY_ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       skyGrid.push(new Array(cols).fill(null));
     }
 
@@ -265,7 +272,7 @@ export function renderSky(opts: {
       }
     }
 
-    for (let r = 0; r < SKY_ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       let line = "";
       for (let c = 0; c < cols; c++) {
         const ch = skyGrid[r][c];

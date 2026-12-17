@@ -1209,7 +1209,7 @@ export const ITEM_SETS: ItemSet[] = [
     id: "eivinds",
     name: "Eivind's",
     effect: "+10 luck, and blue and white sparkles",
-    itemIds: ["eivinds-evasive-pair", "eivinds-wings"],
+    itemIds: ["eivinds-evasive-pair", "eivinds-wings", "eivinds-halo"],
     bonus: { luck: 10 },
     shimmer: { core: "#F4F8FC", edge: "#3F82D0" },
   },
@@ -1535,7 +1535,7 @@ export const BOSS_LOOT_EXCLUDED_ITEM_IDS = ["cd"];
 /** What a boss's random loot is drawn from, and how likely each is: every
  * item that drops from listening (not in NON_DROPPABLE_ITEM_IDS, no
  * seasonal window, not in BOSS_LOOT_EXCLUDED_ITEM_IDS), weighted per BOSS_LOOT_RARITY_BOOST. settle_boss_fight
- * rolls from a copy of this list (boss_loot_roll, last in 00167_streetsmart_wearables.sql);
+ * rolls from a copy of this list (boss_loot_roll, last in 00177_eivinds_halo.sql);
  * items.test.ts checks the two agree, so a new droppable item needs adding
  * there too. */
 export function bossLootWeights(): { itemId: string; weight: number }[] {
@@ -3580,6 +3580,28 @@ function renderEivindWingsFrame(yAngle: number): string[] {
   );
 }
 
+/** Eivind's Halo: a plain ring of pale gold light, seen from a little
+ * above. Its eyes and wings are its own business. */
+function eivindHaloCardIcon(u: number, v: number): TexSample | null {
+  const [ix, iy] = iconUV(u, v);
+  // Its light, and a deeper gold round its edges.
+  const d = Math.hypot(ix / 0.25, iy / 0.11);
+  if (d < 0.74 || d > 1.26) return null;
+  return d > 1.13 || d < 0.87
+    ? { bright: 0.8, color: "#F0B445" }
+    : { bright: 1, color: "#FFE9A6" };
+}
+
+function renderEivindHaloFrame(yAngle: number): string[] {
+  return renderIconCard(
+    yAngle,
+    "#7FB3E8",
+    "#3F6FA8",
+    "#1A2E48",
+    eivindHaloCardIcon,
+  );
+}
+
 // --- Class set cards ---
 // Each set in its cloak's colours (CLOAK_STYLES in cloaks.ts): the
 // Troubadour's purple velvet and gold, the Groove's black vinyl with a red
@@ -4459,6 +4481,7 @@ const fabianCapFrames = lazyFrames(renderFabianCapFrame);
 const fedoraFrames = lazyFrames(renderFedoraFrame);
 const evasivePairFrames = lazyFrames(renderEvasivePairFrame);
 const eivindWingsFrames = lazyFrames(renderEivindWingsFrame);
+const eivindHaloFrames = lazyFrames(renderEivindHaloFrame);
 const troubadourPlumeFrames = lazyFrames(renderPlumedBeretFrame);
 const troubadourRuffFrames = lazyFrames(renderRuffFrame);
 const troubadourSlippersFrames = lazyFrames(renderTroubadourSlippersFrame);
@@ -5502,6 +5525,23 @@ export const ITEMS: ItemDef[] = [
     sellPrice: 1500,
     // With the Evasive Pair, +25%: +45% with both at +10.
     stats: { moveSpeed: 5, luck: 15 },
+  },
+  // Eivind's halo, the last of his set: it isn't worn, it hovers over the
+  // head, alive, and now and then tries to fly off (gl/halo.ts). Mythic,
+  // drop-only.
+  {
+    id: "eivinds-halo",
+    name: "Eivind's Halo",
+    description: "It isn't attached to you. It just can't get away",
+    rarity: "mythic",
+    get frames() {
+      return eivindHaloFrames();
+    },
+    equipable: true,
+    equipSlot: "head",
+    minStage: 2,
+    sellPrice: 1500,
+    stats: { luck: 20 },
   },
   // More from Fabulous Fabian (FF), the in-game clothing brand behind the FF
   // Hat. Drop-only, like the hat: the listening pool and a boss's random loot.

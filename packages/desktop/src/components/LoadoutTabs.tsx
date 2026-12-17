@@ -155,9 +155,6 @@ export function LoadoutTabs({
           return (
             <HoverPreview
               key={n}
-              alwaysAbove={false}
-              estWidth={200}
-              estHeight={170}
               content={
                 <div className="w-[200px] rounded border border-white/15 bg-bg-panel px-2 py-1 text-ui-sm text-text">
                   <LoadoutPreview

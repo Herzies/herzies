@@ -79,6 +79,34 @@ export function homeAzimuth(heading: number): number {
   return heading + DEFAULT_Y_ANGLE;
 }
 
+/**
+ * The follow camera's azimuth (camera-controls': it stands on the
+ * (sin, cos) side of what it orbits, looking back across it) that puts a
+ * spot on the ground `side` of the way from the picture's middle to its
+ * left edge. `bearing` and `distance` are the spot's from what's orbited
+ * (atan2(dx, dz)), `orbit` the camera's distance and `polar` its angle from
+ * straight up, `tanHalf` the tangent of half the lens across. A spot too
+ * near to get that far out is put square to the left.
+ */
+export function azimuthWithOnLeft(
+  bearing: number,
+  distance: number,
+  side: number,
+  orbit: number,
+  polar: number,
+  tanHalf: number,
+): number {
+  // Across, the spot is distance·sin(off) left of the view's middle, at a
+  // depth of orbit + distance·cos(off)·sin(polar): solve for the angle
+  // `off` between the view and the spot.
+  const reach = side * tanHalf;
+  const b = reach * distance * Math.sin(polar);
+  const off =
+    Math.asin(Math.min(1, (reach * orbit) / Math.hypot(distance, b))) +
+    Math.atan2(b, distance);
+  return bearing - off - Math.PI;
+}
+
 /** `a` to `b` the short way round, `t` of the way. */
 export function lerpAngle(a: number, b: number, t: number): number {
   let d = (b - a) % (Math.PI * 2);

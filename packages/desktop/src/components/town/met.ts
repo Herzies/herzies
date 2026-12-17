@@ -1,5 +1,6 @@
 import {
   BOBOKU_KEY,
+  LIL_PRINCE_KEY,
   MEDEA_KEY,
   NAKATA_KEY,
   PIP_KEY,
@@ -22,6 +23,7 @@ const STORAGE_KEY = "herzies.town.met";
  * to collect, card.notice). */
 export const RESIDENTS: ReadonlySet<string> = new Set([
   BOBOKU_KEY,
+  LIL_PRINCE_KEY,
   MEDEA_KEY,
   NAKATA_KEY,
   PIP_KEY,

@@ -38,6 +38,7 @@ import {
   hasLootRoom,
   pushLootLog,
   roomVersion,
+  spiritIdle,
 } from "./lootFeed";
 import { combat, shake } from "./state";
 
@@ -668,9 +669,10 @@ export function useDropLoop(
     const feet = herzie ? herzie.root.getWorldPosition(scratchV).y : 0;
     const player = scratch.player.set(townSave.x, feet, townSave.z);
     const chest = feet + (herzie ? herzie.height * 0.55 : 0.6);
-    const spirit = herzie?.hasCompanion
-      ? herzie.companionPosition(scratch.spirit)
-      : null;
+    const spirit =
+      herzie?.hasCompanion && !spiritIdle()
+        ? herzie.companionPosition(scratch.spirit)
+        : null;
     // The spirit runs one errand at a time: busy from the moment it's sent
     // (two pieces landing on the same frame, or in two batches, mustn't both
     // be given to it). A finished errand frees it.

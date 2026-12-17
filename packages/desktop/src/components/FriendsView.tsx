@@ -208,6 +208,9 @@ export function FriendsView({
 
   const outgoingCodes = new Set(outgoingRequests.map((r) => r.friendCode));
 
+  // Nothing here waits on the answer: the backend lists the request as sent
+  // (`outgoingRequests`) before it asks the server, and takes it back if
+  // the server refuses, so the buttons for it follow at once.
   const handleSendRequest = async (code: string, name?: string) => {
     const normalized = code.trim().toUpperCase();
     if (!normalized) return;
@@ -215,15 +218,6 @@ export function FriendsView({
     flash(result);
     // Success is logged by the backend, with their name.
     if (!result.success) onActivity?.(result.message);
-    if (result.success) {
-      setSearchResults((prev) =>
-        prev.map((r) =>
-          r.friendCode === normalized
-            ? { ...r, relationship: "pending_sent" }
-            : r,
-        ),
-      );
-    }
   };
 
   const handleAccept = async (requestId: string) => {
@@ -523,6 +517,8 @@ export function FriendsView({
               <SearchResults
                 results={searchResults}
                 searching={searching}
+                friendCodes={herzie.friendCodes}
+                sentCodes={outgoingCodes}
                 onSend={handleSendRequest}
               />
             ) : null}
@@ -532,7 +528,7 @@ export function FriendsView({
                 <div className="mb-1 text-[10px] text-text-dim">Sent</div>
                 {outgoingRequests.map((req) => (
                   <div
-                    key={req.requestId}
+                    key={req.friendCode}
                     className="flex items-center justify-between gap-2 border-b border-white/15 py-1.5 last:border-b-0"
                   >
                     <div className="min-w-0">
@@ -546,6 +542,9 @@ export function FriendsView({
                     <button
                       type="button"
                       className="btn shrink-0 text-text-dim"
+                      // Just sent: listed before the server has answered,
+                      // its id comes with the next sync.
+                      disabled={!req.requestId}
                       onClick={() => handleCancel(req.requestId)}
                     >
                       Cancel
@@ -638,10 +637,16 @@ function formatExpiry(expiresAt: string): string {
 function SearchResults({
   results,
   searching,
+  friendCodes,
+  sentCodes,
   onSend,
 }: {
   results: FriendSearchResult[];
   searching: boolean;
+  /** Who's a friend and who's been sent a request, now: a result's own
+   * `relationship` is from when the search ran, before any click here. */
+  friendCodes: string[];
+  sentCodes: Set<string>;
   onSend: (code: string, name: string) => void;
 }) {
   if (searching && results.length === 0) {
@@ -656,43 +661,52 @@ function SearchResults({
   }
   return (
     <>
-      {results.map((r) => (
-        <div
-          key={r.friendCode}
-          className="flex items-center justify-between gap-2 border-b border-white/15 py-1.5 last:border-b-0"
-        >
-          <div className="min-w-0">
-            <div className="truncate text-ui text-text">{r.name}</div>
-            <div className="text-[10px] text-text-dim">
-              {r.friendCode} · Lv.{r.level}
+      {results.map((r) => {
+        const relationship = friendCodes.includes(r.friendCode)
+          ? "friends"
+          : sentCodes.has(r.friendCode)
+            ? "pending_sent"
+            : r.relationship;
+        return (
+          <div
+            key={r.friendCode}
+            className="flex items-center justify-between gap-2 border-b border-white/15 py-1.5 last:border-b-0"
+          >
+            <div className="min-w-0">
+              <div className="truncate text-ui text-text">{r.name}</div>
+              <div className="text-[10px] text-text-dim">
+                {r.friendCode} · Lv.{r.level}
+              </div>
             </div>
+            {relationship === "friends" ? (
+              <span className="shrink-0 text-[10px] text-text-dim">
+                Friends
+              </span>
+            ) : relationship === "pending_sent" ? (
+              <span className="shrink-0 text-[10px] text-text-dim">
+                Requested
+              </span>
+            ) : relationship === "pending_received" ? (
+              <button
+                type="button"
+                className="btn shrink-0 text-green"
+                onClick={() => onSend(r.friendCode, r.name)}
+                title="They already requested you"
+              >
+                Accept
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn shrink-0 text-green"
+                onClick={() => onSend(r.friendCode, r.name)}
+              >
+                Add
+              </button>
+            )}
           </div>
-          {r.relationship === "friends" ? (
-            <span className="shrink-0 text-[10px] text-text-dim">Friends</span>
-          ) : r.relationship === "pending_sent" ? (
-            <span className="shrink-0 text-[10px] text-text-dim">
-              Requested
-            </span>
-          ) : r.relationship === "pending_received" ? (
-            <button
-              type="button"
-              className="btn shrink-0 text-green"
-              onClick={() => onSend(r.friendCode, r.name)}
-              title="They already requested you"
-            >
-              Accept
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn shrink-0 text-green"
-              onClick={() => onSend(r.friendCode, r.name)}
-            >
-              Add
-            </button>
-          )}
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 }

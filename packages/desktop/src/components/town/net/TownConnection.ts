@@ -10,6 +10,7 @@ import {
   quantizeState,
   ServerClock,
   type ServerMessage,
+  TOWN_BEAT_EVERY_MS,
   TOWN_CLOSE,
   TOWN_FLAG_AFK,
   TOWN_INSTANCED_MAPS,
@@ -20,6 +21,7 @@ import {
   TOWN_SINGLE_SHARD,
   TOWN_TICK_MS,
   TOWN_TICKETED_MAPS,
+  type TownBeat,
   type TownLook,
   type TownMapId,
   type TownPlayer,
@@ -80,6 +82,10 @@ export type RemotePlayer = {
   title: string | null;
   /** An emote they played, not yet shown (null: none). */
   pendingEmote: string | null;
+  /** The beat of their music (server time), to dance their herzie on;
+   * "none" when their app hears music with no beat (their herzie sways),
+   * null when it hears nothing. */
+  beat: TownBeat | "none" | null;
 };
 
 /** More casts than this queued for one player are dropped: catching up
@@ -166,6 +172,11 @@ export class TownConnection {
   private pingLoop: ReturnType<typeof setInterval> | null = null;
   private renewTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Your music's beat (`performance.now()` ms), and when it last went out
+   * (see setBeat). */
+  private beat: { at: number; ms: number } | "none" | null = null;
+  private beatSentAt = Number.NEGATIVE_INFINITY;
+  private beatTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<() => void>();
 
   constructor(private opts: TownConnectionOptions) {}
@@ -418,7 +429,9 @@ export class TownConnection {
     if (this.sendLoop) clearInterval(this.sendLoop);
     if (this.pingLoop) clearInterval(this.pingLoop);
     if (this.renewTimer) clearTimeout(this.renewTimer);
-    this.sendLoop = this.pingLoop = this.renewTimer = null;
+    clearTimeout(this.beatTimer ?? undefined);
+    this.sendLoop = this.pingLoop = this.renewTimer = this.beatTimer = null;
+    this.beatSentAt = Number.NEGATIVE_INFINITY;
     this.you = null;
     this.lastSent = null;
     this.clock.reset();
@@ -449,6 +462,8 @@ export class TownConnection {
         this.setStatus("online");
         this.emit();
         this.startLoops();
+        // A new room knows nothing of your music yet.
+        if (this.beat) this.sendBeat();
         return;
       case "join":
         this.addRemote(m.player);
@@ -462,6 +477,7 @@ export class TownConnection {
           r.down = !!m.player.down;
           r.gm = !!m.player.gm;
           r.title = m.player.title ?? null;
+          r.beat = m.player.beat ?? null;
         } else if (m.player.id !== this.you) this.addRemote(m.player);
         this.emit();
         return;
@@ -476,6 +492,11 @@ export class TownConnection {
       case "emote": {
         const r = this.remotes.get(m.id);
         if (r) r.pendingEmote = m.e;
+        return;
+      }
+      case "beat": {
+        const r = this.remotes.get(m.id);
+        if (r) r.beat = m.beat;
         return;
       }
       default:
@@ -516,6 +537,37 @@ export class TownConnection {
   sendEmote(e: string) {
     if (this.status !== "online") return;
     this.sendJson({ t: "emote", e });
+  }
+
+  /** Your music's beat (`at`: a beat's `performance.now()` time, `ms` its
+   * length), "none" for music with no beat, or null with nothing heard, for
+   * the room to dance your herzie on. Goes out at most every
+   * TOWN_BEAT_EVERY_MS, the latest one last, and again in every room you
+   * arrive in. */
+  setBeat(beat: { at: number; ms: number } | "none" | null) {
+    this.beat = beat;
+    this.sendBeat();
+  }
+
+  private sendBeat() {
+    if (this.beatTimer || this.status !== "online") return;
+    const wait = this.beatSentAt + TOWN_BEAT_EVERY_MS - performance.now();
+    if (wait > 0) {
+      this.beatTimer = setTimeout(() => {
+        this.beatTimer = null;
+        this.sendBeat();
+      }, wait);
+      return;
+    }
+    const b = this.beat;
+    this.sendJson({
+      t: "beat",
+      beat:
+        b === null || b === "none"
+          ? b
+          : { bpm: 60000 / b.ms, at: this.clock.toServer(b.at) },
+    });
+    this.beatSentAt = performance.now();
   }
 
   /** About a duel: a challenge, an answer, a yield, a rematch. */
@@ -588,6 +640,7 @@ export class TownConnection {
       gm: !!p.gm,
       title: p.title ?? null,
       pendingEmote: existing?.pendingEmote ?? null,
+      beat: p.beat ?? null,
     });
   }
 

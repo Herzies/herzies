@@ -68,8 +68,8 @@ import {
   ringOf,
   useDuelValue,
 } from "./duel/store";
-import { footprints, Trail } from "./footprints";
-import { HeadBubble } from "./HeadBubble";
+import { footprints, printNow, Trail } from "./footprints";
+import { BUBBLE_Z, HeadBubble, useTagHeight } from "./HeadBubble";
 import { groundY, type TownMap, worldRadius } from "./map";
 import { onIce, petFooting } from "./movement";
 import { NAME_SHADOW, nearestIds, REMOTE_LABEL, remoteLabel } from "./nameFade";
@@ -333,6 +333,7 @@ function RemoteHerzie({
   const hand = useMemo(() => new Vector3(), []);
   const trail = useMemo(() => new Trail(herzie.footSpread), [herzie]);
   const labelBox = useRef<HTMLDivElement>(null);
+  const [tagRef, tagHeight] = useTagHeight(labelBox);
   const labelScale = useRef(1);
   const titleLine = useRef<HTMLDivElement>(null);
   const duelMark = useRef<HTMLSpanElement>(null);
@@ -347,6 +348,8 @@ function RemoteHerzie({
   const menuOpen = useDuelValue(() => duel.menu?.id === remote.id);
   /** Where it's drawn this frame (filled, not made, each frame). */
   const drawn = useMemo(blankState, []);
+  /** Their music's beat on this page's clock (filled each frame). */
+  const beat = useMemo(() => ({ at: 0, ms: 0 }), []);
 
   useFrame(({ camera }, dt) => {
     const drawnAt = net.clock.renderTime(performance.now());
@@ -391,12 +394,20 @@ function RemoteHerzie({
         ground,
         s.z,
         seasonNow.look.snow,
-        ambient.uTime.value,
+        printNow(),
         herzie.anim.walkPhase,
       );
     }
     herzie.sitting = seated;
     herzie.dancing = (s.flags & TOWN_FLAG_DANCING) !== 0;
+    // On their music's beat, as their app hears it.
+    if (remote.beat === null || remote.beat === "none")
+      herzie.musicBeat = remote.beat;
+    else {
+      beat.at = net.clock.toLocal(remote.beat.at);
+      beat.ms = 60000 / remote.beat.bpm;
+      herzie.musicBeat = beat;
+    }
     // Aiming: their gear off their back and in hand (and kept there while
     // a disc of theirs is on its way back).
     const discsOut =
@@ -711,10 +722,13 @@ function RemoteHerzie({
     <>
       <primitive object={herzie.root} />
       <group ref={tagAnchor}>
-        <Html zIndexRange={[19, 0]}>
-          {/* Stacked up from the anchor: the bubble over the name, the
-              title under it. */}
-          <div className="flex -translate-x-1/2 -translate-y-full flex-col items-center">
+        {/* Over the name tag, on a layer over everyone's (BUBBLE_Z): the
+            knocked-out mark, and what they said. */}
+        <Html zIndexRange={BUBBLE_Z}>
+          <div
+            className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center"
+            style={{ paddingBottom: tagHeight }}
+          >
             <div
               ref={downMark}
               role="img"
@@ -727,8 +741,13 @@ function RemoteHerzie({
             <div ref={bubbleBox}>
               {bubble ? <HeadBubble key={bubble.key} bubble={bubble} /> : null}
             </div>
+          </div>
+        </Html>
+        <Html zIndexRange={[19, 0]}>
+          {/* Stacked up from the anchor: the name, the title under it. */}
+          <div className="flex -translate-x-1/2 -translate-y-full flex-col items-center">
             <div
-              ref={labelBox}
+              ref={tagRef}
               className="flex origin-bottom flex-col items-center"
             >
               <button

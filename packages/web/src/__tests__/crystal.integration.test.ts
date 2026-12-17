@@ -1,6 +1,6 @@
 /**
  * The Crystal (00140): listening fills it, attuning pays it out.
- * Requires: `npx supabase start` with 00140 and 00141 applied.
+ * Requires: `npx supabase start` with 00140, 00141 and 00178 applied.
  *
  * The game_flags row is global, so this file turns the flag on for its own
  * run and puts it back after (integration files run one at a time).
@@ -9,10 +9,12 @@ import {
   CRYSTAL_GROUND_CAP,
   chargeCrystal,
   crystalCapacity,
+  getItem,
+  TUTORIAL_XP,
 } from "@herzies/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST as syncRoute } from "@/app/api/sync/route";
-import { attuneCrystal, upgradeCrystal } from "@/lib/game-server";
+import { attuneCrystal, tutorialStep, upgradeCrystal } from "@/lib/game-server";
 import {
   authenticatedRequest,
   cleanupTestData,
@@ -145,6 +147,93 @@ describe("Charging", () => {
     const row = await herzieRow(user.userId);
     expect(Number(row.crystal_drop_minutes)).toBe(20 + 10);
     expect(row.drop_rolls_done).toBe(4);
+  });
+});
+
+describe("The tutorial (00178)", () => {
+  it("fills the first resonance at once and pays the starter finds, once", async () => {
+    const user = await newPlayer({ tutorial: true });
+    const admin = getAdminClient();
+
+    const charged = await tutorialStep(admin, user.userId, "charge");
+    expect(charged?.crystal).toMatchObject({
+      tutorial: true,
+      fill: crystalCapacity(0),
+      xp: TUTORIAL_XP,
+    });
+    // Asked again (a retry): nothing more.
+    const again = await tutorialStep(admin, user.userId, "charge");
+    expect(again?.crystal.xp).toBe(TUTORIAL_XP);
+
+    const result = await attuneCrystal(admin, user.userId, 0);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.xp).toBe(TUTORIAL_XP);
+    expect(result.levelAfter).toBe(2);
+    const ids = result.items.map((i) => i.itemId);
+    expect(ids.filter((id) => id === "cd")).toHaveLength(2);
+    const [hat] = ids.filter((id) => id !== "cd");
+    expect(ids).toHaveLength(3);
+    expect(getItem(hat)).toMatchObject({
+      equipSlot: "head",
+      rarity: "uncommon",
+    });
+    expect(result.pendingDrops.map((d) => d.itemId).sort()).toEqual(ids.sort());
+    expect(result.crystal).toMatchObject({
+      tutorial: false,
+      fill: 0,
+      attunes: 1,
+    });
+
+    // Out of the tutorial: filling it that way is over.
+    const late = await tutorialStep(admin, user.userId, "charge");
+    expect(late?.crystal).toMatchObject({ tutorial: false, fill: 0, xp: 0 });
+  });
+
+  it("is left by a skip, which keeps what's in the Crystal for an ordinary attune", async () => {
+    const user = await newPlayer({ tutorial: true });
+    const admin = getAdminClient();
+    await tutorialStep(admin, user.userId, "charge");
+    const skipped = await tutorialStep(admin, user.userId, "skip");
+    expect(skipped?.crystal).toMatchObject({
+      tutorial: false,
+      xp: TUTORIAL_XP,
+    });
+    const result = await attuneCrystal(admin, user.userId, 0);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.xp).toBe(TUTORIAL_XP);
+    // No drop minutes were charged, so nothing rolls.
+    expect(result.items).toEqual([]);
+  });
+
+  it("starts over on a restart, with the resonance emptied", async () => {
+    const user = await newPlayer({ crystal_fill: 50, crystal_attunes: 4 });
+    const restarted = await tutorialStep(
+      getAdminClient(),
+      user.userId,
+      "restart",
+    );
+    expect(restarted?.crystal).toMatchObject({
+      tutorial: true,
+      fill: 0,
+      attunes: 4,
+    });
+  });
+
+  it("isn't one with the Crystal off", async () => {
+    const user = await newPlayer({ tutorial: true });
+    const state = await tutorialStep(getAdminClient(), user.userId, "skip", {
+      crystalEnabled: false,
+    });
+    expect(state?.crystal.tutorial).toBe(false);
+    expect(
+      await tutorialStep(
+        getAdminClient(),
+        "00000000-0000-4000-8000-000000000000",
+        "skip",
+      ),
+    ).toBeNull();
   });
 });
 

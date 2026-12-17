@@ -227,6 +227,43 @@ impl ManagedState {
         self.friend_epoch = self.friend_epoch.wrapping_add(1);
     }
 
+    /// Lists a friend request to `code` as sent before the server has
+    /// answered (see `friend_add`), so the UI shows it at once. It has no
+    /// `request_id` (nor `created_at`) until a `/sync` brings the server's
+    /// own row, and can't be cancelled till then. False if a request to
+    /// `code` is already listed.
+    pub fn list_friend_request_sent(&mut self, code: &str, name: &str) -> bool {
+        if self
+            .outgoing_friend_requests
+            .iter()
+            .any(|r| r.friend_code == code)
+        {
+            return false;
+        }
+        self.outgoing_friend_requests.push(FriendRequestSummary {
+            request_id: String::new(),
+            friend_code: code.to_string(),
+            name: name.to_string(),
+            created_at: String::new(),
+        });
+        self.bump_friend_epoch();
+        true
+    }
+
+    /// Takes back a request listed by `list_friend_request_sent` that the
+    /// server never made. A row a `/sync` has brought since is the server's
+    /// own, and stays. True if one was taken back.
+    pub fn unlist_friend_request_sent(&mut self, code: &str) -> bool {
+        let before = self.outgoing_friend_requests.len();
+        self.outgoing_friend_requests
+            .retain(|r| r.friend_code != code || !r.request_id.is_empty());
+        if self.outgoing_friend_requests.len() == before {
+            return false;
+        }
+        self.bump_friend_epoch();
+        true
+    }
+
     /// Mark that the local `equipped` map just changed so any `/inventory`
     /// fetch already in flight won't overwrite it with stale server data.
     pub fn bump_equip_epoch(&mut self) {
@@ -406,6 +443,12 @@ pub fn crystal_full(crystal: &serde_json::Value) -> bool {
         && crystal["fill"].as_f64().unwrap_or(0.0) >= capacity
 }
 
+/// A herzie old enough for a class (stage 2, which it reaches at level 10)
+/// that hasn't chosen one.
+pub fn needs_class(herzie: &Herzie) -> bool {
+    herzie.stage >= 2 && herzie.class.is_none()
+}
+
 /// The resonance filled up between two pictures of the Crystal: worth a
 /// notification. Only a change seen this session counts: with no picture
 /// before (just launched), a Crystal that's already full says nothing, so
@@ -459,6 +502,42 @@ mod tests {
         s.set_currency(512);
         assert_eq!(s.inventory_currency, 512);
         assert_ne!(s.currency_epoch, before);
+    }
+
+    #[test]
+    fn a_friend_request_is_listed_as_sent_at_once_and_taken_back_if_refused() {
+        let mut s = ManagedState::new(None);
+        let before = s.friend_epoch;
+        assert!(s.list_friend_request_sent("HERZ-AAAA", "Ada"));
+        assert_eq!(s.outgoing_friend_requests[0].friend_code, "HERZ-AAAA");
+        assert_eq!(s.outgoing_friend_requests[0].name, "Ada");
+        // A /sync in flight predates it: its list must not replace this one.
+        assert_ne!(s.friend_epoch, before);
+        // A second click lists nothing more.
+        assert!(!s.list_friend_request_sent("HERZ-AAAA", "Ada"));
+        assert_eq!(s.outgoing_friend_requests.len(), 1);
+
+        let before = s.friend_epoch;
+        assert!(s.unlist_friend_request_sent("HERZ-AAAA"));
+        assert!(s.outgoing_friend_requests.is_empty());
+        assert_ne!(s.friend_epoch, before);
+    }
+
+    #[test]
+    fn a_refused_friend_request_leaves_the_servers_own_row() {
+        let mut s = ManagedState::new(None);
+        // "Already sent": a /sync has listed the request the server has.
+        s.outgoing_friend_requests.push(FriendRequestSummary {
+            request_id: "req-1".to_string(),
+            friend_code: "HERZ-AAAA".to_string(),
+            name: "Ada".to_string(),
+            created_at: "2024-01-01".to_string(),
+        });
+        assert!(s.list_friend_request_sent("HERZ-BBBB", "Bo"));
+        assert!(!s.unlist_friend_request_sent("HERZ-AAAA"));
+        assert!(s.unlist_friend_request_sent("HERZ-BBBB"));
+        assert_eq!(s.outgoing_friend_requests.len(), 1);
+        assert_eq!(s.outgoing_friend_requests[0].request_id, "req-1");
     }
 
     fn crystal(enabled: bool, fill: f64, capacity: f64) -> serde_json::Value {

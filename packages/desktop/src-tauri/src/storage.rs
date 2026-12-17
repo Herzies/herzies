@@ -467,33 +467,18 @@ pub fn clear_inventory_cache() {
     remove_secure(&path);
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsFile {
-    /// Pinned unless the user has explicitly unpinned — a missing settings
-    /// file or key means pinned.
-    #[serde(default = "default_pin_window")]
-    pin_window: bool,
     /// Off unless the user turns it on.
     #[serde(default)]
     always_on_top: bool,
     /// Which kinds of player count toward listening.
     #[serde(default)]
     listening_sources: ListeningSources,
-}
-
-fn default_pin_window() -> bool {
-    true
-}
-
-impl Default for SettingsFile {
-    fn default() -> Self {
-        Self {
-            pin_window: default_pin_window(),
-            always_on_top: false,
-            listening_sources: ListeningSources::default(),
-        }
-    }
+    /// The window opens big: small unless the player picked big.
+    #[serde(default)]
+    big_window: bool,
 }
 
 fn load_settings() -> SettingsFile {
@@ -511,13 +496,13 @@ fn save_settings(settings: &SettingsFile) {
     write_secure(&path, &data);
 }
 
-pub fn load_pin_window() -> bool {
-    load_settings().pin_window
+pub fn load_big_window() -> bool {
+    load_settings().big_window
 }
 
-pub fn save_pin_window(pinned: bool) {
+pub fn save_big_window(big: bool) {
     let mut settings = load_settings();
-    settings.pin_window = pinned;
+    settings.big_window = big;
     save_settings(&settings);
 }
 

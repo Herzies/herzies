@@ -9,6 +9,9 @@ interface Props {
   userId: string;
   isPlaying?: boolean;
   cols: number;
+  /** How many rows tall (default: the usual sky's, scenery-renderer's
+   * SKY_ROWS). */
+  rows?: number;
   /** Which scenery to display, driven by the equipped scenery item. */
   variant?: SceneryVariant;
   /** Font size in px for each character cell. */
@@ -23,6 +26,7 @@ export function Sky({
   userId,
   isPlaying = false,
   cols,
+  rows,
   variant = null,
   size = 5,
   paused = false,
@@ -51,6 +55,7 @@ export function Sky({
         cloudOffset: Math.floor(cloudOffset.current),
         twinkleFrame: twinkleFrame.current,
         cols,
+        rows,
       });
       if (html === lastHtml) return;
       lastHtml = html;
@@ -80,7 +85,7 @@ export function Sky({
           }, 200);
 
     return () => clearInterval(id);
-  }, [userId, variant, isPlaying, paused, cols]);
+  }, [userId, variant, isPlaying, paused, cols, rows]);
 
   const lineH = size * 1.35;
 

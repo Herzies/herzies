@@ -18,6 +18,7 @@ import {
   GOLD_RAMP,
   LATTE_RAMP,
   LIGHT,
+  LIL_PRINCE_RAMP,
   MADAS_RAMP,
   MEDEA_RAMP,
   NAKATA_RAMP,
@@ -249,6 +250,19 @@ const GROOVE = {
   armSwing: 0.4,
 } as const;
 
+/**
+ * The calm sway, for music with no beat to be heard (see
+ * CreatureMotion.danceCalm): none of the groove's dips, hops, nods, taps or
+ * arm swings, only its rock from side to side, a little wider, with the
+ * arms hanging and swinging after it (radians; the lag a fraction of the
+ * dance loop).
+ */
+const SWAY = {
+  rock: 0.09,
+  arms: 0.12,
+  armLag: 0.1,
+} as const;
+
 // --- Sphere primitives ---
 
 type ColorZone =
@@ -308,7 +322,28 @@ export type PropModel =
   | TieProp
   | FeatherProp
   | MoustacheProp
-  | BeanieProp;
+  | BeanieProp
+  | HaloProp;
+
+/** Eivind's Halo, drawn as a model in 3D (gl/halo.ts): a ring of light
+ * hovering over the head, alive, with eyes and wings it mostly keeps in. */
+export interface HaloProp {
+  kind: "halo";
+  /** The ring's middle where it hovers, in creature space (y down). */
+  center: V3;
+  /** The head's radius: the halo and how it moves are sized from it. */
+  size: number;
+  /** The ring's radius, and its tube's. */
+  radius: number;
+  tube: number;
+  /** How far below `center` it comes to rest on the head, let down. */
+  drop: number;
+  /** How long a wing is, root to tip, when it has them out. */
+  wing: number;
+  /** The ring's light, the deeper gold round its edge, and the darker one
+   * of its eyelids. */
+  colors: { light: string; rim: string; lid: string };
+}
 
 /** A moustache (the Sailor's Starter Pack's walrus, the Hipster
  * Moustache's handlebar), drawn as a model in 3D (gl/props.ts): one
@@ -470,39 +505,45 @@ export function danceHopLift(frameIdx: number): number {
  * The body leads; the head, ears and arms ride it and follow a little late.
  * With legs it stays on its feet: the body dips onto them on the beat and
  * rocks from foot to foot, one foot always planted. Without legs it hops,
- * landing on the beat. Scene-fixed parts (the boombox, a companion) aren't
- * moved here.
+ * landing on the beat. `calm` (0..1) eases all that into the calm sway
+ * (SWAY). Scene-fixed parts (the boombox, a companion) aren't moved here.
  */
-function danceDeltas(spheres: Sphere[], frameIdx: number): V3[] {
+function danceDeltas(spheres: Sphere[], frameIdx: number, calm = 0): V3[] {
   const s = HERZIE_BODY.scale * CS;
   const rig = buildRig(spheres);
   const t = frameIdx / DANCE_FRAMES;
+  // How much of the beat's moves it makes: none in the calm sway.
+  const b = 1 - calm;
   // +1 rocked over onto its right foot (+x), −1 its left.
   const sway = Math.sin(2 * Math.PI * t);
-  const rock = GROOVE.rock * sway;
+  const rock = (GROOVE.rock * b + SWAY.rock * calm) * sway;
   // The beat's drop: down (+y) onto the legs, or the landing of a hop.
   const drop = (lag: number) =>
-    rig.legs
+    b *
+    (rig.legs
       ? GROOVE.dip * s * onBeat(beatPhase(frameIdx, lag))
-      : -GROOVE.hop * s * danceHopLift(frameIdx - lag * DANCE_BEAT);
+      : -GROOVE.hop * s * danceHopLift(frameIdx - lag * DANCE_BEAT));
   const bodyDrop = drop(0);
   // With legs the head nods on the body after the dip, and the ears flop
   // after that. Without, the head is what lands, so it can't nod into the
   // ground: the ears just trail the hop.
   const nod = rig.legs
-    ? bodyDrop + GROOVE.nod * s * onBeat(beatPhase(frameIdx, GROOVE.nodLag))
+    ? bodyDrop + b * GROOVE.nod * s * onBeat(beatPhase(frameIdx, GROOVE.nodLag))
     : bodyDrop;
   const flop = rig.legs
-    ? nod + GROOVE.flop * s * onBeat(beatPhase(frameIdx, GROOVE.flopLag))
+    ? nod + b * GROOVE.flop * s * onBeat(beatPhase(frameIdx, GROOVE.flopLag))
     : drop(GROOVE.flopLag);
   // Everything above the feet rocks about the point between them (the
   // bottom, without legs), then drops by `dy`.
   const pivot: V3 = [0, rig.floor, 0];
   const ride = (p: V3, dy: number): V3 =>
     add(turnAbout(p, pivot, rock), [0, dy, 0]);
-  const armLift = GROOVE.armLift * onBeat(beatPhase(frameIdx, GROOVE.armLag));
+  const armLift =
+    b * GROOVE.armLift * onBeat(beatPhase(frameIdx, GROOVE.armLag));
   const armSwing =
-    GROOVE.armSwing * Math.sin((Math.PI * frameIdx) / DANCE_BEAT);
+    b * GROOVE.armSwing * Math.sin((Math.PI * frameIdx) / DANCE_BEAT);
+  // Swaying, both arms hang and swing after the rock, the same way.
+  const armHang = -calm * SWAY.arms * Math.sin(2 * Math.PI * (t - SWAY.armLag));
 
   const deltas = spheres.map((sp): V3 => {
     const c = sp.center;
@@ -512,14 +553,20 @@ function danceDeltas(spheres: Sphere[], frameIdx: number): V3[] {
       // planted.
       const off = Math.max(0, -LIMB_SIDE[sp.part] * sway);
       const tap =
-        GROOVE.tap * s * off * off * (1 - onBeat(beatPhase(frameIdx)));
+        b * GROOVE.tap * s * off * off * (1 - onBeat(beatPhase(frameIdx)));
       return [0, -tap, 0];
     }
     const shoulder = rig.shoulders[sp.part];
     if (shoulder) {
       // Turned about the shoulder, then carried along with its parent.
       const side = LIMB_SIDE[sp.part];
-      const arm = turnAbout(c, shoulder, -side * armLift, 0, armSwing);
+      const arm = turnAbout(
+        c,
+        shoulder,
+        -side * armLift + armHang,
+        0,
+        armSwing,
+      );
       return sub(ride(arm, rig.body ? bodyDrop : nod), c);
     }
     let dy = bodyDrop;
@@ -544,11 +591,13 @@ function danceDeltas(spheres: Sphere[], frameIdx: number): V3[] {
 }
 
 /** Returns a copy of the sphere list in its dance pose at `frameIdx`: the
- * herzie's groove, the boombox's bounce, and the spirit's float and hops. */
+ * herzie's groove, the boombox's bounce, and the spirit's float and hops.
+ * `calm` (0..1) eases the groove into the calm sway, and the boombox still. */
 function applyDanceOffsets(
   spheres: Sphere[],
   frameIdx: number,
   hops: readonly SpiritHop[] = [],
+  calm = 0,
 ): Sphere[] {
   const t = frameIdx / DANCE_FRAMES;
   const yOff = (amp: number, cycles: number, phase: number) =>
@@ -556,7 +605,8 @@ function applyDanceOffsets(
   // Boombox hops upward on the beat (negative Y is up).
   const groundOff =
     -Math.abs(Math.sin(2 * Math.PI * t * DANCE.ground.cycles)) *
-    DANCE.ground.amp;
+    DANCE.ground.amp *
+    (1 - calm);
   // Greedy Spirit floats with a slow smooth bob — half the body's cycle count,
   // so it visibly lags the beat — plus any on-beat hops of this loop variant.
   const moveSpirit = spiritMover(
@@ -568,7 +618,7 @@ function applyDanceOffsets(
   // Other floating pets keep the spirit's slow bob but never hop: the hop
   // poses are the Greedy Spirit's, keyed on its single core sphere.
   const petOff = yOff(DANCE.spirit.amp, DANCE.spirit.cycles, Math.PI / 5);
-  const groove = danceDeltas(spheres, frameIdx);
+  const groove = danceDeltas(spheres, frameIdx, calm);
 
   return spheres.map((s, i) => {
     if (s.part === "spirit") return moveSpirit(s);
@@ -2821,6 +2871,80 @@ function buildPlumedBeretSpheres(spheres: Sphere[]): Sphere[] {
   return result;
 }
 
+const HALO_LIGHT = "#FFE9A6";
+const HALO_RIM = "#F0B445";
+const HALO_LID = "#DB9C2E";
+
+/** Eivind's Halo: a ring of pale gold light over the head, level (it's
+ * well over the middle of the frame, so it shows as a ring from below). It
+ * isn't worn: it hovers there. Here, a plain ring where it rests; in 3D
+ * it's a model of its own, alive, that keeps up with the head as best it
+ * can and now and then puts out eyes and wings and tries to leave
+ * (gl/halo.ts). */
+function buildHaloSpheres(spheres: Sphere[]): Sphere[] {
+  const head = getHeadBounds(spheres);
+  if (!head) return [];
+  const [hx, hy, hz] = head.center;
+  const hr = head.radius;
+  const radius = hr * 0.6;
+  const tube = hr * 0.055;
+  const wing = hr * 0.42;
+  // What it flies over: the head, its ears, a spiky herzie's crest.
+  const crown = spheres.filter(
+    (s) =>
+      s.zone !== "wearable" &&
+      (s.part === "head" || s.part === "ear" || s.part === "spike"),
+  );
+  // Creature space is y down: up is −y; the face is toward −z.
+  let top = hy - hr;
+  for (const s of crown) top = Math.min(top, s.center[1] - s.radius);
+  const center: V3 = [hx, top - hr * 0.3, hz];
+  // Where it would land, let down: the first height at which what's under
+  // it is as wide as the ring's inside.
+  const reachAt = (y: number) => {
+    let reach = 0;
+    for (const s of crown) {
+      const dy = y - s.center[1];
+      if (Math.abs(dy) >= s.radius) continue;
+      const off = Math.hypot(s.center[0] - hx, s.center[2] - hz);
+      reach = Math.max(reach, off + Math.sqrt(s.radius ** 2 - dy * dy));
+    }
+    return reach;
+  };
+  let land = top;
+  while (land < hy && reachAt(land) < radius - tube) land += hr * 0.02;
+  const prop: HaloProp = {
+    kind: "halo",
+    center,
+    size: hr,
+    radius,
+    tube,
+    drop: land - center[1],
+    wing,
+    colors: { light: HALO_LIGHT, rim: HALO_RIM, lid: HALO_LID },
+  };
+  const result: Sphere[] = [];
+  // The ring: a chain of short capsules round a circle.
+  const ringAt = (a: number): V3 => [
+    center[0] + Math.cos(a) * radius,
+    center[1],
+    center[2] + Math.sin(a) * radius,
+  ];
+  const links = 16;
+  for (let k = 0; k < links; k++) {
+    result.push(
+      capsuleBetween(
+        ringAt((k / links) * Math.PI * 2),
+        ringAt(((k + 1) / links) * Math.PI * 2),
+        tube,
+        HALO_LIGHT,
+      ),
+    );
+  }
+  for (const s of result) s.prop = prop;
+  return result;
+}
+
 /** Groove Cap: a black cap worn backwards, its bill the red of the Groove
  * Cape's lining, and a little seven-inch single on the front of the crown
  * where the bill used to be: red label, silver spindle hole. */
@@ -3520,6 +3644,9 @@ export interface HeldSocket {
   /** Its length, from the hand out (a stick's tip), as it lies on the back:
    * what a swing lines up with the arm (see HeldSwing). */
   long: V3;
+  /** The way its face looks as it lies there, square to `long`: with it,
+   * how the prop stands when it's put on display (gl/gearDisplay). */
+  face: V3;
   /** It hangs on a thread, the `index`th weight of `rig`, and swings (see
    * thread-physics.ts). */
   thread?: { rig: ThreadRig; index: number };
@@ -3710,10 +3837,8 @@ function slung(
   back: Lie,
   handle: V3 = back.at,
 ): Sphere[] {
-  const toHand = quatMul(
-    frameQuat(held.long, held.face),
-    quatConj(frameQuat(back.long, back.face)),
-  );
+  const lying = frameQuat(back.long, back.face);
+  const toHand = quatMul(frameQuat(held.long, held.face), quatConj(lying));
   const toBack = quatConj(toHand);
   const place = (p: V3) => add(back.at, quatRotate(toBack, sub(p, held.at)));
   const socket: HeldSocket = {
@@ -3722,6 +3847,7 @@ function slung(
     handle,
     toHand,
     long: quatRotate(toBack, held.long),
+    face: quatRotate(lying, [0, 1, 0]),
   };
   return inHand.map((s) => ({
     ...s,
@@ -4124,6 +4250,18 @@ function buildHeldSpheres(spheres: Sphere[], equipped: Equipped): Sphere[] {
     if (build && hand) {
       const prop = build(spheres, part, hand);
       out.push(...(hand.over > 0 ? liftOverCloak(prop, hand) : prop));
+    }
+  }
+  // Class gear in the back slot stays on the back, whatever the hands draw
+  // (the Lil Prince's cymbal; a player's back only takes cloaks and
+  // wings): it lies where the off hand would sling it, and is part of the
+  // torso, as anything worn is.
+  const worn = equipped.back && HELD_ITEM_BUILDERS[equipped.back];
+  const hand = worn ? handOf(spheres, HELD_ARM[OFF_HELD]) : null;
+  if (worn && hand) {
+    const torso = buildRig(spheres).body ? "body" : "head";
+    for (const { held: _socket, ...s } of worn(spheres, torso, hand)) {
+      out.push(s);
     }
   }
   return out;
@@ -4803,6 +4941,9 @@ function appendWearableSpheres(
   if (equipped.head === "drumhide-helm") {
     spheres.push(...buildDrumhideHelmSpheres(spheres));
   }
+  if (equipped.head === "eivinds-halo") {
+    spheres.push(...buildHaloSpheres(spheres));
+  }
   const shoeStyle = equipped.feet && SHOE_STYLES[equipped.feet];
   if (shoeStyle) spheres.push(...buildShoeSpheres(spheres, shoeStyle));
   const bodyBuilder = equipped.body && BODY_ITEM_BUILDERS[equipped.body];
@@ -4856,6 +4997,9 @@ export const NAKATA_SCHEME_ID = "npc-nakata";
 /** Colour-scheme key for Madas's gold, creeping up him from the feet, the
  * same arrangement again. */
 export const MADAS_SCHEME_ID = "npc-madas";
+/** Colour-scheme key for the Lil Prince's golden hair and green coat, the
+ * same arrangement again. */
+export const LIL_PRINCE_SCHEME_ID = "npc-lil-prince";
 
 const COLOR_SCHEMES: Record<string, readonly string[]> = {
   prism: RAINBOW_RAMP,
@@ -4866,12 +5010,11 @@ const COLOR_SCHEMES: Record<string, readonly string[]> = {
   "purple-dane": VIOLET_RAMP,
   "thanks-for-all-the-fish": TEAL_RAMP,
   "pumpkin-spice": PUMPKIN_RAMP,
-  // One band, not the ramp: glass in stripes reads as a pattern, not a
-  // colour. (The card keeps the ramp.)
+  // One colour, not the ramp. (The card keeps the ramp.)
   "ff-pink": [FF_PINK_RAMP[2]],
-  // Black, one band (not the ramp: no stripes).
+  // Black, one colour (not the ramp).
   "fyllings-black": [FYLLINGS_BLACK_RAMP[3]],
-  // Milky coffee, one band (no stripes); the card keeps the foam.
+  // Milky coffee, one colour; the card keeps the foam.
   latte: [LATTE_RAMP[2]],
   // Not an item: Good ol' George's gold, applied only by the desktop's
   // Events emblem (see GOLD_SCHEME_ID). No player can equip it.
@@ -4883,13 +5026,25 @@ const COLOR_SCHEMES: Record<string, readonly string[]> = {
   [PIP_SCHEME_ID]: PIP_RAMP,
   [NAKATA_SCHEME_ID]: NAKATA_RAMP,
   [MADAS_SCHEME_ID]: MADAS_RAMP,
+  [LIL_PRINCE_SCHEME_ID]: LIL_PRINCE_RAMP,
 };
+
+/** Skins that fill the body with water: see-through, as the translucent
+ * ones are (they're among them), and the 3D view draws what the scheme
+ * paints as clear glass with water in it, sloshing as the herzie moves
+ * (herzieMaterial's WATER, water-physics.ts) and coloured by the scheme
+ * from its surface down. The ray caster and the cards just paint the
+ * colour. */
+export const WATER_SKINS: ReadonlySet<string> = new Set(["poseidons-gift"]);
 
 /** Skins that make the body see-through: the 3D view draws whatever the
  * scheme paints as tinted glass (herzieMaterial's GLASS), the eyes and
  * anything worn staying solid. The ray caster and the cards just paint the
  * colour. */
-export const TRANSLUCENT_SKINS: ReadonlySet<string> = new Set(["ff-pink"]);
+export const TRANSLUCENT_SKINS: ReadonlySet<string> = new Set([
+  "ff-pink",
+  ...WATER_SKINS,
+]);
 
 /** Skins woven in tweed: the 3D view lays a houndstooth over whatever the
  * scheme paints (herzieMaterial's TWEED). The ray caster and the cards just
@@ -4914,6 +5069,16 @@ export function hasTranslucentSkin(
 ): boolean {
   if (params?.bodyType === BOSS_BODY_TYPE) return false;
   return !!equipped?.color && TRANSLUCENT_SKINS.has(equipped.color);
+}
+
+/** Whether this herzie's body is filled with water (a boss's never is: its
+ * palette is its own, see colorSchemeFor). */
+export function hasWaterSkin(
+  equipped?: Equipped,
+  params?: CreatureParams,
+): boolean {
+  if (params?.bodyType === BOSS_BODY_TYPE) return false;
+  return !!equipped?.color && WATER_SKINS.has(equipped.color);
 }
 
 /** True for spheres that a colour scheme is allowed to repaint. */
@@ -6852,8 +7017,8 @@ function zoneColor(
  *
  * (texture only when `textured`, see applyTexture), and the colour is
  * `shades[2]` above `hi`, `shades[1]` above `lo`, else `shades[0]`. A
- * scheme-painted primitive takes its shades from the scheme's band at the
- * height drawn instead (see schemeShades).
+ * scheme-painted primitive takes its shades from the scheme's gradient at
+ * the height drawn instead (see schemeShades).
  */
 export interface PrimitiveShading {
   gain: number;
@@ -7000,17 +7165,65 @@ export function primitiveShading(
   }
 }
 
-/** Each band of a colour scheme's shades (dim, base, bright), top band
- * first: the scheme paints by height, splitting the painted surface's span
- * into equal bands. */
+/** Each colour of a scheme as its shades (dim, base, bright), top first.
+ * The scheme paints by height, a gradient down the painted surface's span
+ * (see schemeSpan): its colours sit evenly along it, each in the middle of
+ * its equal share of the span, and blend from one into the next, shade by
+ * shade, in linear light. Above the first colour's place and below the
+ * last's, that colour alone. */
 export function schemeShades(
   scheme: readonly string[],
 ): [string, string, string][] {
   return scheme.map(wearableShades);
 }
 
+/** An sRGB channel (0 to 255) in linear light. */
+function srgbToLinear(channel: number): number {
+  const v = channel / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+
+/** A linear-light channel as sRGB (0 to 255). */
+function linearToSrgb(v: number): number {
+  return Math.round(
+    255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055),
+  );
+}
+
+/** A scheme's shades (see schemeShades) in linear light, ready to mix: nine
+ * numbers a colour, the red, green and blue of its dim, base and bright. */
+function schemeGradient(scheme: readonly string[]): number[] {
+  const gradient: number[] = [];
+  for (const shades of schemeShades(scheme)) {
+    for (const hex of shades) {
+      for (let i = 1; i < 7; i += 2) {
+        gradient.push(srgbToLinear(parseInt(hex.slice(i, i + 2), 16)));
+      }
+    }
+  }
+  return gradient;
+}
+
+/** What a scheme paints `t` of the way down its span (0 its top, 1 its
+ * bottom), in `shade` (0 dim, 1 base, 2 bright): see schemeShades. */
+function gradientColor(gradient: number[], t: number, shade: number): string {
+  const stops = gradient.length / 9;
+  const at = Math.min(stops - 1, Math.max(0, t * stops - 0.5));
+  const stop = Math.floor(at);
+  const from = stop * 9 + shade * 3;
+  const to = Math.min(stop + 1, stops - 1) * 9 + shade * 3;
+  let hex = "#";
+  for (let c = 0; c < 3; c++) {
+    const a = gradient[from + c];
+    hex += linearToSrgb(a + (gradient[to + c] - a) * (at - stop))
+      .toString(16)
+      .padStart(2, "0");
+  }
+  return hex.toUpperCase();
+}
+
 /** The bounds of the scheme-painted surface on the y axis (creature space, y
- * down): the span schemeShades' bands divide. */
+ * down): the span the scheme's gradient runs down (see schemeShades). */
 export function schemeSpan(spheres: Sphere[]): [number, number] {
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
@@ -7113,6 +7326,7 @@ function renderCreatureFrame(
     }
   }
   const schemeSpan = Math.max(1e-6, schemeYMax - schemeYMin);
+  const gradient = colorScheme && schemeGradient(colorScheme);
 
   const oz = -CAM;
 
@@ -7202,21 +7416,21 @@ function renderCreatureFrame(
       bright[sy][sx] = lit;
       zones[sy][sx] = sp.zone;
       if (sp.color) {
-        pixelColors[sy][sx] = sp.color;
+        pixelColors[sy][sx] = shadeWearableColor(sp.color, lit);
       } else if (
-        colorScheme &&
+        gradient &&
         isSchemePaintable(sp.zone, false) &&
         schemeYMax > schemeYMin
       ) {
         // Hue comes from where the ray actually struck the surface, so the
         // head and body — each a single large sphere — carry a gradient
-        // instead of one flat colour apiece.
-        const t = (hy - schemeYMin) / schemeSpan;
-        const band = Math.min(
-          colorScheme.length - 1,
-          Math.max(0, Math.floor(t * colorScheme.length)),
+        // instead of one flat colour apiece. Shaded as shadeWearableColor
+        // shades.
+        pixelColors[sy][sx] = gradientColor(
+          gradient,
+          (hy - schemeYMin) / schemeSpan,
+          lit > 0.6 ? 2 : lit > 0.3 ? 1 : 0,
         );
-        pixelColors[sy][sx] = colorScheme[band];
       }
     }
   }
@@ -7231,10 +7445,7 @@ function renderCreatureFrame(
       );
       const ch = RAMP_HERZIE[idx];
       if (ch === " ") return EMPTY_CELL;
-      const fixed = pixelColors[y][x];
-      const color = fixed
-        ? shadeWearableColor(fixed, val)
-        : zoneColor(zones[y][x], val, colors);
+      const color = pixelColors[y][x] ?? zoneColor(zones[y][x], val, colors);
       return { ch, color };
     }),
   );
@@ -7642,6 +7853,10 @@ export type CreatureMotion = Pick<
   danceFrame?: number;
   /** 0 not dancing to 1 dancing (music playing). */
   danceWeight?: number;
+  /** 0 the dance to 1 a calm sway instead, for music with no beat to be
+   * heard: no dips, hops, nods or taps, only the rock from side to side
+   * (which the host slows), the arms hanging, the boombox still. */
+  danceCalm?: number;
   /** The Greedy Spirit's hop variant for this dance loop, if any (see
    * SPIRIT_DANCE_HOP_VARIANT_COUNT). */
   spiritHopVariant?: number;
@@ -7709,6 +7924,7 @@ export function creaturePoseOffsets(
           hasSpiritPart(base)
             ? spiritHopsFor(pose.spiritHopVariant)
             : undefined,
+          Math.min(1, Math.max(0, pose.danceCalm ?? 0)),
         )
       : null;
   const cast =

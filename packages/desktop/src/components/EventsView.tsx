@@ -16,6 +16,8 @@ import {
   RARITY_COLORS as ITEM_RARITY_COLORS,
   ItemTypeIcon,
   isVisitorType,
+  LIL_PRINCE_KEY,
+  LIL_PRINCE_NAME,
   MADAS_KEY,
   MADAS_NAME,
   MARKET_KEY,
@@ -26,6 +28,7 @@ import {
   MERCHANT_NAME,
   NAKATA_KEY,
   NAKATA_NAME,
+  needsClassChoice,
   PIP_KEY,
   PIP_NAME,
   SKIPPER_KEY,
@@ -46,6 +49,7 @@ import { useEscape } from "../lib/escapeStack";
 import { HerzieStageContext, visitorHerzieStage } from "../lib/overlayStage";
 import { useQuestBoard } from "../lib/quests";
 import { startupMark } from "../lib/startup";
+import { useTutorial } from "../lib/tutorial";
 import { cn } from "../lib/utils";
 import {
   type AppState,
@@ -65,6 +69,7 @@ import ItemInspectOverlay, {
   INSPECT_ORIGIN_ATTR,
   inspectOrigin,
 } from "./ItemInspectOverlay";
+import { LilPrincePanel } from "./LilPrincePanel";
 import { List } from "./List";
 import { LoadingSplash } from "./LoadingSplash";
 import { MadasPanel } from "./MadasPanel";
@@ -309,11 +314,13 @@ const DEBUG_TREAT_TRADER: GameEvent = {
 const LIMITED_TYPES = ["treat_trader"];
 
 /** Who only talks (their name, themselves and what they say, nothing
- * else): their panel in the big window is only as tall as that. */
+ * else but the Lil Prince's one button): their panel in the big window
+ * is only as tall as that. */
 const TALK_ONLY = new Set<string>([
   NAKATA_KEY,
   MADAS_KEY,
   SKIPPER_KEY,
+  LIL_PRINCE_KEY,
   HUNT_CRYSTAL_KEY,
 ]);
 
@@ -348,6 +355,7 @@ function EventsViewImpl({
   units = [],
   currency = 0,
   onLog,
+  onChooseClass,
   rootKey = 0,
   openRequest = null,
   onSelectedChange,
@@ -386,6 +394,8 @@ function EventsViewImpl({
   playerStatPoints?: StatPoints;
   /** Its class (the Crafting Station makes only its instruments). */
   playerClass?: HerzieClass | null;
+  /** Opens the class picker: the Lil Prince's "Choose your class". */
+  onChooseClass: () => void;
   /** Name, level and progress to the next level, shown top left in the Town. */
   playerProfile?: {
     friendCode?: string;
@@ -425,9 +435,7 @@ function EventsViewImpl({
   /** Which full-screen event view is open, so the app can recolour the
    * window (a live boss or Nandor blacks it out, George turns it gold) or,
    * for the 3D world, let it fill the window. */
-  onScreenChange?: (
-    screen: "boss" | "merchant" | "world" | "visitor" | null,
-  ) => void;
+  onScreenChange?: (screen: "boss" | "merchant" | "world" | null) => void;
   /** How many events are on (not the monthly Tower), for the app's Events
    * button: from this view's own poll, so the app needn't fetch them too. */
   onEventsRunning?: (running: number) => void;
@@ -552,8 +560,7 @@ function EventsViewImpl({
       if (e.metaKey || e.ctrlKey || e.altKey || !LEAVE_KEYS.has(e.code)) return;
       // Escape already closed something on top (lib/escapeStack). Only
       // Escape: the walking keys come here already handled by the Town's
-      // own input (it stops them scrolling), in the big window where it's
-      // still running.
+      // own input (it stops them scrolling), still running under the panel.
       if (e.code === "Escape" && e.defaultPrevented) return;
       const el = e.target as HTMLElement | null;
       if (
@@ -724,6 +731,12 @@ function EventsViewImpl({
     (q) => q.giver === PIP_KEY && q.status === "complete",
   );
 
+  // Boboku's "!" is up while the tutorial's guide is sending you to him
+  // (lib/tutorial: a class picked, nothing to play it on yet), and gone as
+  // you talk to him, bought from or not.
+  const tutorial = useTutorial();
+  const bobokuNotice = tutorial.step === "instrument" && !tutorial.shopping;
+
   // Plutus's board: your listings, and what's waiting there (his "!").
   // Fetched with the Town, every few minutes while it's up, and whenever his
   // panel opens or closes.
@@ -747,22 +760,30 @@ function EventsViewImpl({
     },
   );
 
-  /** A visitor open in the big window's panel, the world still showing. */
-  const inPanel = expanded && selected !== null;
+  /** Someone who only talks: their panel's only as tall as what's in it. */
+  const talkOnly = selected !== null && TALK_ONLY.has(selected);
+  /** The player's herzie, as the Lil Prince sees it: what he says, and
+   * whether he has a class to offer. */
+  const herzie = {
+    name: playerProfile?.name ?? "friend",
+    level: playerProfile?.level ?? 1,
+    stage: playerStage ?? 1,
+    class: playerClass,
+  };
   /** A visitor opened from the board: Back (not the panel's x) takes you
-   * back to it, in the big window's panel too. */
+   * back to it, in either window. */
   const returning = returnTo !== null && selected !== returnTo;
-  const screenInPanel = inPanel && !returning;
+  /** Closed with the panel's x, in either window: anyone but a visitor
+   * opened from the board. */
+  const screenClosable = selected !== null && !returning;
 
   // Tell the app what's on screen (see onScreenChange). Up here, above the
-  // early returns, so the hook order never changes. A visitor always opens on
-  // a panel over the world: in the big window the world is still what's
-  // played in ("world": the window stays big, the chat beside it); in the
-  // small one the panel fills the window ("visitor": the chat steps aside,
-  // the world keeps its size behind the glass).
+  // early returns, so the hook order never changes. The world, always: a
+  // visitor opens on a panel over it, still played in, its HUD and the chat
+  // up, in either window.
   useEffect(() => {
-    onScreenChange?.(selected === null || inPanel ? "world" : "visitor");
-  }, [selected, inPanel, onScreenChange]);
+    onScreenChange?.("world");
+  }, [onScreenChange]);
 
   const loading = !activeLoaded || !previousLoaded;
 
@@ -909,6 +930,7 @@ function EventsViewImpl({
       at: null,
       openKey: BOBOKU_KEY,
       detail: "Sells the basic instruments",
+      notice: bobokuNotice,
     });
     // So is Medea.
     cards.push({
@@ -987,6 +1009,18 @@ function EventsViewImpl({
       openKey: MADAS_KEY,
       detail: "Gone funny over gold",
     });
+    // And the Lil Prince, on the plaza, who herzies pick their class
+    // with: his "!" is up while there's one to pick.
+    cards.push({
+      type: LIL_PRINCE_KEY,
+      title: LIL_PRINCE_NAME,
+      description: null,
+      status: "live",
+      at: null,
+      openKey: LIL_PRINCE_KEY,
+      detail: "Has heard every instrument",
+      notice: needsClassChoice(herzie),
+    });
     // Nearest in time first: what's on now, then what starts soonest, then
     // types with nothing on the calendar.
     const when = (c: EventCard) =>
@@ -1008,16 +1042,12 @@ function EventsViewImpl({
         expanded={expanded}
         cards={cards}
         musicPlaying={musicPlaying}
-        paused={
-          (selected !== null && !inPanel) ||
-          (!eventsTabVisible && !homeShown) ||
-          !visible
-        }
+        paused={(!eventsTabVisible && !homeShown) || !visible}
         home={homeShown}
-        backdrop={selected !== null && !inPanel && eventsTabVisible}
         // Losing focus freezes the world but leaves the HUD up.
-        hudHidden={(selected !== null && !inPanel) || !eventsTabVisible}
-        windowOpen={windowOpen || inPanel}
+        hudHidden={!eventsTabVisible}
+        windowOpen={windowOpen || selected !== null}
+        visitorOpen={selected !== null}
         onOpen={setSelected}
         onOpenProfile={onOpenProfile}
         player={{
@@ -1025,6 +1055,7 @@ function EventsViewImpl({
           stage: playerStage ?? 1,
           equipped,
         }}
+        unhatched={playerSeed === undefined}
         profile={playerProfile}
         units={units}
         // Stat points on top: practice damage reads the full Sonic Power.
@@ -1045,7 +1076,7 @@ function EventsViewImpl({
     if (selected === BULLETIN_KEY && activeLoaded) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           title="Bulletin board"
           colour="cyan"
           childrenClassName="flex min-h-0 flex-col"
@@ -1073,7 +1104,7 @@ function EventsViewImpl({
     if (selectedEvent?.type === "boss_fight") {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           title="Boss Fight"
           colour="cyan"
           childrenClassName="flex min-h-0 flex-col"
@@ -1097,7 +1128,7 @@ function EventsViewImpl({
       const colour = nandor ? "red" : "yellow";
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title={nandor ? TREAT_TRADER_NAME : MERCHANT_NAME}
           colour={colour}
@@ -1134,7 +1165,7 @@ function EventsViewImpl({
     if (selected === TOWER_GUARD_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title={TOWER_GUARD_NAME}
           colour="cyan"
@@ -1155,7 +1186,7 @@ function EventsViewImpl({
     if (selected === NAKATA_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title={NAKATA_NAME}
           colour="cyan"
@@ -1170,7 +1201,7 @@ function EventsViewImpl({
     if (selected === MADAS_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title={MADAS_NAME}
           colour="cyan"
@@ -1185,7 +1216,7 @@ function EventsViewImpl({
     if (selected === SKIPPER_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title={SKIPPER_NAME}
           colour="cyan"
@@ -1197,10 +1228,31 @@ function EventsViewImpl({
       );
     }
 
+    if (selected === LIL_PRINCE_KEY) {
+      return (
+        <ScreenView
+          closable={screenClosable}
+          ownName
+          title={LIL_PRINCE_NAME}
+          colour="cyan"
+          childrenClassName="flex min-h-0 flex-col"
+          backButton={back}
+        >
+          <LilPrincePanel
+            // A class just chosen: he starts over, with a word about it.
+            key={herzie.class ?? ""}
+            herzie={herzie}
+            onChooseClass={onChooseClass}
+            paused={!active || !visible}
+          />
+        </ScreenView>
+      );
+    }
+
     if (selected === CRYSTAL_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title="The Crystal"
           colour="cyan"
@@ -1215,7 +1267,7 @@ function EventsViewImpl({
     if (selected === CRAFTING_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title="The Crafting Station"
           colour="cyan"
@@ -1234,7 +1286,7 @@ function EventsViewImpl({
     if (selected === HUNT_CRYSTAL_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title="The Hunt Crystal"
           colour="yellow"
@@ -1249,7 +1301,7 @@ function EventsViewImpl({
     if (selected === PIP_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title={PIP_NAME}
           colour="cyan"
@@ -1269,7 +1321,7 @@ function EventsViewImpl({
     if (selected === MARKET_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title={MARKET_NAME}
           colour="cyan"
@@ -1292,7 +1344,7 @@ function EventsViewImpl({
     if (selected === BOBOKU_KEY || selected === MEDEA_KEY) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           ownName
           title={selected === MEDEA_KEY ? MEDEA_NAME : BOBOKU_NAME}
           colour="cyan"
@@ -1316,7 +1368,7 @@ function EventsViewImpl({
       // The opened event ended between polls.
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           title="Town"
           colour="cyan"
           backButton={back}
@@ -1347,7 +1399,7 @@ function EventsViewImpl({
       const nextStartsAt = nextHunt ? new Date(nextHunt.startsAt) : null;
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           title="Song Hunt"
           colour="cyan"
           childrenClassName="flex min-h-0 flex-col"
@@ -1483,7 +1535,7 @@ function EventsViewImpl({
     if (!hunt) {
       return (
         <ScreenView
-          inPanel={screenInPanel}
+          closable={screenClosable}
           title="Song Hunt"
           colour="cyan"
           backButton={back}
@@ -1513,7 +1565,7 @@ function EventsViewImpl({
 
     return (
       <ScreenView
-        inPanel={screenInPanel}
+        closable={screenClosable}
         ownName
         title="Song Hunt"
         colour="cyan"
@@ -1670,16 +1722,14 @@ function EventsViewImpl({
   return (
     <>
       {/* The world stays on screen under a visitor, blurred behind the
-          panel's glass (paused, its HUD hidden, in the small window). */}
+          panel's glass. */}
       <div className="flex min-h-0 flex-1 flex-col">{world}</div>
       {screen !== null &&
         createPortal(
           <VisitorPanel
-            full={!inPanel}
-            fit={selected !== null && TALK_ONLY.has(selected)}
-            // The board closes with an x (no Back) in the small window too;
-            // a visitor opened from it has Back instead.
-            closeButton={screenInPanel || selected === BULLETIN_KEY}
+            full={!expanded}
+            fit={talkOnly}
+            closeButton={screenClosable}
             onClose={goBack}
           >
             {screen}
@@ -1691,23 +1741,23 @@ function EventsViewImpl({
 }
 
 /**
- * A visitor's screen. In the big window's panel it has no Back (the panel's
- * x closes it), and no title where the visitor shows their own name; its
- * action keeps clear of the x.
+ * A visitor's screen. Closed with the panel's x (`closable`) it has no Back,
+ * and no title where the visitor shows their own name; its action keeps
+ * clear of the x.
  */
 function ScreenView({
-  inPanel,
+  closable,
   ownName = false,
   title,
   backButton,
   action,
   ...props
 }: React.ComponentProps<typeof View> & {
-  inPanel: boolean;
+  closable: boolean;
   /** The screen names the visitor itself (George, Boboku, Orphiez). */
   ownName?: boolean;
 }) {
-  if (!inPanel)
+  if (!closable)
     return (
       <View {...props} title={title} backButton={backButton} action={action} />
     );
@@ -1724,8 +1774,10 @@ function ScreenView({
  * A visitor, on a frosted panel over the world. In the big window it's in
  * the middle, the world beside it still played in; its x, Esc or walking
  * (see `leaving` above) leaves the visitor. In the small window (`full`) it
- * fills the window down to the nav's row, the paused world blurred behind,
- * and the screen's own Back leaves (no x).
+ * fills the window down to the nav's row, the world and its HUD under the
+ * glass — or, for someone who only talks (`fit`), is centred in it, only as
+ * tall as what's in it. A visitor opened from the board has the screen's
+ * own Back instead of the x, in either window.
  *
  * Built like OverlayWindow: the blur is a sibling layer, not a wrapper, so
  * the screen's own `position: fixed` popups aren't trapped in it; the
@@ -1735,16 +1787,15 @@ function ScreenView({
 function VisitorPanel({
   full = false,
   fit = false,
-  closeButton = !full,
+  closeButton,
   onClose,
   children,
 }: {
   full?: boolean;
-  /** Only as tall as what's in it (in the big window; full fills it
-   * anyway): someone who only talks. */
+  /** Only as tall as what's in it: someone who only talks. */
   fit?: boolean;
-  /** Its x, top right. Off by default when full: the screen has Back. */
-  closeButton?: boolean;
+  /** Its x, top right (off when the screen has Back). */
+  closeButton: boolean;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -1786,7 +1837,9 @@ function VisitorPanel({
         className={cn(
           "overlay-in pointer-events-auto relative flex flex-col overflow-hidden rounded-2xl border border-white/12 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.7)]",
           full
-            ? "size-full"
+            ? fit
+              ? "max-h-full w-full"
+              : "size-full"
             : fit
               ? "max-h-full w-[356px]"
               : "h-[min(480px,100%)] w-[356px]",

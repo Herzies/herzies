@@ -1,7 +1,7 @@
 {
   "productName": "Herzies",
   "identifier": "app.herzies.desktop",
-  "version": "0.1.0-beta.82",
+  "version": "0.1.0-beta.83",
   "build": {
     "beforeDevCommand": "pnpm vite:dev",
     "beforeBuildCommand": "pnpm vite:build",
@@ -15,12 +15,11 @@
       {
         "label": "main",
         "title": "Herzies",
-        "width": 1024,
-        "height": 728,
+        "width": 380,
+        "height": 548,
         "decorations": false,
         "resizable": false,
         "visible": false,
-        "skipTaskbar": true,
         "transparent": false
       }
     ],

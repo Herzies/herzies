@@ -4,6 +4,7 @@ import {
   type BeanieProp,
   type FeatherProp,
   featherVane,
+  type HaloProp,
   type MoustacheProp,
   type PropModel,
   type ShoeProp,
@@ -26,7 +27,11 @@ export type Paint = (
   gloss?: boolean,
 ) => THREE.Material;
 
-export function buildPropModel(prop: PropModel, paint: Paint): THREE.Group {
+/** Every prop but the halo, which is no still model: it flies (halo.ts). */
+export function buildPropModel(
+  prop: Exclude<PropModel, HaloProp>,
+  paint: Paint,
+): THREE.Group {
   if (prop.kind === "shoe") return shoe(prop, paint);
   if (prop.kind === "necktie") return necktie(prop, paint);
   if (prop.kind === "feather") return feather(prop, paint);

@@ -36,7 +36,7 @@ export const studioLighting: HerzieLighting = {
 };
 
 /** Uniforms every part of one herzie shares, so the herzie sets them all at
- * once: where its colour scheme's top band starts and how tall the painted
+ * once: where its colour scheme's gradient starts and how tall the painted
  * span is (creature space, y down, at rest: see `uRestY`), and how greyed
  * out and see-through it is. */
 export type SchemeUniforms = {
@@ -69,13 +69,68 @@ const LAMP_BANDS = 1.6;
 /** How much of its own colour glass adds over what's behind it (see the
  * fragment shader's GLASS output). */
 const GLASS_GLOW = 0.28;
+/** The same for the clear glass round water, where there's none behind it:
+ * a faint veil, so the empty part of it shows against the dark. */
+const WATER_GLASS_GLOW = 0.06;
 
 /** A statue's stone (see HerzieModel.petrify), linear: every colour turns
  * this, as light as it was. */
 const STONE = new THREE.Color("#b6b1a7");
 
-/** Most bands a scheme can have (its ramp is uploaded as 3 shades each). */
-const MAX_BANDS = 8;
+/** Most colours a scheme's gradient can have (each uploaded as its 3
+ * shades). */
+const MAX_STOPS = 8;
+
+/** Most parts of a body its water is worked out through (see
+ * WaterUniforms' uWaterParts): a herzie is built of a dozen. */
+export const MAX_WATER_PARTS = 16;
+/** How fast the water's ripples run (radians a second), how fast its
+ * bubbles rise (cells of their grid a second), and how many cells that
+ * grid repeats after. */
+const RIPPLE_RATE = 4.5;
+const BUBBLE_RISE = 0.9;
+const BUBBLE_WRAP = 64;
+
+/** Uniforms the glass of one water-filled herzie shares (a water skin, see
+ * the renderer's WATER_SKINS), set by the herzie once a frame (see
+ * HerzieModel's stepWater). */
+export type WaterUniforms = {
+  /** The world into the water's own space: y up from the middle of its
+   * surface, x and z the world's, in creature units. */
+  uWaterFrame: THREE.IUniform<THREE.Matrix4>;
+  /** The body's parts there, each the sphere it's built as: its centre and
+   * radius. The first uWaterPartCount of MAX_WATER_PARTS, the biggest
+   * first: the water's ripples, froth and bubbles are sized by it. */
+  uWaterParts: THREE.IUniform<Float32Array>;
+  uWaterPartCount: THREE.IUniform<number>;
+  /** The surface: its slope along x and z (rise over run), how far its rim
+   * stands over its middle (in radii), and its radius. */
+  uWaterSurface: THREE.IUniform<THREE.Vector4>;
+  /** How churned up it is (0 to 1), how deep (surface to the body's lowest
+   * point), and where its ripples and bubbles have got to (see
+   * waterClock). */
+  uWaterMotion: THREE.IUniform<THREE.Vector4>;
+};
+
+/** A water-filled herzie's uniforms, before its first step. */
+export function waterUniforms(): WaterUniforms {
+  return {
+    uWaterFrame: { value: new THREE.Matrix4() },
+    uWaterParts: { value: new Float32Array(MAX_WATER_PARTS * 4) },
+    uWaterPartCount: { value: 0 },
+    uWaterSurface: { value: new THREE.Vector4(0, 0, 0, 1) },
+    uWaterMotion: { value: new THREE.Vector4(0, 1, 0, 0) },
+  };
+}
+
+/** Where water's ripples and bubbles have got to after `seconds` of it,
+ * into uWaterMotion's z and w. Each wraps where its pattern repeats, so
+ * however long a herzie is left running the shader counts by small
+ * numbers. */
+export function waterClock(seconds: number, motion: THREE.Vector4): void {
+  motion.z = (seconds * RIPPLE_RATE) % (Math.PI * 2);
+  motion.w = (seconds * BUBBLE_RISE) % BUBBLE_WRAP;
+}
 
 const vertexShader = /* glsl */ `
 #include <common>
@@ -93,6 +148,10 @@ varying vec3 vWorldPos;
 // The part's row of its resting place in creature space (see
 // setRestPlace): a point's height there, at rest.
 uniform vec4 uRestY;
+#ifdef WATER
+uniform mat4 uWaterFrame;
+varying vec3 vWaterPos;
+#endif
 #ifdef METAL
 varying vec3 vAround;
 varying vec3 vAxis;
@@ -126,10 +185,13 @@ void main() {
   vLocalNormal = objectNormal;
   vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
   vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
-  // Where its scheme's bands fall: painted on, by where it sits at rest,
-  // so they move with the arm swinging or the body leaning through them.
+  // How far down its scheme's gradient it is: painted on, by where it sits
+  // at rest, so the colour moves with the arm swinging or the body leaning.
   vRestY = dot(uRestY, vec4(position, 1.0));
   vWorldPos = worldPosition.xyz;
+  #ifdef WATER
+  vWaterPos = (uWaterFrame * worldPosition).xyz;
+  #endif
   vec4 mvPosition = viewMatrix * worldPosition;
   gl_Position = projectionMatrix * mvPosition;
   // What three's shadow chunk reads, by these names.
@@ -156,8 +218,8 @@ uniform float uHi;
 uniform int uTexture;
 uniform vec3 uShades[3];
 uniform bool uScheme;
-uniform int uBands;
-uniform vec3 uRamp[${MAX_BANDS * 3}];
+uniform int uStops;
+uniform vec3 uRamp[${MAX_STOPS * 3}];
 uniform float uTop;
 uniform float uSpan;
 uniform float uGrey;
@@ -300,6 +362,18 @@ vec3 clothFinish(vec3 color, vec3 n, float shadow, bool outside, bool trim) {
 }
 #endif
 
+// A scheme's colour \`at\` along its ramp (0 its first colour, uStops − 1 its
+// last), in \`shade\`: one colour blended into the next.
+vec3 rampAt(float at, int shade) {
+  at = clamp(at, 0.0, float(uStops - 1));
+  int stop = int(at);
+  return mix(
+    uRamp[stop * 3 + shade],
+    uRamp[min(stop + 1, uStops - 1) * 3 + shade],
+    at - float(stop)
+  );
+}
+
 // The sun's (or moon's) shadow, and only its: three's own shadow mask
 // multiplies in every shadow-casting light's, so a lamp's shadow would
 // darken the moonlight too. As that mask's directional branch.
@@ -413,8 +487,9 @@ vec3 polished(vec3 paint, vec3 n, float shadow) {
 // cel style. Clear face on and nearly solid at the edges, in two steps,
 // the edge a lighter band of its own colour; light coming through from
 // behind glows in it; and one hard highlight where it faces the sun, which
-// is solid too. Returns how opaque it is; \`color\` is lit in place.
-float glassy(inout vec3 color, vec3 n, float shadow) {
+// is solid too. Returns how opaque it is; \`color\` is lit in place. \`fill\`
+// is how solid what's inside the glass is (water; 0 with nothing in it).
+float glassy(inout vec3 color, vec3 n, float shadow, float fill) {
   vec3 v = normalize(cameraPosition - vWorldPos);
   vec3 h = normalize(uSun + v);
   float nv = max(dot(n, v), 0.0);
@@ -431,6 +506,10 @@ float glassy(inout vec3 color, vec3 n, float shadow) {
   float alpha = mix(0.97, 0.98, edge);
   alpha = mix(alpha, 0.99, rim);
   #endif
+  #elif defined(WATER)
+  // Clear glass, thin as a bottle's, over whatever's in it.
+  float alpha = mix(0.1, 0.3, edge);
+  alpha = max(mix(alpha, 0.62, rim), fill);
   #else
   float alpha = mix(0.44, 0.68, edge);
   alpha = mix(alpha, 0.9, rim);
@@ -597,6 +676,210 @@ vec3 tweedWeave(vec3 color, vec3 n) {
 }
 #endif
 
+#ifdef WATER
+// Filled with water (a water skin, see WATER_SKINS): glass, and in it water
+// up to a surface that sloshes as the herzie moves (water-physics.ts; the
+// herzie's stepWater sets these). Nothing of the water is geometry: every
+// point of the glass works out what's seen through it there — the water's
+// body, its surface from above, or air — in the water's own space
+// (uWaterFrame: y up from the middle of the surface, x and z the world's,
+// in creature units), where the body's parts are the spheres they're built
+// as.
+uniform mat4 uWaterFrame;
+uniform vec4 uWaterParts[${MAX_WATER_PARTS}];
+uniform int uWaterPartCount;
+// The surface: its slope along x and z, how dished it is, its radius.
+uniform vec4 uWaterSurface;
+// How churned up it is, how deep, and where its ripples and its bubbles
+// have got to.
+uniform vec4 uWaterMotion;
+varying vec3 vWaterPos;
+
+// The body's size: its biggest part's radius. What the water's detail is
+// drawn to the scale of — unlike the surface's own radius, it doesn't come
+// and go as the water sloshes.
+#define WATER_SIZE uWaterParts[0].w
+
+// The surface's height over (x, z): its tilt, its dish (the rim over the
+// middle), and its ripples — two swells crossing, low on still water and
+// high on churned.
+float waterHeight(vec2 q) {
+  float r = uWaterSurface.w;
+  float h = dot(uWaterSurface.xy, q)
+    + uWaterSurface.z * (min(dot(q, q), r * r * 1.5) / r - 0.5 * r);
+  float k = 6.2832 / WATER_SIZE;
+  return h + WATER_SIZE * (0.011 + 0.068 * uWaterMotion.x) * (
+    0.55 * sin(dot(q, vec2(0.9, 0.44)) * k * 1.2 + uWaterMotion.z)
+    + 0.45 * sin(dot(q, vec2(-0.5, 0.87)) * k * 1.9 - uWaterMotion.z * 2.0)
+  );
+}
+
+// How far inside the body's hollow a point is (how far from its nearest
+// wall), negative outside it. The glass has a little thickness.
+float waterInside(vec3 p) {
+  float inside = -1.0;
+  for (int i = 0; i < ${MAX_WATER_PARTS}; i++) {
+    if (i >= uWaterPartCount) break;
+    vec4 s = uWaterParts[i];
+    inside = max(inside, s.w * 0.97 - length(p - s.xyz));
+  }
+  return inside;
+}
+
+// How far the view runs on through the body from \`p\`, a point on its
+// skin: through every part it's in there, and (the second pass) on through
+// any it gets into before it's out of the last.
+float waterChord(vec3 p, vec3 dir) {
+  float far = 0.02;
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < ${MAX_WATER_PARTS}; i++) {
+      if (i >= uWaterPartCount) break;
+      vec4 s = uWaterParts[i];
+      vec3 from = p - s.xyz;
+      float b = dot(from, dir);
+      float cut = b * b - dot(from, from) + s.w * s.w;
+      if (cut <= 0.0) continue;
+      float through = sqrt(cut);
+      if (-b - through < far && through - b > far) far = through - b;
+    }
+  }
+  return far;
+}
+
+vec4 waterHash(vec3 p) {
+  return fract(sin(vec4(
+    dot(p, vec3(127.1, 311.7, 74.7)),
+    dot(p, vec3(269.5, 183.3, 246.1)),
+    dot(p, vec3(113.5, 271.9, 124.6)),
+    dot(p, vec3(419.2, 371.9, 53.3))
+  )) * 43758.5453);
+}
+
+// Bubbles rising through it: a few always, a rush of them when it's churned
+// up. Three sheets of them, at different depths along the view; on each a
+// grid of cells drifting up, a bubble in some, drawn as the ring the sheet
+// cuts it in. Each sways as it rises, and is gone at the surface.
+float waterBubbles(vec3 p, vec3 dir, float chord) {
+  float chance = 0.07 + 0.55 * uWaterMotion.x;
+  float seen = 0.0;
+  for (int k = 0; k < 3; k++) {
+    float sheet = float(k);
+    vec3 at = p + dir * chord * (0.2 + 0.27 * sheet);
+    float under = waterHeight(at.xz) - at.y;
+    if (under <= 0.0) continue;
+    float cell = WATER_SIZE * (0.21 + 0.06 * sheet);
+    vec3 g = at / cell;
+    // Whole multiples of the scroll: the grid repeats where the clock
+    // wraps, so it wraps without a jump.
+    g.y -= uWaterMotion.w * (1.0 + sheet);
+    vec3 id = floor(g);
+    vec4 h = waterHash(mod(id, ${BUBBLE_WRAP.toFixed(1)}) + sheet * 19.0);
+    if (h.x > chance) continue;
+    // Swaying by how high it's got.
+    vec3 middle = vec3(0.5) + (h.yzw - 0.5) * 0.4;
+    middle.x += 0.12 * sin(6.2832 * (at.y / cell * 0.35 + h.z));
+    float radius = 0.14 + 0.18 * h.y;
+    float d = length(g - id - middle);
+    float ring = smoothstep(radius, radius * 0.8, d)
+      * (0.45 + 0.55 * smoothstep(radius * 0.45, radius * 0.75, d));
+    seen = max(seen, ring * smoothstep(0.0, cell * 0.5, under));
+  }
+  return seen;
+}
+
+// Water's colour \`at\` along the scheme's ramp, lit as \`shade\`, but never as
+// dark in the shade as paint is, nor as chalky in the sun: light gets about
+// in water.
+vec3 waterTone(float at, int shade) {
+  vec3 base = rampAt(at, 1);
+  return shade == 0 ? mix(rampAt(at, 0), base, 0.5)
+    : shade == 2 ? mix(base, rampAt(at, 2), 0.35)
+    : base;
+}
+
+// What's seen through the glass at this point, and how solid it is (0: air,
+// only the glass). The scheme's ramp runs down from the surface: its first
+// colours the froth and the shallows, its last the deep.
+vec4 waterSeen(int shade, float shadow) {
+  vec3 p = vWaterPos;
+  vec3 eye = isOrthographic
+    ? -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])
+    : normalize(vWorldPos - cameraPosition);
+  vec3 dir = normalize(mat3(uWaterFrame) * eye);
+  float size = WATER_SIZE;
+  float last = float(uStops - 1);
+  float under = waterHeight(p.xz) - p.y;
+  // Froth where the surface meets the glass: a thin bright line on still
+  // water, a band of foam on churned, heaped in a few slow lumps.
+  float froth = size * (0.045 + 0.125 * uWaterMotion.x * (
+    0.75
+    + 0.14 * sin(dot(p.xz, vec2(5.3, 3.1)) / size + uWaterMotion.z * 3.0)
+    + 0.11 * sin(dot(p.xz, vec2(-2.7, 6.1)) / size - uWaterMotion.z * 2.0)
+  ));
+  vec3 foam = mix(rampAt(0.0, 2), vec3(1.0), 0.6);
+  if (under > 0.0) {
+    // In the water: deeper down the ramp the further under the surface, and
+    // the more of it the view runs through. Looking up, the surface cuts
+    // that short.
+    float chord = waterChord(p, dir);
+    float rising = dir.y - dot(uWaterSurface.xy, dir.xz);
+    if (rising > 1e-4) chord = min(chord, under / rising);
+    float deep = clamp(under / uWaterMotion.y, 0.0, 1.0);
+    float thick = 1.0 - exp(-chord / size);
+    vec3 color = waterTone((0.1 + 0.72 * deep + 0.18 * thick) * last, shade);
+    float alpha = mix(0.6, 0.94, thick);
+    float bubble = waterBubbles(p, dir, chord);
+    color = mix(color, foam, bubble * 0.8);
+    alpha = max(alpha, bubble * 0.95);
+    float line = 1.0 - smoothstep(froth * 0.7, froth, under);
+    return vec4(mix(color, foam, line), mix(alpha, 0.96, line));
+  }
+  // Over it: the surface from above, where the view goes down through it
+  // inside the body. Found on its tilt, then nudged onto its dish and
+  // ripples.
+  float falling = dot(uWaterSurface.xy, dir.xz) - dir.y;
+  if (falling > 1e-4) {
+    float t = -under / falling;
+    for (int i = 0; i < 2; i++) {
+      vec3 at = p + dir * t;
+      t += (at.y - waterHeight(at.xz)) / falling;
+    }
+    vec3 hit = p + dir * t;
+    float inside = waterInside(hit);
+    if (t > 0.0 && inside > 0.0) {
+      float e = size * 0.05;
+      vec3 up = normalize(vec3(
+        waterHeight(hit.xz - vec2(e, 0.0)) - waterHeight(hit.xz + vec2(e, 0.0)),
+        2.0 * e,
+        waterHeight(hit.xz - vec2(0.0, e)) - waterHeight(hit.xz + vec2(0.0, e))
+      ));
+      // Pale in the shallows by the glass, deeper toward the middle; the
+      // sky in it, the more the flatter it's seen; and the sun's glint,
+      // hard, where a ripple throws it.
+      vec3 color = waterTone(
+        (0.1 + 0.34 * smoothstep(0.0, size * 0.6, inside)) * last, 1
+      );
+      color = mix(
+        color, vec3(0.9, 0.97, 1.0),
+        pow(1.0 - max(dot(-dir, up), 0.0), 3.0) * 0.55
+      );
+      vec3 sun = normalize(mat3(uWaterFrame) * uSun);
+      float glint = pow(max(dot(reflect(dir, up), sun), 0.0), 60.0) * shadow;
+      color = mix(color, vec3(1.0), smoothstep(0.25, 0.4, glint));
+      float ring = 1.0 - smoothstep(froth * 0.7, froth, inside);
+      // Seen all but edge on, where it is is anyone's guess (a ripple's
+      // height moves it right across the body): it thins away to the glass
+      // instead of flickering.
+      return vec4(
+        mix(color, foam, ring), 0.92 * smoothstep(0.015, 0.07, falling)
+      );
+    }
+  }
+  // Air: only the glass, clear, so not in the bands paint is lit in.
+  return vec4(rampAt(0.0, 1), 0.0);
+}
+#endif
+
 void main() {
   vec3 n = normalize(vWorldNormal);
   #ifdef CLOTH
@@ -617,10 +900,19 @@ void main() {
   float lit = (uGain + pattern(normalize(vLocalNormal))) * (uFloor + (1.0 - uFloor) * d);
   int shade = lit > uHi ? 2 : lit > uLo ? 1 : 0;
   vec3 color;
+  // How solid what's in its glass is (water): nothing, without any.
+  float fill = 0.0;
   if (uScheme) {
-    float t = clamp((vRestY - uTop) / uSpan, 0.0, 0.9999);
-    int band = int(floor(t * float(uBands)));
-    color = uRamp[band * 3 + shade];
+    #ifdef WATER
+    vec4 seen = waterSeen(shade, shadow);
+    color = seen.rgb;
+    fill = seen.a;
+    #else
+    // A gradient down the herzie: each of the scheme's colours in the
+    // middle of its share of the span, blended into the next (see
+    // schemeShades).
+    color = rampAt((vRestY - uTop) / uSpan * float(uStops) - 0.5, shade);
+    #endif
     #ifdef TWEED
     color = tweedWeave(color, normalize(vLocalNormal));
     #endif
@@ -664,21 +956,37 @@ void main() {
   // Premultiplied, plus a little of its own colour added on top: a glow,
   // so over something dark it still reads as its colour rather than
   // sinking to the dark behind it. Faded with the herzie, glow and all.
-  float glassAlpha = glassy(color, n, shadow) * uOpacity;
+  float glassAlpha = glassy(color, n, shadow, fill) * uOpacity;
+  #ifdef WATER
+  gl_FragColor = vec4(color, 1.0);
+  #else
   gl_FragColor = vec4(color * (glassAlpha + ${GLASS_GLOW.toFixed(2)} * uOpacity), glassAlpha);
+  #endif
   #else
   gl_FragColor = vec4(color, uOpacity);
   #endif
   #include <colorspace_fragment>
   #include <fog_fragment>
+  #ifdef WATER
+  // Clear glass is weighed by how solid it is only here, in the colours the
+  // target blends in: weighed before, a veil this thin comes out several
+  // times too bright wherever those are sRGB (a view drawn straight to the
+  // screen), a white lid on the air. The glow is for the empty glass alone.
+  gl_FragColor = vec4(
+    gl_FragColor.rgb
+      * (glassAlpha + ${WATER_GLASS_GLOW.toFixed(2)} * uOpacity * (1.0 - fill)),
+    glassAlpha
+  );
+  #endif
 }
 `;
 
 /**
  * A herzie part's material: the ray caster's three-tone bands, so a herzie
  * in the Town is coloured like it is everywhere else, but lit by the sun.
- * `ramp` (the scheme's shades per band, top first) and `scheme` are only
- * used when the shading is scheme-painted.
+ * `ramp` (the scheme's colours as their shades, top first: see
+ * schemeShades) and `scheme` are only used when the shading is
+ * scheme-painted.
  */
 export function herzieMaterial(
   shading: PrimitiveShading,
@@ -700,15 +1008,19 @@ export function herzieMaterial(
   /** A tweed skin (see hasTweedSkin): what the scheme paints is woven in a
    * houndstooth of its own light and dark. */
   tweed = false,
+  /** A water skin (see hasWaterSkin), on glass the scheme paints: its
+   * herzie's water, drawn in the glass. */
+  water?: WaterUniforms,
 ): THREE.ShaderMaterial {
   const painted = shading.schemePainted && !!ramp;
+  const filled = glass && painted ? water : undefined;
   const rampColors = Array.from(
-    { length: MAX_BANDS * 3 },
+    { length: MAX_STOPS * 3 },
     () => new THREE.Color(),
   );
   if (painted) {
-    ramp.slice(0, MAX_BANDS).forEach((band, i) => {
-      for (let j = 0; j < 3; j++) rampColors[i * 3 + j].set(band[j]);
+    ramp.slice(0, MAX_STOPS).forEach((shades, i) => {
+      for (let j = 0; j < 3; j++) rampColors[i * 3 + j].set(shades[j]);
     });
   }
   const defines: Record<string, string> = {};
@@ -717,6 +1029,7 @@ export function herzieMaterial(
   if (shading.marble) defines.MARBLE = "";
   if (shading.gloss) defines.GLOSS = "";
   if (glass) defines.GLASS = "";
+  if (filled) defines.WATER = "";
   if (tweed && painted) defines.TWEED = "";
   if (glass && shading.lens) defines.LENS = "";
   if (glass && shading.clear) defines.CLEAR = "";
@@ -756,7 +1069,7 @@ export function herzieMaterial(
       uTexture: { value: shading.textured && !glass ? textureType : 0 },
       uShades: { value: shading.shades.map((hex) => new THREE.Color(hex)) },
       uScheme: { value: painted },
-      uBands: { value: painted ? Math.min(ramp.length, MAX_BANDS) : 1 },
+      uStops: { value: painted ? Math.min(ramp.length, MAX_STOPS) : 1 },
       uRamp: { value: rampColors },
       // Shared by reference: the herzie updates them once for all its parts.
       uTop: scheme.uTop,
@@ -766,6 +1079,8 @@ export function herzieMaterial(
       uOpacity: scheme.uOpacity,
       uFlash: scheme.uFlash,
       uRadius: { value: metalRadius },
+      // Shared by reference: the herzie steps its water once for them all.
+      ...filled,
       ...(patch && {
         uPatch: { value: patch.map((hex) => new THREE.Color(hex)) },
       }),
@@ -872,7 +1187,7 @@ export type ClothShading = {
 };
 
 /**
- * Where a part sits at rest in creature space, for its scheme's bands (see
+ * Where a part sits at rest in creature space, for its scheme's gradient (see
  * `uRestY`): taken from its matrix now, as built, and set on its material
  * just before it's drawn (the parts share materials).
  */

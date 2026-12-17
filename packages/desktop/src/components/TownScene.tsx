@@ -7,6 +7,10 @@ import {
   GEORGE_EQUIPPED,
   GEORGE_SEED,
   generateCreatureParams,
+  LIL_PRINCE_EQUIPPED,
+  LIL_PRINCE_KEY,
+  LIL_PRINCE_SEED,
+  LIL_PRINCE_STAGE,
   MADAS_EQUIPPED,
   MADAS_KEY,
   MADAS_SEED,
@@ -74,9 +78,20 @@ export function formatIn(at: string): string {
 /** A herzie's look, as the 3D model takes it. */
 export type Look = HerzieLook;
 
+/** A visitor's look, and whether they carry their class gear in their
+ * hands rather than slung on their back (the Lil Prince). */
+export type VisitorLook = Look & { armed?: boolean };
+
 /** The visitor's own look, the same one their screen shows. */
-export function lookOf(card: EventCard): Look {
+export function lookOf(card: EventCard): VisitorLook {
   switch (card.type) {
+    case LIL_PRINCE_KEY:
+      return {
+        seed: LIL_PRINCE_SEED,
+        stage: LIL_PRINCE_STAGE,
+        equipped: LIL_PRINCE_EQUIPPED,
+        armed: true,
+      };
     case "song_hunt":
       return {
         seed: VISITORS.song_hunt.seed ?? "npc:orphiez",

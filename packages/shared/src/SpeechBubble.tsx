@@ -110,6 +110,20 @@ export function useChatter(
   return { line, typed, advance };
 }
 
+/** A line with its `*stressed*` words marked off, in order. */
+function stressedParts(line: string): { text: string; stressed: boolean }[] {
+  return line
+    .split("*")
+    .map((text, i) => ({ text, stressed: i % 2 === 1 }))
+    .filter((p) => p.text);
+}
+
+/** A line with `*stressed*` words in it as it reads, without the stars:
+ * what its typewriter counts along. */
+export function unstressed(line: string): string {
+  return line.replaceAll("*", "");
+}
+
 /**
  * A white speech bubble pinned to the bottom of its (relative) container,
  * tail pointing up at whoever is talking. Drawn outside the ASCII canvas:
@@ -119,15 +133,41 @@ export function SpeechBubble({
   line,
   typed,
   tail = "up",
+  stressed = false,
 }: {
   line: string | null;
   typed: number;
   /** "down": a bubble over someone's head, in normal flow, tail pointing
-   * down at them, in a smaller font (the Town's chat bubbles). */
+   * down at them, in a smaller font (the Town's chat bubbles). Its box
+   * slides sideways by `--bubble-shift` (a length a host may set, to keep
+   * it in view), the tail staying on who's talking. */
   tail?: "up" | "down";
+  /** `*Words*` between stars are stressed, the stars not shown; `typed`
+   * then counts along the line as it reads (`unstressed`). Off for what
+   * players write themselves. */
+  stressed?: boolean;
 }) {
   if (!line) return null;
   const down = tail === "down";
+  const parts = stressed ? stressedParts(line) : [{ text: line, stressed }];
+  const length = parts.reduce((n, p) => n + p.text.length, 0);
+  /** The line's first `count` characters, as it's drawn. */
+  const drawn = (count: number) => {
+    let from = 0;
+    return parts.map((p) => {
+      const start = from;
+      from += p.text.length;
+      const text = p.text.slice(0, Math.max(0, count - start));
+      if (!text) return null;
+      return p.stressed ? (
+        <strong key={start} className="font-bold text-[#0b7d96]">
+          {text}
+        </strong>
+      ) : (
+        text
+      );
+    });
+  };
   const tip = down ? (
     <div className="h-0 w-0 border-t-[5px] border-r-[5px] border-l-[5px] border-t-white border-r-transparent border-l-transparent" />
   ) : (
@@ -144,16 +184,17 @@ export function SpeechBubble({
       {down ? null : tip}
       <div
         className={`relative max-w-full rounded bg-white px-1.5 py-1 text-left text-black ${down ? "text-ui-sm" : "text-ui"}`}
+        style={down ? { translate: "var(--bubble-shift, 0px)" } : undefined}
       >
         {/* The full line, invisible, reserves the bubble's final size so it
             doesn't grow or reflow as characters arrive — the typed text is
             overlaid on top. Without this the bubble jitters on every key. */}
         <span className="invisible" aria-hidden="true">
-          {line}
+          {drawn(length)}
         </span>
         <span className="absolute inset-0 px-1.5 py-1">
-          {line.slice(0, typed)}
-          {typed < line.length ? <span className="opacity-60">▍</span> : null}
+          {drawn(typed)}
+          {typed < length ? <span className="opacity-60">▍</span> : null}
         </span>
       </div>
       {down ? tip : null}

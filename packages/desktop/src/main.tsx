@@ -1,5 +1,6 @@
 import "./globals.css";
 import {
+  BOBOKU_KEY,
   bankCapacity,
   bankSlotsUsed,
   basicAttack,
@@ -10,7 +11,9 @@ import {
   hasInstrument,
   hasRoomFor,
   instrumentOf,
+  instrumentsOf,
   isBankFull,
+  LIL_PRINCE_KEY,
   levelProgress,
   needsClassChoice,
   SH,
@@ -35,6 +38,7 @@ import {
 } from "./components/ClassChoiceOverlay";
 import { EventsView } from "./components/EventsView";
 import { FriendsView } from "./components/FriendsView";
+import { HatchForm, HatchSky } from "./components/HatchForm";
 import {
   HERZIE_STAGE_HEIGHT,
   HerzieWithSky,
@@ -48,7 +52,6 @@ import { InventoryView } from "./components/InventoryView";
 import { LeaderboardView } from "./components/LeaderboardView";
 import { LoadingSplash, useSplashShowing } from "./components/LoadingSplash";
 import { Notices } from "./components/Notices";
-import { OnboardingScreen } from "./components/OnboardingScreen";
 import { OverlayWindow } from "./components/OverlayWindow";
 import { ProfileView } from "./components/ProfileView";
 import { PromptOverlay } from "./components/PromptOverlay";
@@ -62,6 +65,7 @@ import { type MenuLanding, TabBar, type View } from "./components/TabBar";
 import { TitleBar } from "./components/TitleBar";
 import { TitleToasts } from "./components/TitleToast";
 import { TradeView } from "./components/TradeView";
+import { TutorialBar } from "./components/TutorialBar";
 import { BULLETIN_KEY } from "./components/town/Boards";
 import { setBagOpen, setLootRoom } from "./components/town/combat/lootFeed";
 import { useBossResultsShown } from "./components/town/combat/results";
@@ -71,28 +75,42 @@ import { setCrystal } from "./components/town/crystalState";
 import { homeDropFeed } from "./components/town/dropSpots";
 import { setOwnedEmotes } from "./components/town/emotes";
 import {
+  feedHatch,
+  getHatch,
+  previewHatch,
+  useHatch,
+} from "./components/town/hatch";
+import {
   homeMode,
   useHomeMode,
   useWorldSettled,
 } from "./components/town/homeMode";
 import { townNet } from "./components/town/net/townNet";
-import {
-  canExpandTown,
-  toggleTownExpanded,
-  useTownExpanded,
-} from "./components/town/townWindow";
 import { UpdateAvailableOverlay } from "./components/UpdateAvailableOverlay";
 import { WhatsNewOverlay } from "./components/WhatsNewOverlay";
 import { useOptimisticUnits } from "./hooks/useOptimisticUnits";
 import { useHomeStageOffset } from "./hooks/useStageAlignment";
 import { useTradeRequests } from "./hooks/useTradeRequests";
 import { onLogActivity } from "./lib/activity";
+import {
+  canResizeWindow,
+  toggleBigWindow,
+  useBigWindow,
+} from "./lib/bigWindow";
 import { setLoadouts } from "./lib/loadoutState";
+import { currentMusicBeat, useMusicBeat } from "./lib/musicBeat";
 import { notify } from "./lib/notices";
 import { announcePickup } from "./lib/pickups";
 import { IS_MAC } from "./lib/platform";
 import { stableMerge } from "./lib/stableMerge";
 import { startupLineTo, startupMark } from "./lib/startup";
+import {
+  feedTutorial,
+  GUIDE_SPIRIT,
+  getTutorial,
+  useTutorial,
+  wearableUnits,
+} from "./lib/tutorial";
 import { cn } from "./lib/utils";
 import { RELEASE_NOTES } from "./release-notes";
 import {
@@ -147,6 +165,8 @@ const WORLD_LOAD_MAX_MS = 20_000;
 /** How long Home's sky stays after leaving, under the world fading back
  * in over it. */
 const HOME_SKY_LINGER_MS = 900;
+/** How long a hatching's night sky takes to go (HatchSky's fade). */
+const HATCH_SKY_FADE_MS = 1_000;
 
 /** `on`, held on for `ms` after it goes off. */
 function useLinger(on: boolean, ms: number): boolean {
@@ -277,10 +297,10 @@ function App() {
   // or hidden at some point. See the hook for why the Rust-side fallback poll
   // stays.
   useTradeRequests(rawState.isOnline);
-  // Home is where the app opens; the Town is the other screen. Herzie,
-  // Social, Premium, Settings and a trade open over either as a window.
-  // The app opens on the Town's world (in its big window, see townWindow).
-  const [base, setBase] = useState<Base>("events");
+  // Home is where the app opens (at the player's window size, see
+  // lib/bigWindow); the Town is the other screen. Herzie, Social, Premium,
+  // Settings and a trade open over either as a window.
+  const [base, setBase] = useState<Base>("home");
   const [overlay, setOverlay] = useState<OverlayId | null>(null);
   /** What the nav shows as selected. */
   const view: View = overlay ?? base;
@@ -297,12 +317,34 @@ function App() {
   // loads, and the loading screen is for when it's first opened.
   const worldSettled = useWorldSettled();
   const visible = useWindowVisible();
+  // A new herzie's first minute (lib/tutorial): the app is cut down to what
+  // its step needs, and opens up as it goes.
+  const tutorial = useTutorial();
+  const tutorialLocked = tutorial.locked;
+  /** The tutorial's got as far as the World. */
+  const tutorialWorld =
+    tutorial.step === "attune" ||
+    tutorial.step === "loot" ||
+    tutorial.step === "bag";
+  /** ...and as far as the bag. */
+  const tutorialBag = tutorial.step === "bag";
+  // Hearing the music's beat, for your herzie to dance on: while it plays
+  // and the window's up.
+  const playing = state.nowPlaying;
+  useMusicBeat(
+    !!playing && !!state.herzie,
+    visible,
+    playing ? `${playing.artist}\n${playing.title}` : null,
+  );
   const [loadGaveUp, setLoadGaveUp] = useState(false);
+  // Counted from when somebody's logged in, as the world only loads then:
+  // with a herzie or without (one hatches in it, see town/hatch).
+  const loggedIn = rawState.isOnline;
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !loggedIn) return;
     const t = setTimeout(() => setLoadGaveUp(true), WORLD_LOAD_MAX_MS);
     return () => clearTimeout(t);
-  }, [visible]);
+  }, [visible, loggedIn]);
   const worldLoading = !worldSettled && !loadGaveUp;
   // ...and until who's in town is known (EventsView tells), so nobody
   // arrives there after the loading screen's lifted.
@@ -314,19 +356,29 @@ function App() {
   useEffect(() => {
     homeMode.set(base === "home");
   }, [base]);
-  // A window over Home has the keys: nobody walks off.
+  // A window over Home has the keys: nobody walks off. Nor in the tutorial,
+  // until it's time for the World.
+  // Nor while a herzie's hatching there (town/hatch): nobody yet, or one
+  // on its way out of its hole. Home's own UI waits for it too.
+  const hatching = useHatch().phase !== "none";
   useEffect(() => {
-    homeMode.setLocked(overlay !== null);
-  }, [overlay]);
+    homeMode.setLocked(
+      overlay !== null || hatching || (tutorialLocked && !tutorialWorld),
+    );
+  }, [overlay, hatching, tutorialLocked, tutorialWorld]);
+  /** The night it hatches under, a moment longer: it fades as Home's UI
+   * comes up. */
+  const hatchSkyShown = useLinger(hatching, HATCH_SKY_FADE_MS);
   /** Real OS full screen (the menu's toggle, or the OS's own way in and
    * out): the world's screens take the big window's layout, and the
    * window's size is left alone until it's back out. */
   const fullscreen = useFullscreen();
-  /** Home in the big window (see setView): only once Home's in the world. */
-  const [homeBigWanted, setHomeBig] = useState(false);
-  const homeBig =
-    base === "home" && homeInWorld && (homeBigWanted || fullscreen);
-  /** Whether the window's big right now, for setView (set where it's
+  /** The player's window size: the same at Home and in the Town's world
+   * (its button, or Z; remembered). */
+  const bigWanted = useBigWindow();
+  /** Home in the big window: only once Home's in the world. */
+  const homeBig = base === "home" && homeInWorld && (bigWanted || fullscreen);
+  /** Whether the window's big right now, for switchView (set where it's
    * worked out, below). */
   const bigWindowRef = useRef(false);
   /** No Home to go to from an island you fight on. */
@@ -370,9 +422,6 @@ function App() {
    * current base. (switchView is the guarded, toggling version.) */
   const setView = useCallback((v: View) => {
     if (isBase(v)) {
-      // Home from the Town's big window stays big (Home's shown in the same
-      // world); otherwise Home's the small window it always was.
-      if (v === "home") setHomeBig(bigWindowRef.current);
       setBase(v);
       setOverlay(null);
     } else setOverlay(v);
@@ -401,7 +450,6 @@ function App() {
   >([]);
   const [deepLinkItem, setDeepLinkItem] = useState<string | null>(null);
   const [stageOverride, setStageOverride] = useState<number | null>(null);
-  const [previewOnboarding, setPreviewOnboarding] = useState(false);
   /** Debug: hold the loading splash up until Escape. */
   const [previewLoading, setPreviewLoading] = useState(false);
   useEffect(() => {
@@ -428,8 +476,10 @@ function App() {
   const [testWhatsNewOverlay, setTestWhatsNewOverlay] = useState(false);
   /** Dev-only: draws the herzie holding a class's gear (Settings → Debug). */
   const [classOverride, setClassOverride] = useState<HerzieClass | null>(null);
-  /** Dev-only: opens the class choice whatever the herzie's state. */
-  const [testClassChoice, setTestClassChoice] = useState(false);
+  /** The class choice is open: The Lil Prince's doing (EventsView), or
+   * Settings → Debug's, whatever the herzie's state. */
+  const [classChoice, setClassChoice] = useState(false);
+  const openClassChoice = useCallback(() => setClassChoice(true), []);
   // The Town's skill bar follows the class skills the app knows about —
   // or, under a Class Preview, that class's skills at Lv. 1 (practice on
   // Town's dummies works; the cave's server refuses them).
@@ -476,8 +526,6 @@ function App() {
     const t = setTimeout(() => void townNet().refreshLook(), 1_500);
     return () => clearTimeout(t);
   }, [ticketKey]);
-  /** "Later" on the class choice: asked again next launch. */
-  const [classChoiceLater, setClassChoiceLater] = useState(false);
   /** Captured the first time `state.isOnline` is true this session: was this
    * device mid-onboarding (no herzie yet)? A fresh install or reinstall
    * shouldn't be told what's new in the version it just installed — only an
@@ -502,6 +550,14 @@ function App() {
     (key: string | null) => setTownOpen((r) => ({ key, n: (r?.n ?? 0) + 1 })),
     [],
   );
+  // The tutorial starts on Home, with nothing open over it.
+  useEffect(() => {
+    if (!tutorialLocked) return;
+    setBase("home");
+    setOverlay(null);
+    setMenuOpen(false);
+    requestScreen(null);
+  }, [tutorialLocked, requestScreen]);
   /** The screen EventsView has open (the bulletin board, a visitor), over
    * Home or the Town. */
   const [eventsPanel, setEventsPanel] = useState<string | null>(null);
@@ -514,7 +570,7 @@ function App() {
     useState(false);
   /** Which full-screen event view the Events tab has open, if any. */
   const [eventsScreen, setEventsScreen] = useState<
-    "boss" | "merchant" | "world" | "visitor" | null
+    "boss" | "merchant" | "world" | null
   >(null);
   const [chatProfileCode, setChatProfileCode] = useState<string | null>(null);
   /** Where Back on an opened profile goes, if not just the Social tab: set
@@ -564,6 +620,58 @@ function App() {
     promise: Promise<void>;
   } | null>(null);
   const ghostMode = useGhostMode();
+  // Who the tutorial is for, and what it goes by: whether it hears music
+  // (untracked in ghost mode), what there is to wear, whether the spirit
+  // worn is the one its guide is drawn as, whether the bag's open, and
+  // whether there's a class to choose and its teacher's being talked to.
+  const friendCode = rawState.herzie?.friendCode ?? null;
+  // Who's there to hatch, once that's known: logged in, their herzie (if
+  // any) heard from.
+  const herzieKnown = hydrated && rawState.isOnline;
+  useEffect(() => {
+    feedHatch(herzieKnown ? friendCode : undefined);
+  }, [herzieKnown, friendCode]);
+  const musicHeard = !!rawState.nowPlaying && !ghostMode;
+  const wearables = useMemo(() => wearableUnits(state.units), [state.units]);
+  const guideWorn = state.equipped.spirit === GUIDE_SPIRIT;
+  const bagShown = overlay === "bag";
+  const classDue = !!state.herzie && needsClassChoice(state.herzie);
+  const talkingClasses = eventsPanel === LIL_PRINCE_KEY;
+  // Whether its class's instrument is still to buy (from Boboku): not known
+  // with no class, or before the bag's been heard from.
+  const herzieClass = state.herzie?.class;
+  const instrumentDue = useMemo(() => {
+    if (!herzieClass || state.inventory === null) return null;
+    const plays = instrumentsOf(herzieClass);
+    return !state.units.some((u) => plays.includes(u.itemId));
+  }, [herzieClass, state.inventory, state.units]);
+  const shopping = eventsPanel === BOBOKU_KEY;
+  useEffect(() => {
+    feedTutorial({
+      code: friendCode,
+      music: musicHeard,
+      wearables,
+      guideWorn,
+      bagOpen: bagShown,
+      classDue,
+      talking: talkingClasses,
+      instrumentDue,
+      shopping,
+      seen: visible && !splashShowing,
+    });
+  }, [
+    friendCode,
+    musicHeard,
+    wearables,
+    guideWorn,
+    bagShown,
+    classDue,
+    talkingClasses,
+    instrumentDue,
+    shopping,
+    visible,
+    splashShowing,
+  ]);
 
   // The cave's loot asks the bank before picking up, as Home's drops do.
   useEffect(() => {
@@ -625,10 +733,13 @@ function App() {
         return;
       }
       addLog(message);
-      notify(message, { kind: "info" });
+      // Nothing over a hatching ("… has hatched!", before it's out).
+      if (getHatch().phase === "none") notify(message, { kind: "info" });
     });
     const unlistenLog = onLogActivity(addLog);
     const unlistenDeepLink = herzies.onDeepLink((payload) => {
+      // Nothing opens over the tutorial.
+      if (getTutorial().locked) return;
       if (payload.startsWith("trade:")) {
         const tradeId = payload.slice("trade:".length);
         rememberTradeReturnView();
@@ -676,7 +787,6 @@ function App() {
   );
   // Said once as it fills up (a line, not a prompt), unless the bag's open
   // and you can see it. Freeing a slot lets it say so again next time.
-  const bagShown = overlay === "bag";
   const bagShownRef = useRef(bagShown);
   bagShownRef.current = bagShown;
   useEffect(() => {
@@ -704,11 +814,11 @@ function App() {
     document.documentElement.toggleAttribute("data-window-hidden", !visible);
   }, [visible]);
 
-  // Back to the world when logging back in
+  // Home is where the app opens: at launch, and when logging back in.
   const prevOnline = useRef(state.isOnline);
   useEffect(() => {
     if (state.isOnline && !prevOnline.current) {
-      setView("events");
+      setView("home");
     }
     prevOnline.current = state.isOnline;
   }, [state.isOnline, setView]);
@@ -921,39 +1031,25 @@ function App() {
   /** The Town's 3D world is on screen: it fills the window, and the chat
    * floats over it. */
   const townWorld = base === "events" && eventsScreen === "world";
-  /** The world fills the window: as it is, or under a visitor's panel in the
-   * small window (the chat hidden). Kept apart from townWorld so opening a
-   * visitor doesn't resize the world — a paused canvas that resizes goes
-   * blank, and it shows through the panel's glass. */
-  const townLayout =
-    base === "events" &&
-    (eventsScreen === "world" || eventsScreen === "visitor");
-  // The Town's bigger window (its button, or Z): only while the world is on
-  // screen — a visitor's screen or another tab gets the small window back,
-  // and coming back to the world grows it again.
-  const townExpanded = useTownExpanded();
-  // Home has its own say (homeBig): it's big if it came from the big
-  // Town, or was made big there.
-  const bigWindow = (townWorld && (townExpanded || fullscreen)) || homeBig;
+  // The big window (bigWanted): only while the world is on screen, the
+  // Town's or Home's — another tab gets the small window back, and coming
+  // back to the world grows it again.
+  const bigWindow = (townWorld && (bigWanted || fullscreen)) || homeBig;
   bigWindowRef.current = bigWindow;
   // Stats only stands beside the Herzie window in the big window.
   if (statsBeside && (!bigWindow || !isInventory(overlay))) {
     setStatsBeside(false);
   }
   const statsBesideOpen = statsBeside && bigWindow && isInventory(overlay);
-  /** The window button (or Z): the Town's choice in the Town (remembered),
-   * Home's own at Home. */
-  const toggleWindow = useCallback(() => {
-    if (base === "home") setHomeBig((b) => !b);
-    else toggleTownExpanded();
-  }, [base]);
-  // Not in full screen: there's no window size to pick there.
+  // The window button (or Z): not in full screen, there's no window size
+  // to pick there.
   const canToggleWindow =
-    canExpandTown &&
+    canResizeWindow &&
     !fullscreen &&
     (townWorld || (base === "home" && homeInWorld));
-  // Not while the world loads at launch: the window opens big
-  // (tauri.conf.json) and stays so until there's a screen to size it for.
+  // Not while the world loads at launch: the window opens at the player's
+  // size (tray.rs open_big_window) and stays so until there's a screen to
+  // size it for.
   // Nor before the first state arrives (a reload): its placeholder has no
   // herzie, which would read as logged out and shrink the window for a beat.
   // Nor in full screen: the OS has the window's frame, and hands back the
@@ -961,9 +1057,9 @@ function App() {
   useEffect(() => {
     if (!hydrated || fullscreen) return;
     // Logged out there's no world coming: the small window at once.
-    if (worldLoading && rawState.herzie) return;
-    herzies.setTownExpanded(bigWindow).catch(() => {});
-  }, [bigWindow, worldLoading, rawState.herzie, hydrated, fullscreen]);
+    if (worldLoading && rawState.isOnline) return;
+    herzies.setWindowBig(bigWindow).catch(() => {});
+  }, [bigWindow, worldLoading, rawState.isOnline, hydrated, fullscreen]);
   // The menu says Full screen or Exit full screen: ask the window afresh as
   // it opens, in case a resize went by unheard.
   useEffect(() => {
@@ -974,8 +1070,9 @@ function App() {
 
   /** Where the chat is shown (see chatPanel). */
   const chatOnScreen = base === "home" || townWorld;
-  /** ...and not under a window: its keys (Enter, c) are the window's. */
-  const chatReachable = chatOnScreen && !overlay;
+  /** ...and not under a window: its keys (Enter, c) are the window's. Nor
+   * in the tutorial, which has no chat. */
+  const chatReachable = chatOnScreen && !overlay && !tutorialLocked;
 
   const requestOpenChat = useCallback(() => {
     // The Town carries its own chat, so open that one where it is (closing
@@ -998,7 +1095,7 @@ function App() {
   // Keyboard shortcuts (advertised in the nav and menu). Skipped
   // while typing in an input so chat/search fields don't switch views.
   useEffect(() => {
-    if (!state.isOnline || !herzie || previewOnboarding) return;
+    if (!state.isOnline || !herzie || hatching) return;
 
     const shortcuts: Record<string, View> = {
       h: "home",
@@ -1030,6 +1127,17 @@ function App() {
           getCurrentWindow()
             .close()
             .catch(() => {});
+        return;
+      }
+      // The tutorial: only the window's size, the World once it's time for
+      // it (and back), and then the bag.
+      if (tutorialLocked) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const key = event.key.toLowerCase();
+        if (key === "z" && canToggleWindow) toggleBigWindow();
+        else if (tutorialWorld && (key === "t" || key === "h"))
+          switchView(key === "t" ? "events" : "home");
+        else if (tutorialBag && key === "b") switchView("bag", true);
         return;
       }
       // Settings: macOS's conventional Cmd+, (Ctrl+, on Windows/Linux) —
@@ -1069,7 +1177,7 @@ function App() {
       }
       const key = event.key.toLowerCase();
       if (key === "z" && canToggleWindow) {
-        toggleWindow();
+        toggleBigWindow();
         return;
       }
       if (key === "c") {
@@ -1096,13 +1204,15 @@ function App() {
   }, [
     state.isOnline,
     herzie,
-    previewOnboarding,
+    hatching,
     switchView,
     requestOpenChat,
     chatReachable,
     homeBlocked,
     canToggleWindow,
-    toggleWindow,
+    tutorialLocked,
+    tutorialWorld,
+    tutorialBag,
   ]);
 
   // The Profile window: show the cached profile at once, then the fresh one.
@@ -1186,14 +1296,6 @@ function App() {
     return <SplashScreen />;
   }
 
-  if (!herzie) {
-    return <OnboardingScreen />;
-  }
-
-  if (previewOnboarding) {
-    return <OnboardingScreen onClose={() => setPreviewOnboarding(false)} />;
-  }
-
   const handleConfirmLeaveTrade = () => {
     const v = pendingLeaveView;
     const openChat = openChatAfterLeaveRef.current;
@@ -1237,7 +1339,9 @@ function App() {
   };
 
   const pendingIncoming = state.pendingTradeRequest ?? null;
+  // Requests wait out the tutorial, as the update notice does.
   const showIncomingTradeOverlay =
+    !tutorialLocked &&
     pendingIncoming &&
     pendingIncoming.tradeId !== ignoredIncomingTradeId &&
     !(
@@ -1273,6 +1377,7 @@ function App() {
 
   const pendingFriend = state.pendingFriendRequest ?? null;
   const showIncomingFriendOverlay =
+    !tutorialLocked &&
     pendingFriend &&
     pendingFriend.requestId !== ignoredFriendRequestId &&
     !(overlay === "friends" && friendsTab === "requests");
@@ -1313,9 +1418,10 @@ function App() {
     setIgnoredFriendRequestId(pendingFriend.requestId);
   };
 
-  // The chat docks under Home, and floats over the Town's world.
+  // The chat docks under Home, and floats over the Town's world. Not in
+  // the tutorial.
   const chatPanel =
-    herzie && chatOnScreen ? (
+    herzie && chatOnScreen && !tutorialLocked ? (
       <ChatPanel
         activityLog={activityLog}
         isOnline={state.isOnline}
@@ -1360,16 +1466,18 @@ function App() {
           "flex min-h-0 flex-1 flex-col overflow-hidden",
           // The Town's 3D world fills the whole window, out past the app's
           // padding. The chat floats over it (the dock).
-          townLayout && "-m-3",
+          townWorld && "-m-3",
           // Home supplies its own bottom breathing room (HomeView's now-playing
           // bar) so its artist-image background can reach the chat's top
           // border instead of stopping short of an outer margin.
-          base !== "home" && !townLayout && "mb-2",
+          base !== "home" && !townWorld && "mb-2",
         )}
       >
+        {/* The night a herzie hatches under, where Home's sky goes. */}
+        {hatchSkyShown ? <HatchSky fading={!hatching} /> : null}
         {/* Home's sky (an equipped scenery item's), under the world: it
             shows as the world fades away round the herzie at Home. */}
-        {homeSkyShown && herzie ? (
+        {homeSkyShown && herzie && !hatching ? (
           <HomeSky
             userId={herzie.friendCode}
             isPlaying={!!state.nowPlaying}
@@ -1394,9 +1502,10 @@ function App() {
             // (its own size, or full screen); in the small window, it fills
             // the window.
             expanded={
-              ((townExpanded || fullscreen) && base === "events") || homeBig
+              ((bigWanted || fullscreen) && base === "events") || homeBig
             }
             onSelectedChange={setEventsPanel}
+            onChooseClass={openClassChoice}
             panelHost={panelHost}
             chatOverlay
             chatMessages={state.chatMessages}
@@ -1453,7 +1562,10 @@ function App() {
             "relative h-0 shrink-0 transition-opacity ease-out",
             // Kept under a window: Home's windows sit low on clearer glass,
             // so the herzie stays in view.
-            (base !== "home" || herzieStageTop === null || !standInShown) &&
+            (base !== "home" ||
+              herzieStageTop === null ||
+              !standInShown ||
+              hatching) &&
               "hidden",
             // The world's herzie has taken over: this one fades out from
             // under it, standing in the same spot.
@@ -1477,22 +1589,25 @@ function App() {
               transitionDuration: `${HOME_INVENTORY_RAISE_MS}ms`,
             }}
           >
-            <HerzieWithSky
-              userId={herzie.friendCode}
-              stage={stageOverride ?? herzie.stage}
-              isPlaying={!!state.nowPlaying}
-              equipped={
-                classOverride
-                  ? withClassGear(state.equipped, classOverride)
-                  : state.equipped
-              }
-              paused={base !== "home" || homeInWorld}
-              // Once Home's in the world, its sky is HomeSky's.
-              showSky={!homeInWorld}
-              grounded
-              zoom={inventoryOnHome ? HOME_INVENTORY_ZOOM : 1}
-              zoomEase={HOME_INVENTORY_ZOOM_EASE}
-            />
+            {herzie && (
+              <HerzieWithSky
+                userId={herzie.friendCode}
+                stage={stageOverride ?? herzie.stage}
+                isPlaying={!!state.nowPlaying}
+                musicBeat={currentMusicBeat}
+                equipped={
+                  classOverride
+                    ? withClassGear(state.equipped, classOverride)
+                    : state.equipped
+                }
+                paused={base !== "home" || homeInWorld}
+                // Once Home's in the world, its sky is HomeSky's.
+                showSky={!homeInWorld}
+                grounded
+                zoom={inventoryOnHome ? HOME_INVENTORY_ZOOM : 1}
+                zoomEase={HOME_INVENTORY_ZOOM_EASE}
+              />
+            )}
           </div>
         </div>
         <div
@@ -1500,9 +1615,11 @@ function App() {
             // Over the world, which lies under it at Home (positioned, after
             // it: no z-index, so the player card's own z-50 still lifts it
             // over the herzie canvas).
-            "relative min-h-0 flex-1 flex-col",
+            "relative min-h-0 flex-1 flex-col transition-opacity duration-500",
             base === "home" ? "flex" : "hidden",
             homeInWorld && "pointer-events-none",
+            // Laid out all the same (Home's stage is measured from it).
+            hatching && "invisible opacity-0",
           )}
         >
           <HomeView
@@ -1510,7 +1627,9 @@ function App() {
             active={base === "home"}
             inWorld={homeInWorld}
             big={homeBig}
-            onOpenProfile={() => switchView("profile")}
+            onOpenProfile={
+              tutorialLocked ? undefined : () => switchView("profile")
+            }
             onActivity={addLog}
           />
         </div>
@@ -1520,7 +1639,13 @@ function App() {
           world; elsewhere it sits under the view. A zero-height row over the
           Town: the world keeps its full height underneath. In the big window
           it keeps the small window's width, bottom left. */}
-      <div className={cn("relative -mx-3", townLayout && "h-0")}>
+      <div
+        className={cn(
+          "relative -mx-3 transition-opacity duration-500",
+          townWorld && "h-0",
+          hatching && "invisible opacity-0",
+        )}
+      >
         <div
           ref={observeDock}
           className={cn(
@@ -1531,7 +1656,7 @@ function App() {
             "px-3",
             // In the big window the nav's at the bottom right, so the chat
             // comes down to the window's bottom margin.
-            townLayout
+            townWorld
               ? cn(
                   "absolute inset-x-0 bottom-0 z-40 -mb-3",
                   bigWindow ? "pb-3" : "pb-[38px]",
@@ -1572,9 +1697,9 @@ function App() {
         <div
           className={cn(
             "pointer-events-none fixed bottom-3 z-65 flex transition-opacity duration-300",
-            // The big window: Events and Menu at the bottom right.
+            // The big window: the nav at the bottom right, together.
             bigWindow ? "right-3" : "inset-x-3",
-            endScreen && "opacity-0",
+            (endScreen || hatching) && "opacity-0",
           )}
         >
           <div
@@ -1583,58 +1708,68 @@ function App() {
             // between them leaves the Town clickable.
             className={cn(
               "w-full",
-              !endScreen && "[&_button]:pointer-events-auto",
+              !endScreen && !hatching && "[&_button]:pointer-events-auto",
             )}
           >
-            <TabBar
-              view={view}
-              base={base}
-              homeBlocked={homeBlocked}
-              setView={(v) => switchView(v, true)}
-              menuOpen={menuOpen}
-              setMenuOpen={setMenuOpen}
-              hasSkills={!!herzie.class}
-              landing={menuLanding}
-              compact={bigWindow}
-              windowSize={
-                canToggleWindow
-                  ? { expanded: bigWindow, onToggle: toggleWindow }
-                  : null
-              }
-              fullscreen={
-                isTauri()
-                  ? {
-                      on: fullscreen,
-                      onToggle: () => {
-                        herzies.setFullscreen(!fullscreen).catch(() => {});
-                      },
-                    }
-                  : null
-              }
-              // Only once the server knows stat points: before that,
-              // every herzie would show its whole back pay unspendable.
-              unspentPoints={
-                herzie.statPoints
-                  ? statPoints(herzie.level, herzie.statPoints).unspent
-                  : 0
-              }
-              // The bulletin board's panel, over Home or the Town alike
-              // (closing any window over them); again, and it closes.
-              eventsOpen={eventsPanel === BULLETIN_KEY}
-              onEvents={() => {
-                if (eventsPanel === BULLETIN_KEY) requestScreen(null);
-                else if (!overlay || switchView(overlay, true)) {
-                  requestScreen(BULLETIN_KEY);
+            {/* Just hatched: nothing to press until its guide's there. */}
+            {tutorial.arriving ? null : tutorialLocked && tutorial.step ? (
+              <TutorialBar
+                step={tutorial.step}
+                base={base}
+                onGo={switchView}
+                bagOpen={bagShown}
+                onBag={() => switchView("bag", true)}
+              />
+            ) : (
+              <TabBar
+                view={view}
+                base={base}
+                homeBlocked={homeBlocked}
+                setView={(v) => switchView(v, true)}
+                menuOpen={menuOpen}
+                setMenuOpen={setMenuOpen}
+                hasSkills={!!herzie.class}
+                landing={menuLanding}
+                windowSize={
+                  canToggleWindow
+                    ? { expanded: bigWindow, onToggle: toggleBigWindow }
+                    : null
                 }
-              }}
-              eventsRunning={
-                eventsRunning +
-                Number(hasActiveEventOverride) +
-                Number(debugBossOverride) +
-                Number(debugMerchantOverride) +
-                Number(debugTreatTraderOverride)
-              }
-            />
+                fullscreen={
+                  isTauri()
+                    ? {
+                        on: fullscreen,
+                        onToggle: () => {
+                          herzies.setFullscreen(!fullscreen).catch(() => {});
+                        },
+                      }
+                    : null
+                }
+                // Only once the server knows stat points: before that,
+                // every herzie would show its whole back pay unspendable.
+                unspentPoints={
+                  herzie.statPoints
+                    ? statPoints(herzie.level, herzie.statPoints).unspent
+                    : 0
+                }
+                // The bulletin board's panel, over Home or the Town alike
+                // (closing any window over them); again, and it closes.
+                eventsOpen={eventsPanel === BULLETIN_KEY}
+                onEvents={() => {
+                  if (eventsPanel === BULLETIN_KEY) requestScreen(null);
+                  else if (!overlay || switchView(overlay, true)) {
+                    requestScreen(BULLETIN_KEY);
+                  }
+                }}
+                eventsRunning={
+                  eventsRunning +
+                  Number(hasActiveEventOverride) +
+                  Number(debugBossOverride) +
+                  Number(debugMerchantOverride) +
+                  Number(debugTreatTraderOverride)
+                }
+              />
+            )}
           </div>
         </div>
       )}
@@ -1924,8 +2059,10 @@ function App() {
           onStageOverride={setStageOverride}
           classOverride={classOverride}
           onClassOverride={setClassOverride}
-          onTestClassChoice={() => setTestClassChoice(true)}
-          onPreviewOnboarding={() => setPreviewOnboarding(true)}
+          onTestClassChoice={openClassChoice}
+          onPreviewOnboarding={() => {
+            if (switchView("home")) previewHatch();
+          }}
           onPreviewLoading={() => setPreviewLoading(true)}
           onTestUpdateAlert={() => setTestUpdateOverlay(true)}
           onTestWhatsNew={() => setTestWhatsNewOverlay(true)}
@@ -1993,6 +2130,7 @@ function App() {
 
       {herzie &&
         !splashShowing &&
+        !tutorialLocked &&
         availableUpdate &&
         availableUpdate.version !== dismissedUpdateVersion &&
         overlay !== "settings" && (
@@ -2027,20 +2165,15 @@ function App() {
         />
       )}
 
-      {herzie &&
-        ((needsClassChoice(herzie) && !classChoiceLater) ||
-          testClassChoice) && (
-          <ClassChoiceOverlay
-            onChoose={async (c) => {
-              await herzies.chooseClass(c);
-              setTestClassChoice(false);
-            }}
-            onLater={() => {
-              setClassChoiceLater(true);
-              setTestClassChoice(false);
-            }}
-          />
-        )}
+      {herzie && classChoice && (
+        <ClassChoiceOverlay
+          onChoose={async (c) => {
+            await herzies.chooseClass(c);
+            setClassChoice(false);
+          }}
+          onLater={() => setClassChoice(false)}
+        />
+      )}
 
       {herzie && !splashShowing && whatsNewVersion && (
         <WhatsNewOverlay
@@ -2073,6 +2206,9 @@ function App() {
       {ghostMode && (
         <div className="pointer-events-none fixed inset-0 z-200 bg-black/30" />
       )}
+
+      {/* Nobody yet: a name to give, and nothing else (town/hatch). */}
+      {hatching && <HatchForm />}
 
       {/* Short messages that matter now (lib/notices.ts). */}
       <Notices />

@@ -1,14 +1,22 @@
 import { CameraControls, CameraControlsImpl } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { fleet } from "./airship/fleet";
 import { ambient } from "./ambient";
+import { crystalsOf } from "./Crystal";
 import { aimSensitivity } from "./combat/sensitivity";
 import { combat, kickOffset, reducedMotion } from "./combat/state";
+import { getCrystal } from "./crystalState";
 import { duel, localOf, myDuel } from "./duel/store";
 import { behindToward, SWING_MS, swingAzimuth } from "./duel/swing";
-import { blendPose, type HomePose, homeAzimuth, homePose } from "./homeCamera";
+import {
+  azimuthWithOnLeft,
+  blendPose,
+  type HomePose,
+  homeAzimuth,
+  homePose,
+} from "./homeCamera";
 import { type HomeFrame, homeMode } from "./homeMode";
 import { groundY, type TownMap } from "./map";
 import { townSave, useTownRuntime } from "./runtime";
@@ -95,6 +103,10 @@ const FALLBACK_FRAME = (height: number): HomeFrame => ({
  * picture breathes instead of freezing: this far (radians) either way, over
  * this long (seconds). */
 const HOME_DRIFT = { angle: 0.02, period: 14 } as const;
+/** Leaving Home with the Crystal this close: the view turns to have it in
+ * the picture, this far from the middle toward the left edge, rather than
+ * straight behind the herzie. It's what Home's resonance is taken to. */
+const CRYSTAL_IN_VIEW = { reach: 14, side: 0.55 } as const;
 
 export function CameraRig({ map }: { map?: TownMap }) {
   const rt = useTownRuntime();
@@ -140,6 +152,7 @@ export function CameraRig({ map }: { map?: TownMap }) {
   });
   /** The duel the view last swung round for, and that swing. */
   const swing = useRef({ duel: -1, on: false, from: 0, to: 0, at: 0 });
+  const crystals = useMemo(() => (map ? crystalsOf(map) : []), [map]);
 
   // Restore where the camera was, and save it again on the way out.
   useEffect(() => {
@@ -171,7 +184,35 @@ export function CameraRig({ map }: { map?: TownMap }) {
     if (h.on && !homeMode.on && rt.playerHerzie) {
       const yaw =
         townSave.map === "airship" ? fleet.poses[townSave.ship].yaw : 0;
-      c.rotateTo(rt.playerHerzie.heading + yaw - Math.PI, c.polarAngle, false);
+      // ...unless the Crystal's close by (as it is where Home stands): then
+      // turned to have it in the left of the picture.
+      let crystal: { bearing: number; distance: number } | null = null;
+      if (getCrystal()?.enabled) {
+        let nearest: number = CRYSTAL_IN_VIEW.reach;
+        for (const spot of crystals) {
+          const dx = spot.x - townSave.x;
+          const dz = spot.z - townSave.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance >= nearest) continue;
+          nearest = distance;
+          crystal = { bearing: Math.atan2(dx, dz), distance };
+        }
+      }
+      c.rotateTo(
+        crystal
+          ? azimuthWithOnLeft(
+              crystal.bearing,
+              crystal.distance,
+              CRYSTAL_IN_VIEW.side,
+              DISTANCE,
+              c.polarAngle,
+              Math.tan(THREE.MathUtils.degToRad(h.fov) / 2) *
+                (size.width / Math.max(1, size.height)),
+            )
+          : rt.playerHerzie.heading + yaw - Math.PI,
+        c.polarAngle,
+        false,
+      );
     }
     h.on = homeMode.on;
     // At Home a drag spins the herzie (see HomeSpin), not the view.

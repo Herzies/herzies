@@ -1,9 +1,10 @@
 /**
- * The weather: now and then it rains, and sometimes it storms. The same
- * for everyone, worked out from the clock alone — no server: each half
- * hour of the day (UTC) either rains or doesn't, by a hash of its number,
- * and the rain eases in over its first minutes and out over its last. The
- * pure part, tested on its own; Weather (the component) applies it.
+ * The weather: now and then it rains, and sometimes it storms; in winter,
+ * now and then it snows. The same for everyone, worked out from the clock
+ * alone — no server: each slot of the day (UTC) either rains (or snows) or
+ * doesn't, by a hash of its number, eased in over its first minutes and out
+ * over its last. The pure part; Weather (the component) applies the rain,
+ * DayLight the snow.
  */
 
 import { hash01 } from "./map";
@@ -39,19 +40,56 @@ function slotRain(slot: number): number {
   return 0.35 + k * k * 0.65;
 }
 
+/** A shower at `now`: its slot's height (`peak`), and how hard it's
+ * falling (`amount`), eased in at the slot's start and out at its end:
+ * from and to nothing next to a clear slot, and next to another shower,
+ * from and to halfway between the two heights (where that one eases from),
+ * so it just goes on, a little harder or softer. The eases are far shorter
+ * than half a slot. */
+function showerAt(
+  now: number,
+  slotMs: number,
+  easeMs: number,
+  peakOf: (slot: number) => number,
+): { peak: number; amount: number } {
+  const slot = Math.floor(now / slotMs);
+  const into = now - slot * slotMs;
+  const peak = peakOf(slot);
+  if (peak === 0) return { peak, amount: 0 };
+  const edge = (next: number) => (next > 0 ? (next + peak) / 2 : 0);
+  const fromStart =
+    (edge(peakOf(slot - 1)) - peak) * (1 - smooth(into / easeMs));
+  const toEnd =
+    (edge(peakOf(slot + 1)) - peak) * (1 - smooth((slotMs - into) / easeMs));
+  return { peak, amount: peak + fromStart + toEnd };
+}
+
 /** The weather at `now` (ms since the epoch). */
 export function weatherAt(now: number): Weather {
-  const slot = Math.floor(now / SLOT_MS);
-  const into = now - slot * SLOT_MS;
-  const peak = slotRain(slot);
-  // Eased in at the start (unless the slot before rained too: then it
-  // just goes on), and out at the end (unless the next one does).
-  const before = slotRain(slot - 1);
-  const after = slotRain(slot + 1);
-  const fadeIn = before > 0 ? 1 : smooth(into / EASE_MS);
-  const fadeOut = after > 0 ? 1 : smooth((SLOT_MS - into) / EASE_MS);
-  const rain = peak * Math.min(fadeIn, fadeOut);
-  return { rain, storm: peak >= STORM_FROM };
+  const { peak, amount } = showerAt(now, SLOT_MS, EASE_MS, slotRain);
+  return { rain: amount, storm: peak >= STORM_FROM };
+}
+
+/** Snow comes in showers of 20 minutes or longer (slots that snow running
+ * on into each other), most of the time not: it falls about a third of
+ * the time. Unlike the rain it's on: it's the snow's only schedule. */
+const SNOW_SLOT_MS = 20 * 60_000;
+const SNOW_CHANCE = 0.3;
+const SNOW_EASE_MS = 3 * 60_000;
+
+/** How hard it would snow in a slot at its height: 0 for a clear one. */
+function slotSnow(slot: number): number {
+  const h = hash01(slot, 2);
+  if (h >= SNOW_CHANCE) return 0;
+  // Flurries more often than heavy snow.
+  const k = h / SNOW_CHANCE;
+  return 0.4 + k * k * 0.6;
+}
+
+/** How hard a snow shower is falling at `now` (ms since the epoch), 0–1:
+ * what the season's snowfall (Seasons.ts) is scaled by. */
+export function snowShowerAt(now: number): number {
+  return showerAt(now, SNOW_SLOT_MS, SNOW_EASE_MS, slotSnow).amount;
 }
 
 /** When the rain last stopped before `now`, in ms since the epoch, or
