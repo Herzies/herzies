@@ -127,13 +127,15 @@ Menu item "Select herzie" (`TabBar.tsx:93`), view `"herzies"`, an `OverlayWindow
 
 | Slot state | Shows | Actions | Built |
 |---|---|---|---|
-| Playing | portrait, name, level, class, "Playing" | none | yes |
-| Benched | portrait, name, level, class | Play; Delete | Play: yes. Delete: phase 4 |
+| Selected | portrait, name, level, class, "Selected" | none | yes |
+| Benched | portrait, name, level, class | Select; Delete | Select: yes. Delete: phase 4 |
 | Deleted, within 7 days | name, days left | Restore | phase 4 |
 | Empty, unlocked | "Empty slot" | Hatch a herzie | yes |
 | Locked | "Opens when a herzie reaches level 10" or "Opens when your herzies' levels add up to 20 (n/20)" | none | yes |
 
-Play and Hatch are offered at Home only, and not during a trade; the screen says why when they're off. The menu itself is replaced by the tutorial's bar while the tutorial is on, so the screen can't be reached then.
+Select and Hatch are offered at Home only, and not during a trade; the screen says why when they're off. The menu itself is replaced by the tutorial's bar while the tutorial is on, so the screen can't be reached then.
+
+The portraits are all drawn at one scale, so a hatchling is small beside a grown herzie.
 
 Leaderboards and friends stay per herzie; nothing on those screens changes.
 
@@ -210,7 +212,7 @@ The Town server needs no deploy.
   - a second herzie is created with `tutorial = false`;
   - a GM's second herzie is a GM in chat and in the Town ticket;
   - a streak alive at benching survives three benched days and extends on the first day back; a streak already broken at benching stays broken.
-- **What phase 3 was checked with:** the hatch store's unit tests (another herzie is let go only once it's the one drawn; Cancel; no guide), the Rust build with clippy and its tests, and the Select herzie screen driven in a browser with the Tauri bridge mocked (the list, Play, the refusal shown, the locked slots). The native app itself has not been run against the local stack: the steps below are still to do by hand.
+- **What phase 3 was checked with:** the hatch store's unit tests (another herzie is let go only once it's the one drawn; Cancel; no guide), the Rust build with clippy and its tests, and the Select herzie screen driven in a browser with the Tauri bridge mocked (the list, Select, the refusal shown, the locked slots). The native app itself has not been run against the local stack: the steps below are still to do by hand.
 - **Local end to end:** level a herzie to 10 with `scripts/local.sh herzie`, hatch a second from the screen and see that no tutorial starts, switch back and forth with music playing and with the Town open, delete with a wrong then a right name, restore, purge by back-dating `deleted_at`. Repeat the switch with a second app instance logged into the same account, and with the installed beta build pointed at local.
 
 ## Rabbit holes

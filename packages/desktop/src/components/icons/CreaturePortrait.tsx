@@ -15,6 +15,9 @@ const CELL_H = 1.35;
  * becomes a rect in that cell's colour, cropped to the creature. */
 export type Portrait = {
   viewBox: string;
+  /** The creature's size, in font-size units of the renderer's cells. */
+  width: number;
+  height: number;
   rects: { x: number; y: number; w: number; fill: string }[];
 };
 
@@ -45,8 +48,12 @@ export function portraitOf(cells: FrameData["cells"]): Portrait | null {
     }
   });
   if (rects.length === 0) return null;
+  const width = (x1 - x0 + 1) * CELL_W;
+  const height = (y1 - y0 + 1) * CELL_H;
   return {
-    viewBox: `${x0 * CELL_W} ${y0 * CELL_H} ${(x1 - x0 + 1) * CELL_W} ${(y1 - y0 + 1) * CELL_H}`,
+    viewBox: `${x0 * CELL_W} ${y0 * CELL_H} ${width} ${height}`,
+    width,
+    height,
     rects,
   };
 }
@@ -54,9 +61,14 @@ export function portraitOf(cells: FrameData["cells"]): Portrait | null {
 export function PortraitSvg({
   portrait,
   className,
+  unit,
 }: {
   portrait: Portrait;
   className?: string;
+  /** Px per unit of the creature's size: given, it's drawn at its own
+   * size, so a small creature is small beside a big one. Without it the
+   * creature fills whatever box the class gives it. */
+  unit?: number;
 }) {
   return (
     <svg
@@ -64,6 +76,10 @@ export function PortraitSvg({
       shapeRendering="crispEdges"
       aria-hidden="true"
       className={className}
+      {...(unit && {
+        width: portrait.width * unit,
+        height: portrait.height * unit,
+      })}
     >
       {portrait.rects.map((r) => (
         <rect
@@ -82,16 +98,19 @@ export function PortraitSvg({
 }
 
 /** A herzie face-on and at rest, tiny: its seed (its friend code), stage
- * and what it wears. */
+ * and what it wears. Drawn at `unit` px per unit of its size, so herzies
+ * side by side are as big as they are to each other. */
 export function HerziePortrait({
   seed,
   stage,
   equipped,
+  unit,
   className,
 }: {
   seed: string;
   stage: number;
   equipped: Equipped;
+  unit: number;
   className?: string;
 }) {
   const portrait = useMemo(
@@ -103,6 +122,6 @@ export function HerziePortrait({
     [seed, stage, equipped],
   );
   return portrait ? (
-    <PortraitSvg portrait={portrait} className={className} />
+    <PortraitSvg portrait={portrait} className={className} unit={unit} />
   ) : null;
 }

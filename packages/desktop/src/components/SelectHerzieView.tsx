@@ -13,9 +13,15 @@ import { cn } from "../lib/utils";
 import { herzies } from "../tauri-bridge";
 import { HerziePortrait } from "./icons/CreaturePortrait";
 
-const SLOT = "flex h-[72px] items-center gap-3 rounded-lg border px-3 text-ui";
+const SLOT = "flex h-20 items-center gap-3 rounded-lg border px-3 text-ui";
 
-/** One of the account's herzies: who it is, and the way to play it. */
+/** The portraits' box, in px, and their scale: a grown herzie (stage 3,
+ * about 38 of the renderer's units tall) fills it, and the younger ones are
+ * as much smaller as they are in the game. */
+const PORTRAIT_BOX = 64;
+const PORTRAIT_UNIT = PORTRAIT_BOX / 38;
+
+/** One of the account's herzies: who it is, and the way to select it. */
 function HerzieSlot({
   herzie,
   children,
@@ -39,11 +45,15 @@ function HerzieSlot({
           : "border-white/12 bg-black/30",
       )}
     >
-      <div className="flex h-14 w-14 shrink-0 items-end justify-center">
+      <div
+        className="flex shrink-0 items-end justify-center"
+        style={{ width: PORTRAIT_BOX, height: PORTRAIT_BOX }}
+      >
         <HerziePortrait
           seed={herzie.friendCode}
           stage={herzie.stage}
           equipped={equipped}
+          unit={PORTRAIT_UNIT}
           className="max-h-full max-w-full"
         />
       </div>
@@ -67,11 +77,11 @@ function HerzieSlot({
 }
 
 /**
- * The account's herzies, up to three: the one being played, the others to
- * play instead, a free slot to hatch another into, and the slots still to
- * open with what opens them.
+ * The account's herzies, up to three: the selected one (the one being
+ * played), the others to select instead, a free slot to hatch another into,
+ * and the slots still to open with what opens them.
  *
- * Playing another herzie is asked of the server (it's the same on every
+ * Selecting another herzie is asked of the server (it's the same on every
  * device); the app's state brings it, and the app goes Home to it.
  */
 export function SelectHerzieView({
@@ -82,18 +92,19 @@ export function SelectHerzieView({
 }: {
   /** The window is shown: the list is fetched again each time. */
   active: boolean;
-  /** The herzie being played: the list is fetched again when it changes. */
+  /** The selected herzie: the list is fetched again when it changes. */
   herzieId: string | null;
-  /** Why no other herzie can be played or hatched from here; null: it can. */
+  /** Why no other herzie can be selected or hatched from here; null: it
+   * can. */
   blocked: string | null;
   /** Hatch another herzie into a free slot. */
   onHatch: () => void;
 }) {
   const [list, setList] = useState<HerzieList | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [switching, setSwitching] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState<string | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fetched again for a new herzie being played, whose id isn't read here
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fetched again for a newly selected herzie, whose id isn't read here
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -112,15 +123,15 @@ export function SelectHerzieView({
     };
   }, [active, herzieId]);
 
-  async function play(id: string) {
-    setSwitching(id);
+  async function select(id: string) {
+    setSelecting(id);
     setError(null);
     try {
       await herzies.switchHerzie(id);
     } catch (e) {
-      setError(typeof e === "string" ? e : "Couldn't switch. Try again.");
+      setError(typeof e === "string" ? e : "Couldn't select it. Try again.");
     } finally {
-      setSwitching(null);
+      setSelecting(null);
     }
   }
 
@@ -133,7 +144,7 @@ export function SelectHerzieView({
   }
 
   const levels = list.herzies.reduce((sum, h) => sum + h.level, 0);
-  const busy = switching !== null;
+  const busy = selecting !== null;
   const empty = Array.from(
     { length: MAX_HERZIES - list.herzies.length },
     (_, i) => list.herzies.length + i,
@@ -144,15 +155,15 @@ export function SelectHerzieView({
       {list.herzies.map((herzie) => (
         <HerzieSlot key={herzie.id} herzie={herzie}>
           {herzie.active ? (
-            <span className="text-[10px] font-bold text-cyan">Playing</span>
+            <span className="text-[10px] font-bold text-cyan">Selected</span>
           ) : (
             <button
               type="button"
               className="btn px-3 text-green disabled:text-text-dim disabled:opacity-60"
               disabled={busy || blocked !== null}
-              onClick={() => play(herzie.id)}
+              onClick={() => select(herzie.id)}
             >
-              {switching === herzie.id ? "Switching..." : "Play"}
+              {selecting === herzie.id ? "Selecting..." : "Select"}
             </button>
           )}
         </HerzieSlot>
@@ -204,8 +215,8 @@ export function SelectHerzieView({
       )}
 
       <div className="text-[10px] text-text-dim">
-        Only the herzie you're playing listens along and earns. The others wait
-        for you, and keep their streak.
+        Only the selected herzie listens along and earns. The others wait for
+        you, and keep their streak.
       </div>
     </div>
   );
