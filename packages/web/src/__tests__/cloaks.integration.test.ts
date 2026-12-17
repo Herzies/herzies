@@ -86,7 +86,7 @@ describe("cloaks", () => {
   it("no cloak is in a boss's random loot (they come from reward pools)", async () => {
     const seen = new Set<string>();
     for (let i = 0; i < 1500; i++) {
-      seen.add(await rpc<string>("boss_loot_roll", {}));
+      seen.add(await rpc<string>("boss_loot_roll", { p_level: 100 }));
     }
     for (const id of [
       "troubadour-mantle",
