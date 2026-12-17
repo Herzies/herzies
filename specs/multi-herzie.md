@@ -20,7 +20,7 @@ Decisions the user made (2026-12-17):
 - **A benched herzie's streak is frozen, not broken** (see One active herzie).
 - **Local only.** Branch `feat/multi-herzie`, worktree `../herzies-multi-herzie`, Docker Supabase. Production is not touched (see Working locally).
 
-**Status:** phase 1 (the identity split) is built on `feat/multi-herzie` and runs on the local stack only: migrations 00180 and 00181, the web and edge-function resolvers, `scripts/local.sh`. Phases 2 to 5 are planned.
+**Status:** phases 1 and 2 are built on `feat/multi-herzie` and run on the local stack only. Phase 1 is the identity split (migrations 00180 and 00181, the web and edge-function resolvers). Phase 2 is the server side of having several herzies (00182: slots, hatching, switching; 00183: what stays once per account). Nothing in the app shows it yet: phases 3 to 5 are planned.
 
 ## What we build on (found in code)
 - **"Player" is the auth user id everywhere.** `herzies.user_id` is unique (`supabase/migrations/00001_schema.sql:47`) and references `auth.users`. `herzies.id` exists and nothing uses it.
@@ -91,18 +91,19 @@ Already-shipped desktop builds keep working: `/me`, `sync` and the ticket have t
 ### One active herzie
 - Stored on the server, per account. Switching on one device switches every device; the others notice because `sync` returns a different herzie id, and run the same reset as a local switch.
 - Listening credits the active herzie only. A benched herzie earns nothing.
-- `switch_herzie(p_account, p_player)`, one transaction: lock the account's rows; refuse if the target is deleted or not on this account; refuse while the outgoing herzie is on the Wilds (`wilds_until`); cancel its open trades; flip `active`; stamp the outgoing herzie's `benched_at`; set the incoming herzie's `last_billed_at` and `last_synced_at` to now; clear the outgoing `now_playing`. Restarting the billing clock closes the hole where one stretch of listening is claimed for two herzies.
+- `switch_herzie(p_account, p_herzie)`, one transaction: lock the account; refuse if the target is deleted or not on this account; refuse while the outgoing herzie is on the Wilds (`wilds_until`); cancel its open trades; flip `active`; stamp the outgoing herzie's `benched_at`; set the incoming herzie's `last_billed_at` and `last_synced_at` to now; clear the outgoing `now_playing`. Restarting the billing clock closes the hole where one stretch of listening is claimed for two herzies. The API names a herzie by `Herzie.id` (`herzies.id`), which the app already holds; player ids stay on the server.
+- A sync that was under way when its account switched does not write over the benched herzie: `processSync`'s last update only lands on the herzie still being played.
 - **Streak freeze.** If the incoming herzie's streak was alive when it was benched (`streak_last_date` was that day or the day before), `switch_herzie` moves its `streak_last_date` up to yesterday, by the same date rule `processSync` uses. Listening today then extends it; skipping today breaks it as usual. A frozen streak never grows, so benching earns nothing. A deleted-then-restored herzie gets the same treatment.
 - The client offers switching only at Home, outside the tutorial lock, a trade, a duel, a boss fight and the Tower.
 - A Town ticket for the old herzie lives at most 10 minutes and cannot be renewed (the renewal carries another `uid`).
 
 ### Slots
-`unlockedSlots(levels)` in `@herzies/shared`, mirrored in SQL: 1, plus 1 if any level ≥ 10, plus 1 if the levels total ≥ 20, over the herzies that are not deleted. One herzie at level 20 opens both.
+`unlockedSlots(levels)` in `@herzies/shared` (`herzie-slots.ts`), mirrored in SQL by `unlocked_slots`: 1, plus 1 if any level ≥ 10, plus 1 if the levels total ≥ 20, over the herzies that are not deleted. One herzie at level 20 opens both. An integration test keeps the two equal.
 
 Opened slots are kept in `accounts.slots` and only ever go up. `account_slots(p_account)` raises it to the live result and returns it; the list, create, delete and restore functions all call it first. Delete calls it before removing anything, so a slot earned by a herzie is recorded before that herzie can go.
 
 ### Create
-`create_herzie(p_account, name, appearance, friend_code)`: takes an advisory lock on the account; refuses when live herzies ≥ `account_slots`, or when 3 herzies were created in the last 7 days (soft-deleted ones count, which is why the purge waits the same 7 days); inserts; makes the new herzie active through the switch path. Name uniqueness stays the `lower(name)` index, which also covers deleted herzies.
+`create_herzie(p_account, name, appearance, friend_code)`: takes an advisory lock on the account; refuses when live herzies ≥ `account_slots`, or when 3 herzies were created in the last 7 days (soft-deleted ones count, which is why the purge waits the same 7 days); benches the herzie being played as a switch does; inserts the new one as the one being played. Name uniqueness stays the `lower(name)` index, which also covers deleted herzies. Both `POST /api/herzies` and the older `POST /api/herzie` go through it. Refusals come back as `{ error, reason }`: `no-slot`, `too-many-new`, `name-taken`, `code-taken`, `in-wilds`.
 
 Only an account's first herzie gets `tutorial = true`. Later ones get `false`, so they skip the tutorial and its rewards (`tutorial_charge`), which also removes any reason to create and delete herzies for starter loot.
 
@@ -116,9 +117,10 @@ On the desktop an empty slot opens the existing `HatchForm` with a Cancel button
 - `DELETE /api/me` contradicts these rules. Find its callers, then remove it.
 
 ### Once per account
-- Song hunts: `event_claims` gains `account_id`, unique with the event. The win is still credited to the herzie that claimed it.
-- Hint plays: `hint_plays` moves from the herzie to the account, and `buildSongHuntConfig` reads it by account.
-- Boss loot: `join_boss_fight` refuses a second herzie of the same account in the same fight.
+Callers keep naming the herzie and the database works out its account, so code deployed before the migration keeps working.
+- Song hunts: `event_claims` gains `account_id`, filled in by a trigger and unique with the event. The win is still credited to the herzie that claimed it. `processSync` and `/api/events/claim` ask "has this account claimed it", so a sibling herzie gets neither a second win nor the "find it yourself" notice.
+- Hint plays: `hint_plays.user_id` is the login again. `increment_hint_play` counts a herzie's play for its account, and `buildSongHuntConfig` reads the plays by account.
+- Boss loot: a trigger on `boss_participants` leaves a second herzie of an account off the roster, whether it comes through `lock_boss_fight` or `join_boss_fight`. `town-ticket` turns that herzie away at the door first (403, reason `sibling`), using the same question (`boss_sibling_joined`).
 
 ### The Select herzie screen
 Menu item "Select herzie" (`TabBar.tsx:93`), view `"herzies"`, an `OverlayWindow` beside Settings in `main.tsx`, no shortcut. Three slot cards:
@@ -147,12 +149,14 @@ Local storage that belongs to one herzie gets keyed by friend code, as the tutor
 - `packages/web/src/__tests__/integration-helpers.ts` creates test herzies whose player id differs from the account id, so any code still passing the account id fails loudly. `accounts.integration.test.ts` covers the first and the second herzie of an account, the RLS policies, and that clients can't reach `accounts` or `active_player`.
 - Shippable alone. The numbers 00180 and 00181 are renumbered if another branch lands first.
 
-**Phase 2: more than one herzie, on the server**
-- Migration: `create_herzie`, `switch_herzie` with the streak freeze, `account_slots`, `herzies_json` (the list with slot state).
-- `packages/shared`: `unlockedSlots`, the constants, types for the list; `pnpm vendor:shared`.
-- Web: `GET /api/herzies`, `POST /api/herzies`, `POST /api/herzies/switch`. `POST /api/herzie` stays as it is for shipped builds.
-- The once-per-account gates: `event_claims`, `hint_plays`, `join_boss_fight`.
-- `scripts/local.sh`: add `alt <email> <name> [level]`.
+**Phase 2: more than one herzie, on the server (built)**
+- Migration `00182_multi_herzie_lifecycle.sql`: `unlocked_slots`, `account_slots`, `bench_active_herzie`, `create_herzie`, `switch_herzie` with the streak freeze, `herzies_json` (the list with slot state).
+- Migration `00183_once_per_account.sql`: `event_claims.account_id`, `hint_plays` by login, the boss roster trigger and `boss_sibling_joined`.
+- `packages/shared/src/herzie-slots.ts`: `unlockedSlots`, the constants, `HerzieList`. `game-server.ts` and `game-events.ts` for the claims and hint plays; `pnpm vendor:shared`.
+- Web: `GET /api/herzies`, `POST /api/herzies`, `POST /api/herzies/switch` (`lib/herzies.ts`). `POST /api/herzie` keeps its answer for shipped builds: the herzie being played if there is one, else a new one.
+- Edge: `events-active` reads hint plays by account; `town-ticket` has the boss door.
+- `scripts/local.sh alt <email> <name> [level]`: another herzie for a login, benched, with a slot opened for it.
+- `herzies.integration.test.ts` covers all of it.
 
 **Phase 3: desktop**
 - `TabBar.tsx`, `main.tsx`, new `components/SelectHerzieView.tsx`; `HatchForm.tsx` gets Cancel.
@@ -204,6 +208,9 @@ The Town server needs no deploy.
 - **Old builds seeing a switch.** A shipped build has no reset routine. Check what it does when `sync` returns another herzie.
 - **The extra lookup on every request.** If it shows up in `sync` timings, fold it into `sync_context`.
 - **Orphan rows in production.** See phase 5.
+- **The weekly limit and the old delete.** `DELETE /api/me` removes the row outright, so a herzie deleted that way no longer counts towards three a week. The limit only holds fully once phase 4 replaces it with the soft delete.
+- **A herzie in the boss room but off the roster.** Only reachable with a Town ticket issued before a switch. The database keeps it off the roster and out of the loot; what the Town server does with it in the room is unchecked.
+- **The app and the new refusals.** `town-ticket`'s `sibling` reason and the hatch and switch refusals are new to the app. Phase 3 shows them.
 
 ## No-gos
 - No shared wallet, shared bank or transfers between your own herzies.

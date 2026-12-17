@@ -114,23 +114,15 @@ describe("POST /api/herzie", () => {
   it("returns 409 when name is already taken", async () => {
     mockAuth.mockResolvedValue({ accountId: "user-1" });
 
-    let herzieCallCount = 0;
-    const admin = createMockAdmin();
-    const originalFrom = admin.from;
-    admin.from = vi.fn((table: string) => {
-      if (table === "herzies") {
-        herzieCallCount++;
-        const chain = originalFrom("__empty__");
-        if (herzieCallCount === 1) {
-          // Name check: found a match
-          (chain as Record<string, unknown>).then = (
-            resolve: (v: unknown) => void,
-          ) => resolve({ data: { id: "other-herzie" }, error: null });
-        }
-        return chain;
-      }
-      return originalFrom(table);
-    }) as typeof admin.from;
+    const admin = createMockAdmin(
+      {},
+      {
+        create_herzie: {
+          data: { ok: false, reason: "name-taken" },
+          error: null,
+        },
+      },
+    );
 
     mockAdmin.mockReturnValue(admin as never);
 

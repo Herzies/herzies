@@ -83,7 +83,7 @@ Deno.serve(async (request) => {
             e.config as SongHuntConfig,
             now,
             false,
-            userId,
+            auth.accountId,
           );
         } else if (e.type === "boss_fight") {
           config = await buildBossFightConfig(

@@ -1,0 +1,140 @@
+-- Rewards that are scarce or raced for are once per account, not once per
+-- herzie (specs/multi-herzie.md, phase 2): a song hunt's claim, a hint's
+-- plays, a boss fight's loot. Otherwise a second and third herzie would be a
+-- second and third go at each.
+--
+-- Callers keep naming the herzie (the player id) and the database works out
+-- its account, so the code deployed before this migration keeps working.
+
+-- 1. Song hunts and secret tracks. The claim still belongs to the herzie
+--    that made it (its wins, its title); the account is what may claim once.
+alter table public.event_claims
+  add column account_id uuid references auth.users(id) on delete cascade;
+
+-- A claim left by a herzie deleted before 00180 is keyed by its login.
+update public.event_claims c
+   set account_id = coalesce(
+         (select h.account_id from public.herzies h where h.user_id = c.user_id),
+         c.user_id);
+
+alter table public.event_claims alter column account_id set not null;
+
+create unique index event_claims_event_account
+  on public.event_claims (event_id, account_id);
+
+create function public.event_claims_account()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  select h.account_id into new.account_id
+    from public.herzies h
+   where h.user_id = new.user_id;
+  return new;
+end;
+$$;
+revoke execute on function public.event_claims_account() from public, anon, authenticated;
+
+create trigger event_claims_account
+  before insert on public.event_claims
+  for each row execute function public.event_claims_account();
+
+-- 2. Hint plays. hint_plays.user_id is the login from here on, as it was
+--    before 00180 pointed it at the herzie: three plays of a hint for the
+--    person, whichever herzie they are playing.
+create temp table hint_plays_by_account on commit drop as
+select p.audio_key,
+       coalesce(h.account_id, p.user_id) as user_id,
+       max(p.play_count) as play_count,
+       max(p.updated_at) as updated_at
+  from public.hint_plays p
+  left join public.herzies h on h.user_id = p.user_id
+ group by 1, 2;
+
+delete from public.hint_plays;
+
+alter table public.hint_plays
+  drop constraint hint_plays_user_id_fkey,
+  add constraint hint_plays_user_id_fkey
+    foreign key (user_id) references auth.users(id) on delete cascade;
+
+insert into public.hint_plays (audio_key, user_id, play_count, updated_at)
+select audio_key, user_id, play_count, updated_at from hint_plays_by_account;
+
+-- As 00038, counting the play for the account of the herzie that played it.
+-- p_user_id is that herzie's player id; a login's own id counts for itself.
+create or replace function public.increment_hint_play(
+  p_audio_key text,
+  p_user_id   uuid,
+  p_max_plays int
+)
+returns table (play_count int)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_account uuid := coalesce(
+    (select h.account_id from public.herzies h where h.user_id = p_user_id),
+    p_user_id);
+begin
+  return query
+  insert into public.hint_plays (audio_key, user_id, play_count, updated_at)
+  values (p_audio_key, v_account, 1, now())
+  on conflict (audio_key, user_id) do update
+    set play_count = public.hint_plays.play_count + 1,
+        updated_at = now()
+    where public.hint_plays.play_count < p_max_plays
+  returning public.hint_plays.play_count;
+end;
+$$;
+
+-- 3. Boss fights. One herzie per account on a fight's roster: the loot is
+--    paid per roster member, and a player could otherwise bring each of
+--    their herzies in turn.
+
+-- Whether another herzie of p_user's account is already in this fight.
+create function public.boss_sibling_joined(p_event uuid, p_user uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+      from public.boss_participants bp
+      join public.herzies sibling on sibling.user_id = bp.user_id
+      join public.herzies me on me.user_id = p_user
+     where bp.event_id = p_event
+       and bp.user_id <> p_user
+       and sibling.account_id = me.account_id
+  );
+$$;
+revoke execute on function public.boss_sibling_joined(uuid, uuid) from public, anon, authenticated;
+
+-- The roster is filled by lock_boss_fight (00122) and join_boss_fight
+-- (00148), both with `on conflict do nothing`. A second herzie of an account
+-- is left out here, the same way: silently, and not counted as joined. The
+-- door (town-ticket) turns it away before it gets this far; this is for a
+-- ticket issued before the switch.
+create function public.boss_participants_one_per_account()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if public.boss_sibling_joined(new.event_id, new.user_id) then
+    return null;
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function public.boss_participants_one_per_account() from public, anon, authenticated;
+
+create trigger boss_participants_one_per_account
+  before insert on public.boss_participants
+  for each row execute function public.boss_participants_one_per_account();

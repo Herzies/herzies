@@ -38,7 +38,7 @@ const hatch = (accessToken: string, name: string) =>
 const herziesOf = async (accountId: string) => {
   const { data } = await getAdminClient()
     .from("herzies")
-    .select("user_id, account_id, name, active, total_minutes_listened")
+    .select("user_id, account_id, name, active")
     .eq("account_id", accountId);
   return data ?? [];
 };
@@ -95,12 +95,12 @@ describe("a login and its herzie", () => {
     const sync = await syncRoute(
       authenticatedRequest("/sync", accessToken, {
         nowPlaying: { title: "New Song", artist: "New Artist" },
-        minutesListened: 5,
+        minutesListened: 0,
         genres: ["pop"],
       }),
     );
     expect(sync.status).toBe(200);
-    expect((await herziesOf(accountId))[0].total_minutes_listened).toBe(5);
+    expect((await sync.json()).herzie.name).toBe(`Second-${tag}`);
   });
 
   it("lets a login read its own herzie's rows and nobody else's", async () => {

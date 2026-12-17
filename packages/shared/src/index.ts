@@ -20,6 +20,7 @@ export * from "./dangle-physics.js";
 export * from "./duel.js";
 export * from "./emotes.js";
 export * from "./genres.js";
+export * from "./herzie-slots.js";
 export * from "./ItemDisplay.js";
 export * from "./ItemPreview.js";
 export * from "./item-canvas.js";

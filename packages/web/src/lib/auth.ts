@@ -101,12 +101,16 @@ export function isAuthError(result: unknown): result is NextResponse {
  * Like authenticateRequest, but turns nobody away — used by endpoints that
  * serve both authenticated clients (desktop app) and anonymous callers
  * (marketing site) and want to personalize the response only when possible.
- * `userId` is null for an anonymous caller and for an account with no herzie.
+ * `accountId` is null for an anonymous caller; `userId` for one, and for an
+ * account with no herzie.
  */
 export async function authenticateRequestOptional(
   request: Request,
-): Promise<{ userId: string | null }> {
+): Promise<{ accountId: string | null; userId: string | null }> {
   const accountId = await accountOf(request);
-  if (!accountId) return { userId: null };
-  return { userId: await activePlayer(createAdminClient(), accountId) };
+  if (!accountId) return { accountId: null, userId: null };
+  return {
+    accountId,
+    userId: await activePlayer(createAdminClient(), accountId),
+  };
 }

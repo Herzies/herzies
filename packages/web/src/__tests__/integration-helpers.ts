@@ -36,6 +36,13 @@ export function getUserClient(accessToken: string): SupabaseClient {
 
 let userCounter = 0;
 
+/** A signed-in test login, and the player id its herzie has or will have. */
+export interface TestUser {
+  userId: string;
+  accountId: string;
+  accessToken: string;
+}
+
 /** The login behind each player id createTestUser has handed out. */
 const accountOfPlayer = new Map<string, string>();
 
@@ -51,11 +58,7 @@ const accountOfPlayer = new Map<string, string>();
  * A herzie registered through POST /api/herzie is the account's first, and
  * is keyed by `accountId`.
  */
-export async function createTestUser(): Promise<{
-  userId: string;
-  accountId: string;
-  accessToken: string;
-}> {
+export async function createTestUser(): Promise<TestUser> {
   userCounter++;
   const email = `test-${Date.now()}-${userCounter}@herzies.test`;
   const password = "test-password-123";
@@ -239,6 +242,24 @@ export async function createTestHerzie(
     .eq("user_id", userId)
     .single();
   return fresh ?? data;
+}
+
+/**
+ * Another herzie on a test user's account, benched beside the one they
+ * play. Returns its player id.
+ */
+export async function createBenchedHerzie(
+  accountId: string,
+  overrides: Record<string, unknown> = {},
+): Promise<string> {
+  const userId = crypto.randomUUID();
+  accountOfPlayer.set(userId, accountId);
+  await createTestHerzie(userId, {
+    active: false,
+    benched_at: new Date().toISOString(),
+    ...overrides,
+  });
+  return userId;
 }
 
 /** Clean up all test data (call in afterEach/afterAll) */

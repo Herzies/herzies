@@ -41,24 +41,26 @@ function garbleText(text: string, seed: string): string {
 
 const MAX_HINT_AUDIO_PLAYS = 3;
 
+/** `accountId` is the caller's login, not their herzie: a hint's plays are
+ * counted per account (00183). */
 export async function buildSongHuntConfig(
   admin: SupabaseClient,
   eventId: string,
   config: SongHuntConfig,
   now: Date,
   includeTrackInfo: boolean = false,
-  userId: string | null = null,
+  accountId: string | null = null,
 ): Promise<Record<string, unknown>> {
   const unlockedAudioKeys = config.hints
     .filter((h) => h.audioKey && now >= new Date(h.unlocksAt))
     .map((h) => h.audioKey as string);
 
   let playCounts = new Map<string, number>();
-  if (userId && unlockedAudioKeys.length > 0) {
+  if (accountId && unlockedAudioKeys.length > 0) {
     const { data: plays } = await admin
       .from("hint_plays")
       .select("audio_key, play_count")
-      .eq("user_id", userId)
+      .eq("user_id", accountId)
       .in("audio_key", unlockedAudioKeys);
     playCounts = new Map(
       (plays ?? []).map((p) => [p.audio_key as string, p.play_count as number]),
@@ -76,7 +78,7 @@ export async function buildSongHuntConfig(
     // the text: nothing about a locked hint should be inspectable.
     if (unlocked && hint.audioKey) {
       result.hasAudio = true;
-      if (userId) {
+      if (accountId) {
         const playCount = playCounts.get(hint.audioKey) ?? 0;
         result.playsRemaining = Math.max(0, MAX_HINT_AUDIO_PLAYS - playCount);
       }

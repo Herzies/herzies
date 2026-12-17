@@ -39,12 +39,13 @@ export async function POST(request: Request) {
     );
   }
 
-  // Check if already claimed
+  // Check if already claimed. Once per account, whichever of its herzies
+  // claimed it (00183).
   const { data: existingClaim } = await admin
     .from("event_claims")
     .select("id")
     .eq("event_id", eventId)
-    .eq("user_id", auth.userId)
+    .eq("account_id", auth.accountId)
     .single();
 
   if (existingClaim) {

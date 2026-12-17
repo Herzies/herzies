@@ -11,6 +11,8 @@
 #                                       owned, earned or learned (then log out and in, in the app)
 #   scripts/local.sh unhatch EMAIL      no herzie at all, to hatch one from the start: the login
 #                                       stays (then log out and in, in the app: not just a restart)
+#   scripts/local.sh alt EMAIL NAME [LVL]  another herzie for the login, benched, with a slot
+#                                       opened for it: to switch to without levelling for the slot
 #   scripts/local.sh boss [HP] [LOBBY]  open the cave's lobby now; the fight locks in LOBBY
 #                                       minutes (default 3) with HP per herzie (default 20000)
 #   scripts/local.sh tower [HOURS]      open the Tower (its portal in Town) for a few hours
@@ -242,6 +244,38 @@ end
 SQL
 }
 
+# Another herzie for a login that has one, benched beside it and looking the
+# same, at LVL (default 1). The slot it takes is opened whatever the levels
+# say, so the Select herzie screen can be tried at once. Three at most.
+cmd_alt() {
+  local email="${1:?email}" name="${2:?name}" level="${3:-1}"
+  psql_local <<SQL
+do \$\$
+declare
+  a uuid := (select id from auth.users where email = '$email');
+  n int;
+begin
+  if a is null then raise exception 'no local user %', '$email'; end if;
+  select count(*) into n from public.herzies where account_id = a and deleted_at is null;
+  if n = 0 then raise exception '% has no herzie yet: hatch one in the app first', '$email'; end if;
+  if n >= 3 then raise exception '% already has three herzies', '$email'; end if;
+  insert into public.herzies (
+    user_id, account_id, active, benched_at, name, friend_code, appearance, level, xp, stage)
+  select gen_random_uuid(), a, false, now(), '$name',
+         'HERZ-' || upper(substr(md5(random()::text), 1, 4)), h.appearance, $level,
+         (select coalesce(sum(floor(100 * power(i, 1.5))), 0) from generate_series(2, $level) i),
+         case when $level >= 25 then 3 when $level >= 10 then 2 else 1 end
+    from public.herzies h
+   where h.account_id = a and h.active;
+  update public.accounts set slots = greatest(slots, n + 1) where account_id = a;
+end
+\$\$;
+select h.name, h.level, h.stage, h.active
+  from public.herzies h join auth.users u on u.id = h.account_id
+ where u.email = '$email' order by h.created_at;
+SQL
+}
+
 # A herzie ready for duels and loadouts: the level, a class (its skills come
 # with it, and an old class's go, 00176), the class's instrument in hand,
 # and two of each wearable slot (one worn) so loadout 2 has something to
@@ -353,6 +387,7 @@ case "${1:-}" in
   herzie) shift; cmd_herzie "$@" ;;
   fresh) shift; cmd_fresh "$@" ;;
   unhatch) shift; cmd_unhatch "$@" ;;
+  alt) shift; cmd_alt "$@" ;;
   kit) shift; cmd_kit "$@" ;;
   bot) shift; cmd_bot "$@" ;;
   boss) shift; cmd_boss "$@" ;;

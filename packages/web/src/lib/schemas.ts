@@ -20,6 +20,9 @@ export const registerHerzieSchema = z.object({
   friendCode: z.string().min(1),
 });
 
+/** Which herzie to play: its `Herzie.id`. */
+export const switchHerzieSchema = z.object({ id: z.guid() });
+
 export const updateMeSchema = z.object({
   shareListening: z.boolean(),
 });
