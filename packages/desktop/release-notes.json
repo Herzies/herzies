@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.0-beta.83",
+    "highlights": [
+      "tutorial for newbies 🙂",
+      "your herzie now dances in time with your music!",
+      "better window handling on Windows (looking at u magnoid)",
+      "new collectibles",
+      "bugs, minor UI changes++"
+    ]
+  },
+  {
     "version": "0.1.0-beta.82",
     "highlights": [
       "the app opens a lot faster",
