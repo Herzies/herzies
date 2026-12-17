@@ -97,6 +97,11 @@ export function PortraitSvg({
   );
 }
 
+/** What stands or floats beside a herzie rather than being worn: left out
+ * of its portrait, which is of the herzie. They'd widen it to one side, and
+ * the renderer cuts them off at the edge of so narrow a frame. */
+const BESIDE = ["spirit", "ground_left", "ground_right", "scenery"] as const;
+
 /** A herzie face-on and at rest, tiny: its seed (its friend code), stage
  * and what it wears. Drawn at `unit` px per unit of its size, so herzies
  * side by side are as big as they are to each other. */
@@ -113,14 +118,14 @@ export function HerziePortrait({
   unit: number;
   className?: string;
 }) {
-  const portrait = useMemo(
-    () =>
-      portraitOf(
-        renderCreatureAtAngle(seed, stage, 0, 0, false, equipped, undefined, 64)
-          .cells,
-      ),
-    [seed, stage, equipped],
-  );
+  const portrait = useMemo(() => {
+    const worn = { ...equipped };
+    for (const slot of BESIDE) delete worn[slot];
+    return portraitOf(
+      renderCreatureAtAngle(seed, stage, 0, 0, false, worn, undefined, 64)
+        .cells,
+    );
+  }, [seed, stage, equipped]);
   return portrait ? (
     <PortraitSvg portrait={portrait} className={className} unit={unit} />
   ) : null;

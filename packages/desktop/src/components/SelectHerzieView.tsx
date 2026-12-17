@@ -13,13 +13,17 @@ import { cn } from "../lib/utils";
 import { herzies } from "../tauri-bridge";
 import { HerziePortrait } from "./icons/CreaturePortrait";
 
-const SLOT = "flex h-20 items-center gap-3 rounded-lg border px-3 text-ui";
+const SLOT = "flex h-[88px] items-center gap-3 rounded-lg border px-3 text-ui";
 
-/** The portraits' box, in px, and their scale: a grown herzie (stage 3,
- * about 38 of the renderer's units tall) fills it, and the younger ones are
- * as much smaller as they are in the game. */
-const PORTRAIT_BOX = 64;
-const PORTRAIT_UNIT = PORTRAIT_BOX / 38;
+/** The portraits' box, in px, and their scale: one for every herzie, so the
+ * younger ones are as much smaller than a grown one as they are in the
+ * game, and what a herzie wears doesn't shrink it. The box is as tall as
+ * the tallest there is: a stage 3 herzie (about 38 of the renderer's units)
+ * under the tallest headwear (a halo, about 10 more). */
+const PORTRAIT_HEIGHT = 72;
+const PORTRAIT_UNIT = PORTRAIT_HEIGHT / 48;
+/** Room for the widest: a herzie with its arms out, about 27 units. */
+const PORTRAIT_WIDTH = 44;
 
 /** One of the account's herzies: who it is, and the way to select it. */
 function HerzieSlot({
@@ -47,7 +51,7 @@ function HerzieSlot({
     >
       <div
         className="flex shrink-0 items-end justify-center"
-        style={{ width: PORTRAIT_BOX, height: PORTRAIT_BOX }}
+        style={{ width: PORTRAIT_WIDTH, height: PORTRAIT_HEIGHT }}
       >
         <HerziePortrait
           seed={herzie.friendCode}

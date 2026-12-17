@@ -135,7 +135,7 @@ Menu item "Select herzie" (`TabBar.tsx:93`), view `"herzies"`, an `OverlayWindow
 
 Select and Hatch are offered at Home only, and not during a trade; the screen says why when they're off. The menu itself is replaced by the tutorial's bar while the tutorial is on, so the screen can't be reached then.
 
-The portraits are all drawn at one scale, so a hatchling is small beside a grown herzie.
+The portraits are all drawn at one scale, so a hatchling is small beside a grown herzie, and headwear adds height without shrinking the herzie under it. A portrait shows the herzie and what it wears (head, face, body, feet, skin); its spirit and what stands on its ground are left out, and its class gear isn't drawn at rest.
 
 Leaderboards and friends stay per herzie; nothing on those screens changes.
 
