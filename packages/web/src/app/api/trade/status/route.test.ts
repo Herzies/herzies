@@ -67,7 +67,7 @@ async function stateFor(admin: ReturnType<typeof adminWithTrade>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockAuth.mockResolvedValue({ userId: "user-me" });
+  mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
 });
 
 describe("GET /api/trade/status", () => {

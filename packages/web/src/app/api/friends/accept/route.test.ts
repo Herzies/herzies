@@ -36,7 +36,7 @@ describe("POST /api/friends/accept", () => {
   });
 
   it("returns 404 when the request is not addressed to the caller", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         friend_requests: {
@@ -54,7 +54,7 @@ describe("POST /api/friends/accept", () => {
   });
 
   it("accepts a pending request and creates the friendship", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     const admin = createMockAdmin(
       {
         friend_requests: {

@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { authenticateRequest, isAuthError } from "@/lib/auth";
+import { activePlayer, authenticateAccount, isAuthError } from "@/lib/auth";
 import { rowToHerzie } from "@/lib/game-server";
 import { isParseError, parseBody, registerHerzieSchema } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 export async function POST(request: Request) {
-  const auth = await authenticateRequest(request);
+  const auth = await authenticateAccount(request);
   if (isAuthError(auth)) return auth;
 
   const body = await parseBody(request, registerHerzieSchema);
@@ -15,19 +15,15 @@ export async function POST(request: Request) {
 
   const admin = createAdminClient();
 
-  // Check if user already has a herzie
-  const { data: existing } = await admin
-    .from("herzies")
-    .select("id")
-    .eq("user_id", auth.userId)
-    .maybeSingle();
+  // Check if the account already has a herzie
+  const playing = await activePlayer(admin, auth.accountId);
 
-  if (existing) {
+  if (playing) {
     // Already registered — return the existing herzie
     const { data: row } = await admin
       .from("herzies")
       .select("*")
-      .eq("user_id", auth.userId)
+      .eq("user_id", playing)
       .single();
 
     return NextResponse.json({ herzie: rowToHerzie(row!) });
@@ -61,10 +57,21 @@ export async function POST(request: Request) {
     );
   }
 
+  // An account's first herzie is keyed by the login's own id, as every herzie
+  // was before accounts (00180). An account that has had a herzie before gets
+  // a key of its own for the next one, so nothing the old one left behind is
+  // taken for the new one's.
+  const { data: account } = await admin
+    .from("accounts")
+    .select("account_id")
+    .eq("account_id", auth.accountId)
+    .maybeSingle();
+
   const { data: row, error } = await admin
     .from("herzies")
     .insert({
-      user_id: auth.userId,
+      user_id: account ? crypto.randomUUID() : auth.accountId,
+      account_id: auth.accountId,
       name,
       appearance,
       friend_code: friendCode,

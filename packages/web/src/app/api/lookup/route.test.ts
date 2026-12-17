@@ -174,7 +174,7 @@ describe("GET /api/lookup", () => {
   });
 
   it("returns listening data for friends and withholds it from strangers", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     mockAdmin.mockReturnValue(adminWithTwoHerzies() as never);
 
     const res = await GET(getRequest("HERZ-FRIEND,HERZ-STRANGER"));
@@ -198,7 +198,7 @@ describe("GET /api/lookup", () => {
   it("drops a now playing left over from an app that stopped syncing", async () => {
     // The computer slept (or the app quit) mid-song: no stop was ever sent,
     // so the row still names the song, but it hasn't synced in hours.
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     const hoursAgo = new Date(Date.now() - 5 * 60 * 60_000).toISOString();
     mockAdmin.mockReturnValue(
       adminWithTwoHerzies({ friendSyncedAt: hoursAgo }) as never,
@@ -213,7 +213,7 @@ describe("GET /api/lookup", () => {
   });
 
   it("doesn't tell friends a private herzie is listening once it's stopped syncing", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     const hoursAgo = new Date(Date.now() - 5 * 60 * 60_000).toISOString();
     mockAdmin.mockReturnValue(
       adminWithTwoHerzies({
@@ -232,7 +232,7 @@ describe("GET /api/lookup", () => {
     // Stronger than the response check above: a non-friend's user_id must not
     // even reach the listening RPCs, which are service-role and do no
     // visibility check of their own.
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     const admin = adminWithTwoHerzies();
     mockAdmin.mockReturnValue(admin as never);
 
@@ -245,7 +245,7 @@ describe("GET /api/lookup", () => {
   });
 
   it("tells friends only whether a private herzie is listening, not to what", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     const admin = adminWithTwoHerzies({ friendShares: false });
     mockAdmin.mockReturnValue(admin as never);
 
@@ -273,7 +273,7 @@ describe("GET /api/lookup", () => {
   });
 
   it("still shows a private herzie its own listening", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     const admin = singleHerzieAdmin("HERZ-ME", "user-me", false);
     mockAdmin.mockReturnValue(admin as never);
 
@@ -291,7 +291,7 @@ describe("GET /api/lookup", () => {
   });
 
   it("resolves rank per herzie rather than applying one to all", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     mockAdmin.mockReturnValue(adminWithTwoHerzies() as never);
 
     const res = await GET(getRequest("HERZ-FRIEND,HERZ-STRANGER"));
@@ -310,7 +310,7 @@ describe("GET /api/lookup", () => {
   });
 
   it("makes one round trip per RPC regardless of herzie count", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     const admin = adminWithTwoHerzies();
     mockAdmin.mockReturnValue(admin as never);
 
@@ -327,7 +327,7 @@ describe("GET /api/lookup", () => {
   ])("single lookup of %s asks for listening data only when allowed", async (code, userId, expectListening) => {
     // ?code= is a separate branch from ?codes= and ends in .single(), so it
     // needs its own mock shape — a bare row, not an array.
-    mockAuth.mockResolvedValue({ userId: "user-me" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
     const admin = singleHerzieAdmin(code, userId);
     mockAdmin.mockReturnValue(admin as never);
 

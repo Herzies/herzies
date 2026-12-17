@@ -108,7 +108,7 @@ describe("POST /api/trade/offer", () => {
   });
 
   it("returns 400 on invalid body", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(createMockAdmin() as never);
 
     const res = await POST(fakeRequest({ tradeId: "t1" })); // missing offer
@@ -116,7 +116,7 @@ describe("POST /api/trade/offer", () => {
   });
 
   it("returns 400 when an offer names neither units nor items", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(createMockAdmin() as never);
 
     const res = await POST(
@@ -126,7 +126,7 @@ describe("POST /api/trade/offer", () => {
   });
 
   it("returns 404 when trade not found", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({ trades: { data: null } }) as never,
     );
@@ -138,7 +138,7 @@ describe("POST /api/trade/offer", () => {
   });
 
   it("returns 403 when not a participant", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-3" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-3" });
     mockAdmin.mockReturnValue(adminWith({ trade: activeTrade() }) as never);
 
     const res = await POST(
@@ -148,7 +148,7 @@ describe("POST /api/trade/offer", () => {
   });
 
   it("returns 400 when trade is in wrong state", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       adminWith({ trade: activeTrade({ state: "pending" }) }) as never,
     );
@@ -162,7 +162,7 @@ describe("POST /api/trade/offer", () => {
   });
 
   it("returns 400 when offering more currency than available", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       adminWith({ trade: activeTrade(), currency: 50 }) as never,
     );
@@ -177,7 +177,7 @@ describe("POST /api/trade/offer", () => {
 
   describe("offering specific copies", () => {
     it("stores the copies with their levels, plus the same offer counted by item", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-1" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
       const admin = adminWith({
         trade: activeTrade(),
         units: [
@@ -210,7 +210,7 @@ describe("POST /api/trade/offer", () => {
     });
 
     it("refuses a copy the player doesn't own", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-1" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
       mockAdmin.mockReturnValue(
         adminWith({
           trade: activeTrade(),
@@ -228,7 +228,7 @@ describe("POST /api/trade/offer", () => {
 
     // Nothing else stops you giving away the hat you have on.
     it("refuses a copy that is currently worn", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-1" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
       mockAdmin.mockReturnValue(
         adminWith({
           trade: activeTrade(),
@@ -248,7 +248,7 @@ describe("POST /api/trade/offer", () => {
     });
 
     it("counts a copy named twice once", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-1" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
       const admin = adminWith({
         trade: activeTrade(),
         units: [row(CD_1, "cd")],
@@ -271,7 +271,7 @@ describe("POST /api/trade/offer", () => {
   // Clients that predate copies offer "2 cd"; the route picks the copies.
   describe("an offer from a client that only knows item ids", () => {
     it("resolves to the plainest unworn copies first", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-1" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
       const admin = adminWith({
         trade: activeTrade(),
         units: [row(BOOM_PLUS3, "boombox", 3), row(BOOM_PLAIN, "boombox")],
@@ -293,7 +293,7 @@ describe("POST /api/trade/offer", () => {
     });
 
     it("returns 400 when offering more than the player owns", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-1" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
       mockAdmin.mockReturnValue(
         adminWith({
           trade: activeTrade(),
@@ -313,7 +313,7 @@ describe("POST /api/trade/offer", () => {
     });
 
     it("won't satisfy a count by reaching for a worn copy", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-1" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
       mockAdmin.mockReturnValue(
         adminWith({
           trade: activeTrade(),
@@ -336,7 +336,7 @@ describe("POST /api/trade/offer", () => {
 
   describe("locks", () => {
     it("preserves locked state when the offer is unchanged (no-op resend)", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-2" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-2" });
       const stored = {
         units: [{ unitId: CD_1, itemId: "cd", upgradeLevel: 0 }],
         items: { cd: 1 },
@@ -374,7 +374,7 @@ describe("POST /api/trade/offer", () => {
     // Copies are compared by id, not by item: swapping your +0 Box of Boom for
     // your +3 one is a different deal and must reset the other side's accept.
     it("treats swapping one copy for another of the same item as a change", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-2" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-2" });
       const admin = adminWith({
         trade: activeTrade({
           state: "both_locked",
@@ -402,7 +402,7 @@ describe("POST /api/trade/offer", () => {
     });
 
     it("treats an offer stored before copies existed as changed", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-2" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-2" });
       const admin = adminWith({
         trade: activeTrade({
           state: "target_locked",
@@ -425,7 +425,7 @@ describe("POST /api/trade/offer", () => {
     });
 
     it("releases only the changer's lock when the offer changes (both_locked)", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-2" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-2" });
       const admin = adminWith({
         trade: activeTrade({
           state: "both_locked",
@@ -458,7 +458,7 @@ describe("POST /api/trade/offer", () => {
     });
 
     it("preserves the partner's lock when the other side first sends an offer", async () => {
-      mockAuth.mockResolvedValue({ userId: "user-2" });
+      mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-2" });
       const admin = adminWith({
         trade: activeTrade({
           state: "initiator_locked",

@@ -27,7 +27,7 @@ beforeEach(() => {
 
 describe("POST /api/friends/decline", () => {
   it("returns 404 when the request is not addressed to the caller", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         friend_requests: {
@@ -40,7 +40,7 @@ describe("POST /api/friends/decline", () => {
   });
 
   it("declines a pending incoming request", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     const admin = createMockAdmin({
       friend_requests: {
         data: { id: "req-1", to_user_id: "user-1", status: "pending" },

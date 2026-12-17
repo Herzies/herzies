@@ -40,7 +40,7 @@ describe("GET /api/friends/search", () => {
   });
 
   it("returns an empty list for a blank query", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(createMockAdmin() as never);
     const res = await GET(getRequest("   "));
     const body = (await responseJson(res)) as { results: FriendSearchResult[] };
@@ -48,7 +48,7 @@ describe("GET /api/friends/search", () => {
   });
 
   it("annotates matches with the caller's relationship", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     const admin = createMockAdmin();
     const originalFrom = admin.from;
     let herzieCalls = 0;

@@ -27,10 +27,14 @@ import {
   fetchWeekEvents,
 } from "../_shared/shared/game-events.ts";
 import { WILDS_EVENT_TYPE, wildsConfig } from "../_shared/shared/wilds.ts";
+import {
+  activePlayer,
+  authenticateAccount,
+  isAuthError,
+} from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 Deno.serve(async (request) => {
@@ -42,32 +46,17 @@ Deno.serve(async (request) => {
   }
 
   // --- Authenticate the caller's access token ---
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return jsonResponse(
-      { error: "Missing or invalid Authorization header" },
-      401,
-    );
-  }
-  const token = authHeader.slice(7);
-
-  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const {
-    data: { user },
-    error: authError,
-  } = await authClient.auth.getUser(token);
-
-  if (authError || !user) {
-    return jsonResponse({ error: "Invalid or expired token" }, 401);
-  }
+  const auth = await authenticateAccount(request);
+  if (isAuthError(auth)) return auth;
 
   try {
     const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
     const now = new Date();
+    // Null for an account with no herzie: it still sees the events, without
+    // a player's own progress in them.
+    const userId = await activePlayer(admin, auth.accountId);
 
     const { data, error } = await admin
       .from("events")
@@ -94,21 +83,21 @@ Deno.serve(async (request) => {
             e.config as SongHuntConfig,
             now,
             false,
-            user.id,
+            userId,
           );
         } else if (e.type === "boss_fight") {
           config = await buildBossFightConfig(
             admin,
             e.id,
             e.config as BossFightConfig,
-            user.id,
+            userId,
           );
         } else if (e.type === "merchant" || e.type === "treat_trader") {
           config = await buildMerchantConfig(
             admin,
             e.id,
             e.config as MerchantConfig,
-            user.id,
+            userId,
           );
         } else if (e.type === WILDS_EVENT_TYPE) {
           // Made whole, so every client times the ship alike.

@@ -36,9 +36,24 @@ export function getUserClient(accessToken: string): SupabaseClient {
 
 let userCounter = 0;
 
-/** Create a test user in Supabase Auth and return their ID + access token */
+/** The login behind each player id createTestUser has handed out. */
+const accountOfPlayer = new Map<string, string>();
+
+/**
+ * Create a test user in Supabase Auth and return their ids + access token.
+ *
+ * `userId` is the PLAYER id their herzie will have (createTestHerzie), which
+ * is what game tables and RPCs are keyed by. `accountId` is the login. The
+ * two differ on purpose: an account's later herzies have a key of their own
+ * (00180), and code that passes a login's id where a player's belongs then
+ * finds nothing here, instead of passing because the two happened to match.
+ *
+ * A herzie registered through POST /api/herzie is the account's first, and
+ * is keyed by `accountId`.
+ */
 export async function createTestUser(): Promise<{
   userId: string;
+  accountId: string;
   accessToken: string;
 }> {
   userCounter++;
@@ -68,8 +83,12 @@ export async function createTestUser(): Promise<{
     throw new Error(`Failed to sign in test user: ${signInError?.message}`);
   }
 
+  const userId = crypto.randomUUID();
+  accountOfPlayer.set(userId, data.user.id);
+
   return {
-    userId: data.user.id,
+    userId,
+    accountId: data.user.id,
     accessToken: session.session.access_token,
   };
 }
@@ -151,14 +170,19 @@ export async function getUnits(userId: string): Promise<
   return data ?? [];
 }
 
-/** Create a herzie row for a test user */
+/** Create a herzie row for a test user, keyed by their player id. */
 export async function createTestHerzie(
   userId: string,
   overrides: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
   const admin = getAdminClient();
+  const accountId = accountOfPlayer.get(userId);
+  if (!accountId) {
+    throw new Error("createTestHerzie: userId is not from createTestUser");
+  }
   const defaults = {
     user_id: userId,
+    account_id: accountId,
     name: `TestHerzie-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     friend_code: `HERZ-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
     appearance: {
@@ -262,7 +286,7 @@ export async function cleanupTestData() {
     await admin
       .from("herzies")
       .delete()
-      .in("user_id", ids.slice(i, i + 100));
+      .in("account_id", ids.slice(i, i + 100));
   }
 
   // Delete test users from auth

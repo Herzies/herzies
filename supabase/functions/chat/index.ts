@@ -9,6 +9,12 @@
  * `chat_messages` table, so they apply regardless of which server inserts.
  */
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import {
+  accountIsGm,
+  activePlayer,
+  authenticateAccount,
+  isAuthError,
+} from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 
 // Mirrors @herzies/shared (packages/shared/src/chat.ts). The Supabase runtime
@@ -18,7 +24,6 @@ const CHAT_RETENTION_HOURS = 24;
 const CHAT_RETENTION_MS = CHAT_RETENTION_HOURS * 60 * 60 * 1000;
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 /** Last.fm track URLs are allowed in chat (e.g. /current_song). Others stripped. */
@@ -103,7 +108,7 @@ async function handleGet(
   const userIds = [...new Set(messages.map((m) => m.user_id))];
   const { data: herzies } = await admin
     .from("herzies")
-    .select("user_id, name, friend_code, gm")
+    .select("user_id, name, friend_code, accounts(gm)")
     .in("user_id", userIds);
 
   const herzieMap = new Map(
@@ -112,7 +117,7 @@ async function handleGet(
       {
         name: h.name as string,
         friendCode: h.friend_code as string,
-        gm: h.gm === true,
+        gm: accountIsGm(h.accounts),
       },
     ]),
   );
@@ -244,7 +249,7 @@ async function handlePost(
 
   const { data: herzie } = await admin
     .from("herzies")
-    .select("name, friend_code, gm")
+    .select("name, friend_code, accounts(gm)")
     .eq("user_id", userId)
     .single();
 
@@ -253,7 +258,7 @@ async function handlePost(
       msg as ChatRow,
       herzie?.name ?? "Unknown",
       herzie?.friend_code ?? null,
-      herzie?.gm === true,
+      accountIsGm(herzie?.accounts),
     ),
   });
 }
@@ -267,26 +272,8 @@ Deno.serve(async (request) => {
   }
 
   // --- Authenticate the caller's access token ---
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return jsonResponse(
-      { error: "Missing or invalid Authorization header" },
-      401,
-    );
-  }
-  const token = authHeader.slice(7);
-
-  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const {
-    data: { user },
-    error: authError,
-  } = await authClient.auth.getUser(token);
-
-  if (authError || !user) {
-    return jsonResponse({ error: "Invalid or expired token" }, 401);
-  }
+  const auth = await authenticateAccount(request);
+  if (isAuthError(auth)) return auth;
 
   // Service role bypasses RLS, matching the Next.js route's admin client.
   const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
@@ -297,7 +284,10 @@ Deno.serve(async (request) => {
     if (request.method === "GET") {
       return await handleGet(admin, request);
     }
-    return await handlePost(admin, user.id, request);
+    // Reading needs only an account; a message is posted by a herzie.
+    const userId = await activePlayer(admin, auth.accountId);
+    if (!userId) return jsonResponse({ error: "Herzie not found" }, 404);
+    return await handlePost(admin, userId, request);
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Internal server error";
