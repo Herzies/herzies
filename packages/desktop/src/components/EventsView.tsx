@@ -1077,6 +1077,7 @@ function EventsViewImpl({
       return (
         <ScreenView
           closable={screenClosable}
+          ownName
           title="Bulletin board"
           colour="cyan"
           childrenClassName="flex min-h-0 flex-col"
