@@ -26,8 +26,9 @@ import { notify } from "./notices";
  * Crystal in the World for exp and a few finds; pick them up; see what's
  * to wear in the bag.
  *
- * The server says who's in it (`crystal.tutorial`, set at hatching, cleared
- * by the first attune or a skip) and the Crystal's own state says how far:
+ * The server says who's in it (`crystal.tutorial`, set at hatching, and for
+ * herzies hatched before it that were still at level 1; cleared by the
+ * first attune or a skip) and the Crystal's own state says how far:
  * so it picks up where it was after a restart. What's left after the
  * attune (the finds, the bag) is the app's own to see through, kept in
  * localStorage for the same reason. Until the bag's been seen the app is
@@ -43,8 +44,9 @@ import { notify } from "./notices";
  * the tutorial waits for it (`arriving`).
  *
  * The guide's first line is who it is (`intro`): up a line's while, with the
- * app there to be seen, before anything's asked. Not when the tutorial's
- * picked up at the Crystal, well past hellos.
+ * app there to be seen, before anything's asked. At the Crystal too: a
+ * herzie from before the tutorial may come to it with its resonance long
+ * full, and has never met its guide.
  *
  * The guide is back when a class can be chosen (`classDue`), to send the
  * herzie to who teaches them, and gone again once they've talked. Unless a
@@ -569,7 +571,7 @@ function stepNow(): TutorialStep | null {
     if (awaited) return null;
     const step = tutorialStepOf(crystal, music, listened);
     // ...and has said who it is.
-    return !greeted && (step === "play" || step === "listen") ? "intro" : step;
+    return !greeted && step !== null ? "intro" : step;
   }
   if (epilogue) return epilogue.item === null ? "loot" : "bag";
   if (bye)

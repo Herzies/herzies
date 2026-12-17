@@ -5,9 +5,10 @@
 /**
  * The tutorial: a new herzie's first trip round the Crystal's loop, sped up
  * (00178). Play music, watch the resonance fill in seconds, hand it to the
- * Crystal for exp and a few finds. `herzies.tutorial` is set at hatching and
- * cleared by that first attune, or by skipping; the app does the walking
- * through (desktop's lib/tutorial.ts).
+ * Crystal for exp and a few finds. `herzies.tutorial` is set at hatching (and
+ * was, once, for every herzie still at level 1) and cleared by that first
+ * attune, or by skipping; the app does the walking through (desktop's
+ * lib/tutorial.ts).
  */
 
 import { getItem } from "./items.ts";

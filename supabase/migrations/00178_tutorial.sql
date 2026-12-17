@@ -1,10 +1,12 @@
 -- ===========================================================================
 -- 00178 — The tutorial: a new herzie's first trip round the Crystal
 --
--- A herzie hatches with `tutorial` set (the web's POST /herzie); every herzie
--- from before this has it off. While it's set the app walks the player once
--- through the loop (play music, watch the resonance fill, attune at the
--- Crystal), and two things go differently here:
+-- A herzie hatches with `tutorial` set (the web's POST /herzie), and every
+-- herzie still at level 1 when this comes in is given it too (they've yet to
+-- find their way round the loop); the rest have it off. While it's set the
+-- app walks the player once through the loop (play music, watch the
+-- resonance fill, attune at the Crystal), and two things go differently
+-- here:
 --
 --   * tutorial_charge fills the resonance at once, with p_xp waiting in it,
 --     so the first fill-up takes seconds instead of three hours. The app
@@ -26,6 +28,10 @@ SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE public.herzies
   ADD COLUMN IF NOT EXISTS tutorial boolean NOT NULL DEFAULT false;
+
+-- Hatched before the tutorial and still at level 1: taken through it too,
+-- from wherever their resonance stands.
+UPDATE public.herzies SET tutorial = true WHERE level = 1;
 
 -- Fills a tutorial herzie's resonance. Asking again changes nothing (it's
 -- already full, the XP already there); a herzie out of the tutorial gets its

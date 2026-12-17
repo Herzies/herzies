@@ -253,9 +253,11 @@ describe("the tutorial", () => {
     expect(bridge.tutorial).toHaveBeenCalledTimes(2);
   });
 
-  it("picks up at the Crystal after a restart with the resonance already full", () => {
+  it("greets a herzie that comes to it with its resonance already full, then sends it to the Crystal", () => {
     feed({});
     setCrystal(FULL);
+    expect(getTutorial()).toMatchObject({ locked: true, step: "intro" });
+    hello();
     expect(getTutorial()).toMatchObject({ locked: true, step: "attune" });
   });
 
