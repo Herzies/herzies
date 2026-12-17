@@ -38,15 +38,10 @@ import {
   SKIPPER_KEY,
   SKIPPER_SEED,
   SKIPPER_STAGE,
-  TOUCH_GRASS_EQUIPPED,
-  TOUCH_GRASS_KEY,
-  TOUCH_GRASS_SEED,
-  TOUCH_GRASS_STAGE,
   TOWER_GUARD_EQUIPPED,
   TOWER_GUARD_KEY,
   TOWER_GUARD_SEED,
   TOWER_GUARD_STAGE,
-  touchGrassName,
   VISITORS,
 } from "@herzies/shared";
 import type { HerzieLook } from "@herzies/shared/gl";
@@ -153,16 +148,6 @@ export function lookOf(card: EventCard): VisitorLook {
         seed: TOWER_GUARD_SEED,
         stage: TOWER_GUARD_STAGE,
         equipped: TOWER_GUARD_EQUIPPED,
-      };
-    // Green as Grass, white as Snow: whichever it's called.
-    case TOUCH_GRASS_KEY:
-      return {
-        seed: TOUCH_GRASS_SEED,
-        stage: TOUCH_GRASS_STAGE,
-        equipped:
-          TOUCH_GRASS_EQUIPPED[
-            card.title === touchGrassName("snow") ? "snow" : "grass"
-          ],
       };
     case "boss_fight": {
       const seed = `boss:${card.eventId ?? ""}`;

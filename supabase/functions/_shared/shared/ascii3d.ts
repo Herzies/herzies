@@ -292,32 +292,6 @@ export const LIL_PRINCE_RAMP = [
 ] as const;
 
 /**
- * Grass, who stands on a lawn and wants you to touch it. No item grants it:
- * bright blade tips at the crown, deepening to the green down by the roots.
- */
-export const GRASS_RAMP = [
-  "#B5E86A",
-  "#8FD14F",
-  "#6BB83A",
-  "#4E9A2E",
-  "#377A24",
-  "#245A1A",
-] as const;
-
-/**
- * Snow, Grass's winter self. No item grants it: fresh white at the crown,
- * drifting into the cool blue of snow in shadow at its feet.
- */
-export const SNOW_RAMP = [
-  "#FFFFFF",
-  "#F2F6FA",
-  "#E1EAF2",
-  "#CAD8E6",
-  "#B0C4D8",
-  "#93ACC6",
-] as const;
-
-/**
  * Boss ramp — the only ramp that is not built around a CREATURE_PALETTE hue,
  * because a boss is deliberately not a colour a herzie could hatch with.
  *

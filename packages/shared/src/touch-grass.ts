@@ -1,7 +1,7 @@
-// Grass, on a lawn south of the plaza: has been in Town all along, watching
-// herzies hurry past, and has one thing to say to them. In winter, with snow
-// on the ground, it's Snow instead, and says the same of snow. Where it
-// stands is a map spot (TOUCH_GRASS_KEY).
+// Grass: a clump of grass on a lawn south of the plaza (not a herzie), that
+// has watched herzies hurry past all along and has one thing to say to them.
+// In winter, with snow on the ground, it's Snow instead, a heap of snow, and
+// says the same of snow. Where it stands is a map spot (TOUCH_GRASS_KEY).
 
 /** What lies underfoot in Town: what it's named after, and asks you to
  * touch. */
