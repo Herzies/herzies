@@ -2082,6 +2082,7 @@ function App() {
           inTown={townWorld}
           fit
           noStage
+          className="overflow-y-auto"
         >
           <SelectHerzieView
             active={windowShown("herzies")}

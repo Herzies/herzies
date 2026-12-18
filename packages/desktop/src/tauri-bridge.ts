@@ -317,6 +317,18 @@ export const herzies = {
    * device. The app's state brings it. Rejects with what to tell the
    * player (it's on the Wilds). */
   switchHerzie: (id: string) => invoke<void>("switch_herzie", { id }),
+  /** Deletes one of the account's herzies that isn't being played;
+   * `confirmName` is its name as the player typed it. Resolves with the
+   * account's herzies as they are now; rejects with what to tell the
+   * player. */
+  deleteHerzie: (id: string, confirmName: string) =>
+    invoke<HerzieList>("delete_herzie", { id, confirmName }),
+  /** Brings a deleted herzie back into a free slot. Resolves and rejects as
+   * deleteHerzie. */
+  restoreHerzie: (id: string) => invoke<HerzieList>("restore_herzie", { id }),
+  /** Gives up the account for good, every herzie with it, and logs out.
+   * Rejects with what to tell the player. */
+  deleteAccount: () => invoke<void>("delete_account"),
 
   /** `name` labels the activity line; the code is the fallback. */
   friendAdd: (code: string, name?: string) =>

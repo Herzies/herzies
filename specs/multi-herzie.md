@@ -20,7 +20,7 @@ Decisions the user made (2026-12-17):
 - **A benched herzie's streak is frozen, not broken** (see One active herzie).
 - **Local only.** Branch `feat/multi-herzie`, worktree `../herzies-multi-herzie`, Docker Supabase. Production is not touched (see Working locally).
 
-**Status:** phases 1 to 3 are built on `feat/multi-herzie` and run on the local stack only. Phase 1 is the identity split (migrations 00180 and 00181, the web and edge-function resolvers). Phase 2 is the server side of having several herzies (00182: slots, hatching, switching; 00183: what stays once per account). Phase 3 is the desktop app: the Select herzie screen, hatching another herzie, and following a switch. Deleting and restoring (phase 4) and the release (phase 5) are planned.
+**Status:** phases 1 to 3 are built on `feat/multi-herzie` and run on the local stack only. Phase 1 is the identity split (migrations 00180 and 00181, the web and edge-function resolvers). Phase 2 is the server side of having several herzies (00182: slots, hatching, switching; 00183: what stays once per account). Phase 3 is the desktop app: the Select herzie screen, hatching another herzie, and following a switch. Phase 4 is deleting and restoring a herzie, the purge after seven days, and deleting the whole account from Settings (00184). The release (phase 5) is planned.
 
 ## What we build on (found in code)
 - **"Player" is the auth user id everywhere.** `herzies.user_id` is unique (`supabase/migrations/00001_schema.sql:47`) and references `auth.users`. `herzies.id` exists and nothing uses it.
@@ -31,7 +31,7 @@ Decisions the user made (2026-12-17):
 - **Sync identifies the herzie by token only** (`SyncRequest`, `packages/shared/src/types.ts:114`). The billing cap (`last_billed_at`, `last_synced_at`) sits on the herzie row.
 - **The Town trusts a signed ticket** whose `uid` is the user id (`supabase/functions/town-ticket/index.ts:244`). Every room map keys on it (`packages/town-server/src/room.ts:518`); a second socket with the same `uid` replaces the first (`:546`); a renewal with another `uid` is refused (`:661`).
 - **Creation:** `POST /api/herzie` (`packages/web/src/app/api/herzie/route.ts`) returns the existing herzie if there is one. The desktop's `register_herzie` (`packages/desktop/src-tauri/src/lib.rs:196`) refuses when a herzie is loaded. Id, friend code and appearance are made on the client (`hatch.rs:25`).
-- **Deletion today:** `DELETE /api/me` (`api/me/route.ts:55`) deletes by `user_id` with no confirmation. The desktop never calls it. Rows in the 16 `auth.users` tables survive, and a later herzie on the same account inherits them.
+- **Deletion before this work:** `DELETE /api/me` deleted the herzie by `user_id` with no confirmation and kept the login. Nothing in the app called it; the terms page pointed at a CLI command that no longer exists. Rows in the 16 `auth.users` tables survived, and a later herzie on the same account inherited them.
 - **No accounts or profiles table, no soft delete, no name reservation.**
 - **GM is `herzies.gm`** (00133), read in three places: the `chat` edge function (`supabase/functions/chat/index.ts:106`, `:247`), `town-ticket` (`index.ts:84`) and `broadcast_chat_message` (00133:23).
 - **The streak pays an XP bonus** and lives on the herzie row. `processSync` extends it when `streak_last_date` is yesterday and resets it to 1 otherwise (`packages/shared/src/game-server.ts:689-706`).
@@ -110,11 +110,25 @@ Only an account's first herzie gets `tutorial = true`. Later ones get `false`, s
 On the desktop an empty slot opens the existing `HatchForm` with a Cancel button, then the hatch. The desktop tutorial stays off because it follows the server's `tutorial` flag (`lib/tutorial.ts:693`).
 
 ### Delete, restore, purge
-- **Delete** `delete_herzie(p_account, p_player, p_confirm_name)`: refuses the active herzie (so the last herzie can never be deleted, and no running session needs tearing down); refuses unless `p_confirm_name` equals the name exactly; sets `deleted_at`; cancels its market listings, trades and friend requests. The dialog is a `PromptOverlay` with a text input; the red button stays disabled until the text matches.
-- **Restore** `restore_herzie`: within 7 days, if a slot is free. It comes back benched and intact.
-- **Purge**, a daily cron: for herzies deleted more than 7 days ago, move paid goods to the account's active herzie, strip the friend code from other herzies' `friend_codes`, delete the row. The cascade does the rest.
-- **Hidden while deleted:** the `herzies` select policy becomes `deleted_at is null`; service-role readers add the filter (leaderboard route, `herzie_ranks`, `tower_ranked`, the monthly board, `top_song_hunt_winners`, friend search, lookup, add, `loadFriends`).
-- `DELETE /api/me` contradicts these rules. Find its callers, then remove it.
+All of it is migration 00184.
+
+- **Delete** `delete_herzie(p_account, p_herzie, p_confirm_name)`: refuses the selected herzie (`active`: so the last herzie can never be deleted, and no running session needs tearing down); refuses unless `p_confirm_name` equals the name exactly (`wrong-name`); sets `deleted_at`; cancels its trades, friend requests and market listings. The dialog is `TypeToConfirmOverlay`: the red button stays off until the name is typed out.
+- **Restore** `restore_herzie`: within 7 days (`expired` after), if a slot is free (`no-slot`). It comes back as it was, not selected. `herzies_json` lists the restorable herzies under `deleted`, each with its `purgeAt`; they take no slot.
+- **Purge** `purge_deleted_herzies`, a `pg_cron` job at 04:41 UTC: for herzies deleted more than 7 days ago, hand the paid goods to the selected herzie, take the friend code out of other herzies' `friend_codes`, delete the row. The cascade does the rest. `scripts/local.sh purge EMAIL` does it now for one login.
+- **Paid goods** (`move_paid_goods`) go to the selected herzie:
+  - emotes and bank expansions: all of them, as they only come from the store. The heir can end up past the five expansions the store sells;
+  - coins: no more than were bought for the herzie, and no more than it has left;
+  - items: one copy per copy bought, the most upgraded first. The store doesn't record which copy it sold, and a copy traded away is gone. A copy that doesn't fit the heir's bag lands on its ground, as a bought item does, and loses its upgrades;
+  - the orders then name the heir, so the goods move on if it is purged too.
+- **Hidden while deleted:** the `herzies` select policy is `deleted_at is null` (the website's leaderboard); `herzie_ranks` and `tower_ranked` skip deleted herzies; the leaderboard, lookup, friend search, friend add and trade create routes filter on it. The name check does not: the name stays taken. A deleted herzie keeps its place on a boss fight's roster, so deleting is no way to put a second herzie in.
+- **The client's row-delete policy on `herzies` is dropped.** A herzie only goes through these functions.
+
+### Deleting the account
+Settings → Account → Delete account, confirmed by typing `DELETE`. `DELETE /api/me` (body `{confirm: "DELETE"}`) calls `delete_account`, which takes the account's friend codes out of everyone's lists and deletes the account row, and with it every herzie, deleted ones included; then the login is removed (`auth.admin.deleteUser`). It is immediate and final: nothing is kept to restore, and nothing bought is handed on. The app logs out.
+
+Store orders stay as a record of money taken: `store_orders.user_id` is nullable now and set null when its login goes.
+
+A login that deletes its account and signs up again starts a new account, so the three-a-week count starts over. That is no more than a second email address already gives.
 
 ### Once per account
 Callers keep naming the herzie and the database works out its account, so code deployed before the migration keeps working.
@@ -125,15 +139,16 @@ Callers keep naming the herzie and the database works out its account, so code d
 ### The Select herzie screen
 Menu item "Select herzie" (`TabBar.tsx:93`), view `"herzies"`, an `OverlayWindow` beside Settings in `main.tsx`, no shortcut. Three slot cards:
 
-| Slot state | Shows | Actions | Built |
-|---|---|---|---|
-| Selected | portrait, name, level, class, "Selected" | none | yes |
-| Benched | portrait, name, level, class | Select; Delete | Select: yes. Delete: phase 4 |
-| Deleted, within 7 days | name, days left | Restore | phase 4 |
-| Empty, unlocked | "Empty slot" | Hatch a herzie | yes |
-| Locked | "Opens when a herzie reaches level 10" or "Opens when your herzies' levels add up to 20 (n/20)" | none | yes |
+| Slot state | Shows | Actions |
+|---|---|---|
+| Selected | portrait, name, level, class, "Selected" | none |
+| Not selected | portrait, name, level, class | Select; Delete |
+| Empty, unlocked | "Empty slot" | Hatch a herzie |
+| Locked | "Opens when a herzie reaches level 10" or "Opens when your herzies' levels add up to 20 (n/20)" | none |
 
-Select and Hatch are offered at Home only, and not during a trade; the screen says why when they're off. The menu itself is replaced by the tutorial's bar while the tutorial is on, so the screen can't be reached then.
+Under the slots, a Deleted list: each deleted herzie's name, "Gone for good in n days" and Restore. They take no slot; Restore is off, with the reason, while no slot is free.
+
+Select and Hatch are offered at Home only, and not during a trade; the screen says why when they're off. Delete and Restore leave the selected herzie alone, so they work from anywhere. The menu itself is replaced by the tutorial's bar while the tutorial is on, so the screen can't be reached then.
 
 The portraits are all drawn at one scale, so a hatchling is small beside a grown herzie, and headwear adds height without shrinking the herzie under it. A portrait shows the herzie and what it wears (head, face, body, feet, skin); its spirit and what stands on its ground are left out, and its class gear isn't drawn at rest.
 
@@ -177,10 +192,11 @@ Leaderboards and friends stay per herzie; nothing on those screens changes.
 - Not driven end to end in the native app (see Verification).
 
 **Phase 4: delete, restore, purge**
-- Migration: `delete_herzie`, `restore_herzie`, `purge_deleted_herzies`, the select policy, the `deleted_at` filters.
-- Web: `DELETE /api/herzies/[id]` (body `confirmName`), `POST /api/herzies/[id]/restore`, `cron/purge-herzies`; remove `DELETE /api/me`.
-- Desktop: the delete dialog, Restore, `delete_herzie` and `restore_herzie` commands.
-- Paid goods on purge.
+- Migration `00184_multi_herzie_delete.sql`: `delete_herzie`, `restore_herzie`, `herzies_json` with `deleted`, `move_paid_goods`, `purge_deleted_herzies` and its cron job, `delete_account`, the select policy, `herzie_ranks`, `tower_ranked`, the `store_orders` key.
+- Web: `POST /api/herzies/delete` (body `{id, confirmName}`) and `POST /api/herzies/restore` (body `{id}`), named like `/api/herzies/switch` rather than by path id; both answer with the list. `DELETE /api/me` deletes the account. The `deleted_at` filters. The terms page.
+- Shared: `RESTORE_DAYS`, `DeletedHerzie`, `HerzieList.deleted`.
+- Desktop: `delete_herzie`, `restore_herzie` and `delete_account` commands; Delete and the Deleted list on the Select herzie screen; Delete account in Settings; `TypeToConfirmOverlay`.
+- `herzie-deletion.integration.test.ts` covers the server side.
 
 **Phase 5: getting ready for production (separate decision, not part of this branch's local work)**
 - Read-only count of rows in the 13 tables whose `user_id` has no herzie. The repointed keys are `NOT VALID` until those rows are dealt with; deciding what happens to them is the user's call, and the constraints are validated after.
@@ -213,16 +229,17 @@ The Town server needs no deploy.
   - a GM's second herzie is a GM in chat and in the Town ticket;
   - a streak alive at benching survives three benched days and extends on the first day back; a streak already broken at benching stays broken.
 - **What phase 3 was checked with:** the hatch store's unit tests (another herzie is let go only once it's the one drawn; Cancel; no guide), the Rust build with clippy and its tests, and the Select herzie screen driven in a browser with the Tauri bridge mocked (the list, Select, the refusal shown, the locked slots). The native app itself has not been run against the local stack: the steps below are still to do by hand.
-- **Local end to end:** level a herzie to 10 with `scripts/local.sh herzie`, hatch a second from the screen and see that no tutorial starts, switch back and forth with music playing and with the Town open, delete with a wrong then a right name, restore, purge by back-dating `deleted_at`. Repeat the switch with a second app instance logged into the same account, and with the installed beta build pointed at local.
+- **What phase 4 was checked with:** `herzie-deletion.integration.test.ts` against the local database (the wrong name, the selected herzie, another account's; hidden from search, lookup, ranks, trades and the website's reader while the name stays taken; trades, requests and listings called off; restore into a free slot, without one, and too late; the purge before and after seven days, with the friend code gone from friends' lists and the slot kept; each kind of paid goods, and a full bag; account deletion with and without the confirmation), and the delete, restore and account dialogs driven in a browser with the bridge mocked. Not run in the native app either.
+- **Local end to end:** level a herzie to 10 with `scripts/local.sh herzie` (or add one with `scripts/local.sh alt`), hatch a second from the screen and see that no tutorial starts, switch back and forth with music playing and with the Town open, delete with a wrong then a right name, restore, delete again and `scripts/local.sh purge EMAIL`, then delete the account from Settings. Repeat the switch with a second app instance logged into the same account, and with the installed beta build pointed at local.
 
 ## Rabbit holes
 - **Routes that need the account, not the player.** A wrong pick works for every first herzie and fails only for later ones. The test helper change in phase 1 is the guard.
-- **Paid goods on purge.** Emotes and bank expansions are fields on the herzie row and merge easily. Items need to know which unit was bought: check whether `item_units` records a store order; if not, move up to the purchased count of that item. The receiving bag can overflow.
+- **Paid goods on purge.** Built as described under Delete, restore, purge. What it can't know: which copy of an item was the bought one, and whether coins left are bought ones or earned ones.
 - **`listen_log`.** Planned as per herzie (repointed). If the website shows it as the person's history, it should stay per account instead.
 - **Old builds seeing a switch.** A shipped build has no reset routine: its `sync_tick` copies the answering herzie's level, XP, minutes and coins onto the herzie it holds, and keeps that one's name and look. Someone who switches on a new build and still runs an old one elsewhere sees that mix there until they update. Switching needs the new build, so nobody else is affected.
 - **The extra lookup on every request.** If it shows up in `sync` timings, fold it into `sync_context`.
 - **Orphan rows in production.** See phase 5.
-- **The weekly limit and the old delete.** `DELETE /api/me` removes the row outright, so a herzie deleted that way no longer counts towards three a week. The limit only holds fully once phase 4 replaces it with the soft delete.
+- **A payment that lands after its account is gone.** The order is completed and grants nothing, as there is no herzie to grant to. Only reachable by deleting the account in the seconds between paying and Stripe's webhook.
 - **A herzie in the boss room but off the roster.** Only reachable with a Town ticket issued before a switch. The database keeps it off the roster and out of the loot; what the Town server does with it in the room is unchecked.
 - **The app and the new refusals.** `town-ticket`'s `sibling` reason and the hatch and switch refusals are new to the app. Phase 3 shows them.
 
@@ -232,7 +249,7 @@ The Town server needs no deploy.
 - No renaming `user_id`, no re-key to `herzie_id`, no Town protocol change.
 - No bought slots, no fourth slot.
 - No renaming a herzie.
-- No account deletion.
+- No restoring a deleted account.
 
 ## Open questions
 1. Without the tutorial, a second herzie reaches its class through the Lil Prince as herzies did before the tutorial existed. Check that path still works for a fresh level-1 herzie.

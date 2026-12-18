@@ -5,6 +5,7 @@ import {
   isHerzieClass,
   MAX_HERZIES,
   normalizeEquipped,
+  RESTORE_DAYS,
   SECOND_SLOT_LEVEL,
   THIRD_SLOT_LEVELS,
 } from "@herzies/shared";
@@ -12,6 +13,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { cn } from "../lib/utils";
 import { herzies } from "../tauri-bridge";
 import { HerziePortrait } from "./icons/CreaturePortrait";
+import { TypeToConfirmOverlay } from "./TypeToConfirmOverlay";
 
 const SLOT = "flex h-[88px] items-center gap-3 rounded-lg border px-3 text-ui";
 
@@ -80,13 +82,24 @@ function HerzieSlot({
   );
 }
 
+/** How long a deleted herzie has left, in words. */
+function goneIn(purgeAt: string, now: number): string {
+  const days = Math.ceil((new Date(purgeAt).getTime() - now) / 86400_000);
+  return days > 1
+    ? `Gone for good in ${days} days`
+    : "Gone for good within a day";
+}
+
 /**
  * The account's herzies, up to three: the selected one (the one being
- * played), the others to select instead, a free slot to hatch another into,
- * and the slots still to open with what opens them.
+ * played), the others to select instead or delete, a free slot to hatch
+ * another into, the slots still to open with what opens them, and the
+ * deleted herzies that can still be restored.
  *
  * Selecting another herzie is asked of the server (it's the same on every
- * device); the app's state brings it, and the app goes Home to it.
+ * device); the app's state brings it, and the app goes Home to it. Deleting
+ * and restoring leave the selected herzie as it is, so they work from
+ * anywhere.
  */
 export function SelectHerzieView({
   active,
@@ -107,6 +120,8 @@ export function SelectHerzieView({
   const [list, setList] = useState<HerzieList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selecting, setSelecting] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<HerzieSummary | null>(null);
+  const [restoring, setRestoring] = useState<string | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: fetched again for a newly selected herzie, whose id isn't read here
   useEffect(() => {
@@ -139,6 +154,18 @@ export function SelectHerzieView({
     }
   }
 
+  async function restore(id: string) {
+    setRestoring(id);
+    setError(null);
+    try {
+      setList(await herzies.restoreHerzie(id));
+    } catch (e) {
+      setError(typeof e === "string" ? e : "Couldn't restore it. Try again.");
+    } finally {
+      setRestoring(null);
+    }
+  }
+
   if (!list) {
     return (
       <div className="py-6 text-center text-ui text-text-dim">
@@ -148,7 +175,8 @@ export function SelectHerzieView({
   }
 
   const levels = list.herzies.reduce((sum, h) => sum + h.level, 0);
-  const busy = selecting !== null;
+  const busy = selecting !== null || restoring !== null;
+  const slotFree = list.herzies.length < list.slots;
   const empty = Array.from(
     { length: MAX_HERZIES - list.herzies.length },
     (_, i) => list.herzies.length + i,
@@ -161,14 +189,24 @@ export function SelectHerzieView({
           {herzie.active ? (
             <span className="text-[10px] font-bold text-cyan">Selected</span>
           ) : (
-            <button
-              type="button"
-              className="btn px-3 text-green disabled:text-text-dim disabled:opacity-60"
-              disabled={busy || blocked !== null}
-              onClick={() => select(herzie.id)}
-            >
-              {selecting === herzie.id ? "Selecting..." : "Select"}
-            </button>
+            <div className="flex flex-col items-end gap-1.5">
+              <button
+                type="button"
+                className="btn px-3 text-green disabled:text-text-dim disabled:opacity-60"
+                disabled={busy || blocked !== null}
+                onClick={() => select(herzie.id)}
+              >
+                {selecting === herzie.id ? "Selecting..." : "Select"}
+              </button>
+              <button
+                type="button"
+                className="text-[10px] text-text-dim underline hover:text-red disabled:opacity-60"
+                disabled={busy}
+                onClick={() => setDeleting(herzie)}
+              >
+                Delete
+              </button>
+            </div>
           )}
         </HerzieSlot>
       ))}
@@ -207,6 +245,60 @@ export function SelectHerzieView({
             </div>
           </div>
         ),
+      )}
+
+      {list.deleted.length > 0 && (
+        <div className="mt-1 flex flex-col gap-1.5">
+          <div className="text-[10px] text-text-dim">
+            Deleted{!slotFree && ": restoring one needs a free slot"}
+          </div>
+          {list.deleted.map((herzie) => (
+            <div
+              key={herzie.id}
+              className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-ui"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-text-dim">{herzie.name}</div>
+                <div className="truncate text-[10px] text-text-dim">
+                  {goneIn(herzie.purgeAt, Date.now())}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn px-3 disabled:text-text-dim disabled:opacity-60"
+                disabled={busy || !slotFree}
+                onClick={() => restore(herzie.id)}
+              >
+                {restoring === herzie.id ? "Restoring..." : "Restore"}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {deleting && (
+        <TypeToConfirmOverlay
+          title={`Delete ${deleting.name}?`}
+          titleId="delete-herzie-title"
+          expected={deleting.name}
+          ask="Type its name to delete it:"
+          confirmLabel="Delete"
+          busyLabel="Deleting..."
+          onCancel={() => setDeleting(null)}
+          onConfirm={async () => {
+            setList(await herzies.deleteHerzie(deleting.id, deleting.name));
+            setDeleting(null);
+          }}
+        >
+          <div>
+            You can restore it from here for {RESTORE_DAYS} days. After that
+            it's gone for good, with its items, friends and progress.
+          </div>
+          <div>
+            What you bought for it in the store moves to your selected herzie
+            then.
+          </div>
+        </TypeToConfirmOverlay>
       )}
 
       {(error ?? blocked) && (

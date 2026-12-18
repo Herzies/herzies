@@ -623,6 +623,42 @@ pub async fn api_switch_herzie(client: &Client, id: &str) -> Result<Herzie, Stri
     serde_json::from_value(data["herzie"].clone()).map_err(|e| format!("Malformed response: {e}"))
 }
 
+/// Deletes one of the account's herzies that isn't being played; it can be
+/// restored for seven days. `confirm_name` is its name as the player typed
+/// it. Returns the account's herzies as they are now (`HerzieList`); errs
+/// with the server's reason (wrong name, it's the one being played).
+pub async fn api_delete_herzie(
+    client: &Client,
+    id: &str,
+    confirm_name: &str,
+) -> Result<serde_json::Value, String> {
+    api_post_surfacing(
+        client,
+        "/herzies/delete",
+        serde_json::json!({ "id": id, "confirmName": confirm_name }),
+    )
+    .await
+}
+
+/// Brings a deleted herzie back into a free slot. Returns the account's
+/// herzies as they are now; errs with the server's reason (no free slot,
+/// too late).
+pub async fn api_restore_herzie(client: &Client, id: &str) -> Result<serde_json::Value, String> {
+    api_post_surfacing(client, "/herzies/restore", serde_json::json!({ "id": id })).await
+}
+
+/// Gives up the account: every herzie and the login, at once and for good.
+pub async fn api_delete_account(client: &Client) -> Result<(), String> {
+    api_send_surfacing(
+        client,
+        reqwest::Method::DELETE,
+        "/me",
+        serde_json::json!({ "confirm": "DELETE" }),
+    )
+    .await
+    .map(|_| ())
+}
+
 /// POST a friend-request action and parse the JSON body, surfacing the
 /// server's `error` message on failure.
 async fn post_friend_action(
@@ -1041,7 +1077,17 @@ async fn api_post_surfacing(
     path: &str,
     body: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let resp = api_fetch(client, reqwest::Method::POST, path, Some(body))
+    api_send_surfacing(client, reqwest::Method::POST, path, body).await
+}
+
+/// Sends `body` by `method` and surfaces the server's error message.
+async fn api_send_surfacing(
+    client: &Client,
+    method: reqwest::Method,
+    path: &str,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let resp = api_fetch(client, method, path, Some(body))
         .await
         .ok_or_else(|| "Network error".to_string())?;
     let status = resp.status();

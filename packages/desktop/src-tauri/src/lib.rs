@@ -237,6 +237,31 @@ async fn switch_herzie(
     Ok(())
 }
 
+/// Deletes one of the account's herzies that isn't being played, its name
+/// typed out to confirm. Returns the account's herzies as they are now.
+#[tauri::command]
+async fn delete_herzie(id: String, confirm_name: String) -> Result<serde_json::Value, String> {
+    api::api_delete_herzie(&api::http(), &id, &confirm_name).await
+}
+
+/// Brings a deleted herzie back. Returns the account's herzies as they are
+/// now.
+#[tauri::command]
+async fn restore_herzie(id: String) -> Result<serde_json::Value, String> {
+    api::api_restore_herzie(&api::http(), &id).await
+}
+
+/// Gives up the account, for good, and logs out of what's left of it here.
+#[tauri::command]
+async fn delete_account(
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<(), String> {
+    api::api_delete_account(&api::http()).await?;
+    logout(app, state);
+    Ok(())
+}
+
 /// Hatches a herzie. `another`: beside the ones the account has, into a
 /// free slot, instead of as its first.
 #[tauri::command]
@@ -3412,6 +3437,9 @@ pub fn run() {
             register_herzie,
             list_herzies,
             switch_herzie,
+            delete_herzie,
+            restore_herzie,
+            delete_account,
             friend_add,
             friend_remove,
             friend_lookup,
