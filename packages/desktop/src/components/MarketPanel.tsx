@@ -177,6 +177,9 @@ export function MarketPanel({
   /** A stack whose "how many?" is open, before it's bought. */
   const [buying, setBuying] = useState<MarketListing | null>(null);
 
+  /** What the Sell tab's bank is narrowed to. It's searched on the spot: no
+   * board to ask, so no waiting for typing to pause. */
+  const [sellQuery, setSellQuery] = useState("");
   // Sell: the copies picked, how many of them go up, and the price asked for
   // each (the lot's price is that times the count, so it splits evenly and
   // buyers can take a few).
@@ -409,6 +412,12 @@ export function MarketPanel({
   // --- Sell ---------------------------------------------------------------
 
   const copies = listableCopies(units);
+  const sellMatches = sellQuery.trim()
+    ? new Set(matchMarketItems(sellQuery))
+    : null;
+  const shownCopies = sellMatches
+    ? copies.filter((row) => sellMatches.has(row.itemId))
+    : copies;
   const sellDef = selling ? getItem(selling.itemId) : undefined;
   /** The asking price is per copy; the listing's is that for them all. */
   const minEach = marketMinPrice(sellDef?.sellPrice);
@@ -467,6 +476,12 @@ export function MarketPanel({
 
   const sell = (
     <>
+      <input
+        className="input mb-1"
+        placeholder="Search by name, rarity or slot"
+        value={sellQuery}
+        onChange={(e) => setSellQuery(e.target.value)}
+      />
       <div className="pb-1 text-[10px] text-text-dim">
         {stall?.active.length ?? 0}/{MARKET_MAX_LISTINGS} listings · up for{" "}
         {MARKET_LISTING_HOURS}h
@@ -476,8 +491,12 @@ export function MarketPanel({
           <div className="text-ui text-text-dim">
             Nothing in your bank he can take. Worn gear stays with you.
           </div>
+        ) : shownCopies.length === 0 ? (
+          <div className="text-ui text-text-dim">
+            Nothing in your bank matches that.
+          </div>
         ) : (
-          copies.map((row) => (
+          shownCopies.map((row) => (
             <ItemRow
               key={`${row.itemId}:${row.upgradeLevel}`}
               itemId={row.itemId}
