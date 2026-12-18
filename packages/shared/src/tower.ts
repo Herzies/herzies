@@ -253,8 +253,8 @@ export const TOWER_XP_DAILY_CAP = 300;
 /** The chance a kill drops an item: one in eight, so a floor or two of
  * mobs usually turns something up. That's faster than listening (one per ten
  * minutes) on purpose; the daily cap is what keeps it in check. The item is
- * picked as listening picks one (rarity weights and luck), leaning a little
- * rarer the higher the floor (towerLootLean). */
+ * picked as listening picks one (rarity weights, luck and the herzie's
+ * level), leaning a little rarer the higher the floor (towerLootLean). */
 export const TOWER_DROP_CHANCE = 1 / 8;
 /** At most this many tower drops a day (UTC). */
 export const TOWER_DROPS_DAILY_CAP = 30;
@@ -677,8 +677,8 @@ export function towerChestRolls(floor: number): number {
 }
 
 /** Each rarity's drop-weight factor for an item dropped on `floor` (a
- * chest's, with `chest`), on top of listening's weights and luck: what
- * `town-vitals` hands pickWeightedDrop. */
+ * chest's, with `chest`), on top of listening's weights, luck and level:
+ * what `town-vitals` hands pickWeightedDrop. */
 export function towerLootLean(
   floor: number,
   chest = false,

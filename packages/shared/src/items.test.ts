@@ -20,6 +20,8 @@ import {
   DECK_SLOT_GROUPS,
   DECK_TOTAL_SLOTS,
   DICE_TIERS,
+  DROP_LEVEL_FALLOFF,
+  dropLevelFactor,
   EQUIP_SLOT_LABELS,
   EQUIP_SLOTS,
   EQUIPPED_SLOTS,
@@ -49,6 +51,7 @@ import {
   isInBag,
   isInDropWindow,
   isModifierEquipped,
+  itemDropLevel,
   MAX_ITEM_UPGRADE_LEVEL,
   MAX_MODIFIERS,
   MAX_MOVE_SPEED,
@@ -432,6 +435,7 @@ describe("seasonal drop windows", () => {
     expect(bossLootWeights()).toContainEqual({
       itemId: "sailors-starter-pack",
       weight: 225,
+      level: 1,
     });
   });
 
@@ -468,7 +472,7 @@ describe("seasonal drop windows", () => {
     const item = getItem("eivinds-evasive-pair");
     expect(item?.rarity).toBe("mythic");
     expect(item?.equipSlot).toBe("feet");
-    expect(item?.minStage).toBe(2);
+    expect(item?.minStage).toBe(3);
     expect(item && getItemType(item)).toBe("shoes");
     expect(DECK_SLOT_GROUPS.find((g) => g.label === "Feet")?.slots).toEqual([
       "feet",
@@ -544,11 +548,11 @@ describe("pickWeightedDrop", () => {
   });
 
   it("picks the first (heaviest) candidate when rng returns 0", () => {
-    expect(pickWeightedDrop(candidates, 0, () => 0)?.id).toBe("a");
+    expect(pickWeightedDrop(candidates, { rng: () => 0 })?.id).toBe("a");
   });
 
   it("picks the last candidate when rng returns just under 1", () => {
-    expect(pickWeightedDrop(candidates, 0, () => 0.999999)?.id).toBe("d");
+    expect(pickWeightedDrop(candidates, { rng: () => 0.999999 })?.id).toBe("d");
   });
 
   it("skews toward common over legendary across many rolls", () => {
@@ -612,12 +616,79 @@ describe("pickWeightedDrop", () => {
     // weight totals: luck 0 -> 1000 + 25 = 1025, boundary at 1000/1025 ≈ 0.97561
     // luck 10 -> 1000 + 25*1.15 = 1028.75, boundary at 1000/1028.75 ≈ 0.97205
     // 0.974 sits between the two boundaries: common at luck 0, rare at luck 10.
-    expect(pickWeightedDrop(pool, 0, () => 0.974)?.id).toBe("common-thing");
-    expect(pickWeightedDrop(pool, 10, () => 0.974)?.id).toBe("rare-thing");
+    expect(pickWeightedDrop(pool, { rng: () => 0.974 })?.id).toBe(
+      "common-thing",
+    );
+    expect(pickWeightedDrop(pool, { luck: 10, rng: () => 0.974 })?.id).toBe(
+      "rare-thing",
+    );
   });
 
   it("never lets luck touch cd's odds (common rarity has a zero luck bonus)", () => {
     expect(RARITY_LUCK_WEIGHT_BONUS.common).toBe(0);
+  });
+});
+
+/** The items rows 00182 raised to stage 3: every pair of shoes. */
+const SHOES_RAISED_IN_00182 = new Set(
+  [
+    ...(readFileSync(
+      new URL(
+        "../../../supabase/migrations/00182_level_gated_drops.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    )
+      .match(/SET min_stage = 3\s+WHERE id IN \(([^)]*)\)/)?.[1]
+      .matchAll(/'([a-z0-9-]+)'/g) ?? []),
+  ].map(([, id]) => id),
+);
+
+describe("level-gated drops", () => {
+  it("drops an item at the level its card asks of the wearer", () => {
+    expect(itemDropLevel(getItem("pearl-necklace"))).toBe(25);
+    expect(itemDropLevel(getItem("groove-cap"))).toBe(10);
+    expect(itemDropLevel(getItem("cd"))).toBe(1);
+  });
+
+  it("makes every pair of shoes a level-25 item, to wear as to drop", () => {
+    const shoes = ITEMS.filter((i) => i.equipSlot === "feet");
+    for (const item of shoes) {
+      expect(item.minStage, item.id).toBe(3);
+      expect(itemDropLevel(item), item.id).toBe(25);
+    }
+    // The items rows equip_unit checks agree.
+    expect([...SHOES_RAISED_IN_00182].sort()).toEqual(
+      shoes.map((i) => i.id).sort(),
+    );
+  });
+
+  it("all but never drops a level-25 item for a level-1 herzie", () => {
+    expect(dropLevelFactor(25, 1)).toBeLessThan(0.01);
+  });
+
+  it("holds back softly: a few levels short still finds one now and then", () => {
+    expect(dropLevelFactor(25, 20)).toBeGreaterThan(0.25);
+  });
+
+  it("drops an item at full odds from its level on", () => {
+    expect(dropLevelFactor(25, 25)).toBe(1);
+    expect(dropLevelFactor(25, 48)).toBe(1);
+  });
+
+  it("holds the pick to the herzie's level, and nothing back without one", () => {
+    const pool: { id: string; rarity: Rarity }[] = [
+      { id: "cd", rarity: "common" },
+      { id: "pearl-necklace", rarity: "uncommon" },
+    ];
+    // Weights 4000 / 150: the necklace holds the top 150 / 4150 ≈ 3.6% of
+    // the roll at level 25, and 0.24 / 4000.24 ≈ 0.006% at level 1.
+    const rng = () => 0.99;
+    expect(pickWeightedDrop(pool, { level: 25, rng })?.id).toBe(
+      "pearl-necklace",
+    );
+    expect(pickWeightedDrop(pool, { level: 1, rng })?.id).toBe("cd");
+    expect(pickWeightedDrop(pool, { rng })?.id).toBe("pearl-necklace");
   });
 });
 
@@ -1911,19 +1982,26 @@ describe("boss loot", () => {
       new URL(`../../../supabase/migrations/${name}`, import.meta.url),
       "utf8",
     );
-  // settle_boss_fight lives in 00114; the roll was last replaced in 00177.
-  const sql = migration("00114_boss_bonus_loot.sql");
-  const rollSql = migration("00177_eivinds_halo.sql");
+  // settle_boss_fight and the roll were both last replaced in 00182.
+  const sql = migration("00182_level_gated_drops.sql");
+  const rollStart = sql.indexOf("FUNCTION public.boss_loot_roll(");
+  const roll = sql.slice(rollStart, sql.indexOf("$$;", rollStart));
 
-  it("rolls from the same weights as bossLootWeights", () => {
-    const roll = rollSql.slice(
-      rollSql.indexOf("FUNCTION public.boss_loot_roll("),
-      rollSql.indexOf("$$;"),
-    );
-    const rows = [...roll.matchAll(/\('([a-z0-9-]+)', (\d+)\)/g)].map(
-      ([, itemId, weight]) => ({ itemId, weight: Number(weight) }),
+  it("rolls from the same weights and levels as bossLootWeights", () => {
+    const rows = [...roll.matchAll(/\('([a-z0-9-]+)', (\d+), (\d+)\)/g)].map(
+      ([, itemId, weight, level]) => ({
+        itemId,
+        weight: Number(weight),
+        level: Number(level),
+      }),
     );
     expect(rows).toEqual(bossLootWeights());
+  });
+
+  it("falls off below an item's level as a listening drop does", () => {
+    expect(Number(roll.match(/p\.drop_level\), (\d+)\)/)?.[1])).toBe(
+      DROP_LEVEL_FALLOFF,
+    );
   });
 
   it("drops BOSS_BONUS_DROPS of them per herzie", () => {
@@ -2128,7 +2206,11 @@ describe("class sets", () => {
       rarity,
       sellPrice: Number(sell),
       equipSlot: slot,
-      minStage: stage === "NULL" ? undefined : Number(stage),
+      minStage: SHOES_RAISED_IN_00182.has(id)
+        ? 3
+        : stage === "NULL"
+          ? undefined
+          : Number(stage),
       requiredClass: cls,
     }));
     const cloaks = new Set(Object.values(CLOAK_OF));

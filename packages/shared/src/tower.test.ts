@@ -134,8 +134,12 @@ describe("tower loot", () => {
     // floor 1 (1145.6 of 1175), and past it once the rare's weight grows
     // by half (1157.8 of 1187.5).
     const roll = () => 0.975;
-    expect(pickWeightedDrop(pool, 0, roll, towerLootLean(1))?.id).toBe("b");
-    expect(pickWeightedDrop(pool, 0, roll, towerLootLean(60))?.id).toBe("c");
+    expect(
+      pickWeightedDrop(pool, { rng: roll, lean: towerLootLean(1) })?.id,
+    ).toBe("b");
+    expect(
+      pickWeightedDrop(pool, { rng: roll, lean: towerLootLean(60) })?.id,
+    ).toBe("c");
   });
 
   it("leaves a chest every 10th floor, fuller higher up", () => {
