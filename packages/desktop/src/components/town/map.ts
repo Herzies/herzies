@@ -322,6 +322,7 @@ export const SPOT_NAMES: Record<string, string> = {
   skipper: "Blåmann",
   madas: "Madas",
   lil_prince: "The Lil Prince",
+  touch_grass: "Grass",
 };
 
 /** The centre of a cell, in world (x, z). */

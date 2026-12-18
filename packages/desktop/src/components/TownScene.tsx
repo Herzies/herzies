@@ -62,6 +62,9 @@ export type EventCard = {
   /** Wears a "!" for a reason of its own (the Tower Guard owes you), in
    * place of the usual "you haven't talked to them yet". */
   notice?: boolean;
+  /** What the E prompt beside them says, in place of "Talk to <title>"
+   * (Grass: "Touch grass"). */
+  prompt?: string;
 };
 
 export function formatIn(at: string): string {

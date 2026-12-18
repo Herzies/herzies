@@ -1,4 +1,9 @@
-import { LIL_PRINCE_KEY } from "@herzies/shared";
+import {
+  type Ground,
+  LIL_PRINCE_KEY,
+  TOUCH_GRASS_KEY,
+  touchGrassName,
+} from "@herzies/shared";
 import { HerzieModel, turnToward } from "@herzies/shared/gl";
 import { Html } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
@@ -18,7 +23,7 @@ import {
 import { cn } from "../../lib/utils";
 import { lookOf } from "../TownScene";
 import { VISITOR_THEMES } from "../VisitorRowTheme";
-import { ambient } from "./ambient";
+import { ambient, inSeason, swayInWind } from "./ambient";
 import { homeMode } from "./homeMode";
 import { groundY, type TownMap } from "./map";
 import { markMet, RESIDENTS, useMet } from "./met";
@@ -33,6 +38,7 @@ import {
 } from "./roam";
 import { roseGeometry, roseSpot } from "./rose";
 import { NOTICE_RANGE, type TownSpot, townSave } from "./runtime";
+import { TOUCH_GRASS_FIGURES } from "./touchGrassModel";
 
 /** The boss looms: drawn this much bigger than it's built (a stage-3
  * herzie is about its height otherwise). */
@@ -57,6 +63,21 @@ const roseMaterial = new MeshLambertMaterial({
 });
 const ROSE_NOD = 0.06;
 const ROSE_NOD_RATE = 1.3;
+
+/** Grass sways and parts round you as the lawn's tufts do, and takes the
+ * season's tint; Snow is only snowed on. */
+const TOUCH_GRASS_MATERIALS: Record<Ground, MeshLambertMaterial> = {
+  grass: inSeason(
+    swayInWind(
+      new MeshLambertMaterial({ vertexColors: true, flatShading: true }),
+      { amount: 0.25, from: 0, bend: 1 },
+    ),
+    "grass",
+  ),
+  snow: inSeason(
+    new MeshLambertMaterial({ vertexColors: true, flatShading: true }),
+  ),
+};
 
 /** Where each visitor stands now (a roamer moves), by spot key: what its
  * body (VisitorBody) follows. */
@@ -98,10 +119,18 @@ export function Visitor({
   const plaza = Math.atan2(-at.x, -at.z);
   const size = card.type === "boss_fight" ? BOSS_SCALE : 1;
 
+  // Grass (or Snow) isn't a herzie: a clump of grass (a heap of snow)
+  // stands there instead, not turning to look at anyone.
+  const patch: Ground | null =
+    standing && card.type === TOUCH_GRASS_KEY
+      ? card.title === touchGrassName("snow")
+        ? "snow"
+        : "grass"
+      : null;
   // Keyed on who, not on the card object, which is rebuilt every render.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   const herzie = useMemo(() => {
-    if (!standing) return null;
+    if (!standing || card.type === TOUCH_GRASS_KEY) return null;
     const look = lookOf(card);
     const s = new HerzieModel(look, {
       seed: at.x * 7 + at.z * 3,
@@ -114,6 +143,9 @@ export function Visitor({
     return s;
   }, [standing, card.type, card.eventId, ground]);
   useEffect(() => () => herzie?.dispose(), [herzie]);
+  const shown = !!herzie || !!patch;
+  const height =
+    herzie?.height ?? (patch ? TOUCH_GRASS_FIGURES[patch].height : 0);
   useEffect(
     () => () => {
       standingAt.delete(spot.key);
@@ -149,13 +181,13 @@ export function Visitor({
   // The "!" goes with the world on the way Home, as names do.
   const marker = useRef<HTMLButtonElement>(null);
   useFrame(({ clock }, dt) => {
-    if (!herzie) return;
+    if (!shown) return;
     if (rose.current)
       rose.current.rotation.z =
         Math.sin(clock.elapsedTime * ROSE_NOD_RATE) * ROSE_NOD;
     let speed = 0;
     let y = ground;
-    if (roam && roamer && map) {
+    if (herzie && roam && roamer && map) {
       speed = stepRoam(roam, {
         home: at,
         radius: roamer.radius,
@@ -192,8 +224,6 @@ export function Visitor({
     // roamer left alone stays facing however they ended up.
     const walking = roam ? roamHeading(roam) : null;
     const looking = walking === null && Math.hypot(dx, dz) < NOTICE_RANGE;
-    const target =
-      walking ?? (looking ? Math.atan2(dx, dz) : roam ? herzie.heading : plaza);
     // The ring comes as they look at you, and goes as you leave.
     if (ring.current) {
       const shown = MathUtils.damp(
@@ -210,6 +240,9 @@ export function Visitor({
         RING_GROW_FROM + (1 - RING_GROW_FROM) * shown,
       );
     }
+    if (!herzie) return;
+    const target =
+      walking ?? (looking ? Math.atan2(dx, dz) : roam ? herzie.heading : plaza);
     herzie.heading = turnToward(
       herzie.heading,
       target,
@@ -227,7 +260,7 @@ export function Visitor({
   // something for you (card.notice: the Tower Guard owes you a reward).
   const met = useMet(card);
   const fresh =
-    !!herzie &&
+    shown &&
     live &&
     !!open &&
     (card.notice ?? (!met && !RESIDENTS.has(card.type)));
@@ -239,6 +272,15 @@ export function Visitor({
   return (
     <>
       {herzie && <primitive object={herzie.root} />}
+      {patch && (
+        <mesh
+          geometry={TOUCH_GRASS_FIGURES[patch].geometry}
+          material={TOUCH_GRASS_MATERIALS[patch]}
+          position={[at.x, ground, at.z]}
+          castShadow
+          receiveShadow
+        />
+      )}
       {herzie && roseAt && (
         <mesh
           ref={rose}
@@ -248,7 +290,7 @@ export function Visitor({
         />
       )}
       <group ref={follow} position={[at.x, ground, at.z]}>
-        {herzie && !bare && (
+        {shown && !bare && (
           <mesh
             ref={ring}
             rotation-x={-Math.PI / 2}
@@ -264,9 +306,9 @@ export function Visitor({
             />
           </mesh>
         )}
-        {herzie && !bare && (
+        {shown && !bare && (
           <Html
-            position={[0, herzie.height * size + 0.5, 0]}
+            position={[0, height * size + 0.5, 0]}
             center
             // Under the app's own overlays (chat, menus), not drei's default
             // of nearly the top of the stack.
@@ -287,9 +329,9 @@ export function Visitor({
             </div>
           </Html>
         )}
-        {herzie && fresh && !bare && (
+        {fresh && !bare && (
           <Html
-            position={[0, herzie.height * size + 1.4, 0]}
+            position={[0, height * size + 1.4, 0]}
             center
             zIndexRange={[20, 0]}
           >
