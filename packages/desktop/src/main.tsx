@@ -1815,10 +1815,11 @@ function App() {
       {/* The windows over Home or the Town (OverlayWindow). Mounted all
           along, like the screens, so each keeps its state between visits.
           The herzie's own are keyed by it, so they're made anew for
-          another herzie: what each had open or picked was the last one's. */}
+          another herzie: what each had open or picked was the last one's.
+          They're siblings, so each key names its window too. */}
       {herzie && (
         <OverlayWindow
-          key={herzie.id}
+          key={`profile:${herzie.id}`}
           open={overlay === "profile"}
           onClosed={windowClosed("profile")}
           onClose={closeWindow}
@@ -1873,7 +1874,7 @@ function App() {
       {/* The deck and the bag: one window, a tab each (the menu has an item
           for each too). InventoryView portals into it. */}
       {herzie && (
-        <Fragment key={herzie.id}>
+        <Fragment key={`inventory:${herzie.id}`}>
           <OverlayWindow
             open={isInventory(overlay)}
             onClosed={() =>
@@ -1926,7 +1927,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
-          key={herzie.id}
+          key={`stats:${herzie.id}`}
           open={overlay === "stats" || statsBesideOpen}
           onClosed={windowClosed("stats")}
           onClose={statsBesideOpen ? () => setStatsBeside(false) : closeWindow}
@@ -1953,7 +1954,7 @@ function App() {
 
       {herzie?.class && (
         <OverlayWindow
-          key={herzie.id}
+          key={`skills:${herzie.id}`}
           open={overlay === "skills"}
           onClosed={windowClosed("skills")}
           onClose={closeWindow}
@@ -1971,7 +1972,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
-          key={herzie.id}
+          key={`friends:${herzie.id}`}
           open={overlay === "friends"}
           onClosed={windowClosed("friends")}
           onClose={closeWindow}
@@ -2006,7 +2007,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
-          key={herzie.id}
+          key={`quests:${herzie.id}`}
           open={overlay === "quests"}
           onClosed={windowClosed("quests")}
           onClose={closeWindow}
@@ -2021,7 +2022,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
-          key={herzie.id}
+          key={`leaderboard:${herzie.id}`}
           open={overlay === "leaderboard"}
           onClosed={windowClosed("leaderboard")}
           onClose={closeWindow}
@@ -2040,7 +2041,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
-          key={herzie.id}
+          key={`trade:${herzie.id}`}
           open={overlay === "trade"}
           onClosed={windowClosed("trade")}
           onClose={closeWindow}
