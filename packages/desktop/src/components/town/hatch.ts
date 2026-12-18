@@ -30,6 +30,13 @@ import { RIFT, type Rift } from "./vfx/Rifts";
  * steps out of sight while the name's given, and the hole lets go of the
  * new one. They get no guide: their player has had the tutorial.
  *
+ * Selecting another of the account's herzies swaps them through the same
+ * hole (swapOut, from the Select herzie screen): it opens over the one
+ * that's there and draws it up, works until the server has made the swap,
+ * and lets the other one drop out. No name's asked and Home's UI stays up
+ * round it, but nothing opens until it's landed: a swap takes as long as
+ * its hole does.
+ *
  * A module store, like homeMode: the app says who's there and what's asked
  * (main.tsx, HatchForm); the scene draws from it every frame (HatchHole,
  * Player).
@@ -39,6 +46,8 @@ export type HatchPhase =
   | "none"
   /** Nobody yet: a name's being given. */
   | "naming"
+  /** A swap: the hole's open over the herzie that's there, drawing it up. */
+  | "in"
   /** Hatch was pressed: the hole's open, working. */
   | "hole"
   /** It's let go: the herzie drops out, lands, and stands there a moment. */
@@ -49,8 +58,12 @@ export type HatchState = {
   /** The settings' preview: nothing's registered, the player's own herzie
    * hatches again. */
   preview: boolean;
-  /** Another herzie, beside the one the account is playing. */
+  /** Another herzie than the one that was there: hatched beside it, or
+   * swapped in for it. */
   another: boolean;
+  /** Swapped in: one the account has already. No name to give, and Home's
+   * UI stays up. */
+  swap: boolean;
 };
 
 /** Every knob in one place. */
@@ -78,6 +91,11 @@ export const HATCH = {
   lens: 0.5,
   /** Standing there, before Home's own UI comes up round it. */
   standMs: 900,
+  /** A swap: once the hole's open, the herzie under it is drawn up into
+   * its middle in this long... */
+  pullMs: 460,
+  /** ...and it works at least this long before letting the other out. */
+  swapMs: 450,
   /** The herzie's there and nothing's drawing it out (the world's not up,
    * the window's hidden): hatched anyway, after this long. */
   giveUpMs: 4_000,
@@ -101,9 +119,13 @@ export type HatchPose = {
 
 let phase: HatchPhase = "none";
 let preview = false;
-/** Hatching another herzie: the seed of the one that was there, which the
- * hole mustn't let go of. Null: not hatching another. */
+/** Hatching another herzie, or swapping one in: the seed of the one that
+ * was there, which the hole mustn't let go of. Null: neither. */
 let beside: string | null = null;
+let swap = false;
+/** A swap's herzie is on its way up: called once it's in the hole (true),
+ * or the swap's off before that (false). */
+let drawnIn: ((ok: boolean) => void) | null = null;
 /** Who's there: the herzie's seed; null: nobody yet; undefined: not known
  * (nobody's logged in, the app's still loading). */
 let seed: string | null | undefined;
@@ -115,7 +137,7 @@ let rift: Rift | null = null;
 let landedAt: number | null = null;
 let hum: { stop: () => void } | null = null;
 let timers: ReturnType<typeof setTimeout>[] = [];
-let snapshot: HatchState = { phase, preview, another: false };
+let snapshot: HatchState = { phase, preview, another: false, swap };
 const listeners = new Set<() => void>();
 const pose: HatchPose = { scale: 0, wide: 1, tall: 1, fall: 1, shadow: 0 };
 
@@ -124,10 +146,11 @@ function publish(): void {
   if (
     snapshot.phase === phase &&
     snapshot.preview === preview &&
-    snapshot.another === another
+    snapshot.another === another &&
+    snapshot.swap === swap
   )
     return;
-  snapshot = { phase, preview, another };
+  snapshot = { phase, preview, another, swap };
   for (const l of listeners) l();
 }
 
@@ -145,22 +168,27 @@ function quiet(): void {
   hum = null;
 }
 
-function name(asPreview: boolean): void {
-  clearTimers();
-  phase = "naming";
-  preview = asPreview;
-  rift = {
+/** The hole, shut. */
+function hole(): Rift {
+  return {
     key: "hatch",
     at: new THREE.Vector3(),
     tier: HATCH.tier,
     radius: HATCH.radius,
     color: COLOR.clone(),
-    // Shut, until Hatch is pressed.
     openAt: Number.POSITIVE_INFINITY,
     ejectAt: Number.POSITIVE_INFINITY,
     closeAt: Number.POSITIVE_INFINITY,
     vanish: false,
   };
+}
+
+function name(asPreview: boolean): void {
+  clearTimers();
+  phase = "naming";
+  preview = asPreview;
+  // Shut, until Hatch is pressed.
+  rift = hole();
   publish();
 }
 
@@ -170,8 +198,12 @@ function end(): void {
   phase = "none";
   preview = false;
   beside = null;
+  swap = false;
   rift = null;
+  const waiting = drawnIn;
+  drawnIn = null;
   publish();
+  waiting?.(false);
 }
 
 /** The herzie's there, with the hole open: if nothing lets it out (see
@@ -230,6 +262,50 @@ export function cancelHatch(): void {
   if (phase === "naming" && beside !== null) end();
 }
 
+/**
+ * From the Select herzie screen: the herzie that's there is to be swapped
+ * for another of the account's. The hole opens over it and draws it up;
+ * resolves once it's in (true: now ask the server for the other one, which
+ * the hole lets go of when the app's state brings it), or false if there's
+ * no swapping now. failSwap lets the first one back out.
+ */
+export function swapOut(): Promise<boolean> {
+  if (phase !== "none" || typeof seed !== "string")
+    return Promise.resolve(false);
+  const now = performance.now();
+  const inAt = now + RIFT.openMs + HATCH.pullMs;
+  beside = seed;
+  swap = true;
+  rift = hole();
+  rift.openAt = now;
+  rift.ejectAt = inAt + HATCH.swapMs;
+  phase = "in";
+  sfxRiftOpen();
+  hum = sfxRiftWork((rift.ejectAt - now) / 1000, rift.tier);
+  publish();
+  return new Promise((resolve) => {
+    drawnIn = resolve;
+    later(() => {
+      drawnIn = null;
+      phase = "hole";
+      // The other one's there already (swapped on another device, just
+      // now): out even if nothing draws it.
+      if (seed !== beside) giveUpAfter(performance.now());
+      publish();
+      resolve(true);
+    }, inAt);
+  });
+}
+
+/** No other herzie after all (the server won't swap, or is away): the hole
+ * lets the one it took back out. */
+export function failSwap(): void {
+  if (!swap || phase !== "hole" || !rift) return;
+  quiet();
+  rift.ejectAt = performance.now();
+  letGo();
+}
+
 /** Hatch was pressed: the hole opens, and works away. */
 export function pressHatch(): void {
   if (phase !== "naming" || !rift) return;
@@ -275,6 +351,12 @@ export function stepHatch(now: number, drawn: string): void {
     return;
   }
   if (now < rift.ejectAt) return;
+  letGo();
+}
+
+/** The hole lets go, at its `ejectAt`, of the herzie the scene's drawing. */
+function letGo(): void {
+  if (!rift) return;
   clearTimers();
   const at = rift.ejectAt;
   rift.closeAt = at + RIFT.lingerMs;
@@ -282,7 +364,8 @@ export function stepHatch(now: number, drawn: string): void {
   phase = "out";
   sfxRiftEject(rift.tier);
   later(sfxRiftClose, rift.closeAt);
-  later(end, landedAt + HATCH.landMs + HATCH.standMs);
+  // Swapped in, Home's UI is up already: nothing to stand and wait for.
+  later(end, landedAt + HATCH.landMs + (swap ? 0 : HATCH.standMs));
   publish();
 }
 
@@ -290,6 +373,20 @@ export function stepHatch(now: number, drawn: string): void {
  * hatching). The same object each time. */
 export function hatchPose(now: number): HatchPose | null {
   if (phase === "none") return null;
+  if (phase === "in" && rift) {
+    // As it is until the hole's open, then up into its middle: slowly,
+    // then all at once, thinning as it goes.
+    const u = Math.min(
+      1,
+      Math.max(0, (now - rift.openAt - RIFT.openMs) / HATCH.pullMs),
+    );
+    pose.fall = u * u;
+    pose.scale = 1 - 0.95 * pose.fall;
+    pose.shadow = 1 - pose.fall;
+    pose.wide = 1 - 0.3 * u;
+    pose.tall = (1 + 0.35 * u) * (1 - HATCH.lens * pose.fall);
+    return pose;
+  }
   pose.scale = 0;
   pose.wide = pose.tall = pose.fall = 1;
   pose.shadow = 0;

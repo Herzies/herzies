@@ -52,7 +52,7 @@ function HerzieSlot({
       )}
     >
       <div
-        className="flex shrink-0 items-end justify-center"
+        className="flex shrink-0 items-center justify-center"
         style={{ width: PORTRAIT_WIDTH, height: PORTRAIT_HEIGHT }}
       >
         <HerziePortrait
@@ -97,14 +97,17 @@ function goneIn(purgeAt: string, now: number): string {
  * deleted herzies that can still be restored.
  *
  * Selecting another herzie is asked of the server (it's the same on every
- * device); the app's state brings it, and the app goes Home to it. Deleting
- * and restoring leave the selected herzie as it is, so they work from
+ * device) once the one that's there has gone into its hole (`onSwap`); the
+ * app's state brings the other one, and the hole lets it out. Deleting and
+ * restoring leave the selected herzie as it is, so they work from
  * anywhere.
  */
 export function SelectHerzieView({
   active,
   herzieId,
   blocked,
+  swapping,
+  onSwap,
   onHatch,
 }: {
   /** The window is shown: the list is fetched again each time. */
@@ -114,6 +117,11 @@ export function SelectHerzieView({
   /** Why no other herzie can be selected or hatched from here; null: it
    * can. */
   blocked: string | null;
+  /** A swap's under way at Home: no other until its hole has closed. */
+  swapping: boolean;
+  /** Swap the herzie at Home for another: `ask` asks the server for it,
+   * once the one that's there is out of sight. Rejects as `ask` does. */
+  onSwap: (ask: () => Promise<void>) => Promise<void>;
   /** Hatch another herzie into a free slot. */
   onHatch: () => void;
 }) {
@@ -125,9 +133,13 @@ export function SelectHerzieView({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: fetched again for a newly selected herzie, whose id isn't read here
   useEffect(() => {
-    if (!active) return;
+    // Shut, what went wrong last time is forgotten. Not on opening: a swap
+    // that failed opens it again to say so.
+    if (!active) {
+      setError(null);
+      return;
+    }
     let live = true;
-    setError(null);
     herzies.listHerzies().then(
       (next) => {
         if (live) setList(next);
@@ -146,7 +158,7 @@ export function SelectHerzieView({
     setSelecting(id);
     setError(null);
     try {
-      await herzies.switchHerzie(id);
+      await onSwap(() => herzies.switchHerzie(id));
     } catch (e) {
       setError(typeof e === "string" ? e : "Couldn't select it. Try again.");
     } finally {
@@ -175,7 +187,7 @@ export function SelectHerzieView({
   }
 
   const levels = list.herzies.reduce((sum, h) => sum + h.level, 0);
-  const busy = selecting !== null || restoring !== null;
+  const busy = selecting !== null || restoring !== null || swapping;
   const slotFree = list.herzies.length < list.slots;
   const empty = Array.from(
     { length: MAX_HERZIES - list.herzies.length },

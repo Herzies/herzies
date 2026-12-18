@@ -83,10 +83,12 @@ import { setCrystal } from "./components/town/crystalState";
 import { homeDropFeed } from "./components/town/dropSpots";
 import { setOwnedEmotes } from "./components/town/emotes";
 import {
+  failSwap,
   feedHatch,
   getHatch,
   hatchAnother,
   previewHatch,
+  swapOut,
   useHatch,
 } from "./components/town/hatch";
 import {
@@ -370,8 +372,11 @@ function App() {
   // A window over Home has the keys: nobody walks off. Nor in the tutorial,
   // until it's time for the World.
   // Nor while a herzie's hatching there (town/hatch): nobody yet, or one
-  // on its way out of its hole. Home's own UI waits for it too.
-  const hatching = useHatch().phase !== "none";
+  // on its way out of its hole. Home's own UI waits for it too: its stage,
+  // which a herzie swapped in for another does without (the UI stays up).
+  const hatch = useHatch();
+  const hatching = hatch.phase !== "none";
+  const hatchStage = hatching && !hatch.swap;
   useEffect(() => {
     homeMode.setLocked(
       overlay !== null || hatching || (tutorialLocked && !tutorialWorld),
@@ -379,7 +384,7 @@ function App() {
   }, [overlay, hatching, tutorialLocked, tutorialWorld]);
   /** The night it hatches under, a moment longer: it fades as Home's UI
    * comes up. */
-  const hatchSkyShown = useLinger(hatching, HATCH_SKY_FADE_MS);
+  const hatchSkyShown = useLinger(hatchStage, HATCH_SKY_FADE_MS);
   /** Real OS full screen (the menu's toggle, or the OS's own way in and
    * out): the world's screens take the big window's layout, and the
    * window's size is left alone until it's back out. */
@@ -1031,10 +1036,10 @@ function App() {
 
   const switchView = useCallback(
     (v: View, toggle = false): boolean => {
-      // Nothing opens over a hatching: it has Home to itself.
-      if (hatching && v !== "home") return false;
       // Its window again, from its tab or shortcut (`toggle`): close it.
       const closing = toggle && !isBase(v) && v === overlay;
+      // Nothing opens over a hatching: it has Home to itself.
+      if (hatching && v !== "home" && !closing) return false;
       // Leaving an in-progress trade needs confirmation. The trade itself stays
       // open server-side and can be rejoined from Social → Trades.
       if (overlay === "trade" && (v !== "trade" || closing) && tradeActive) {
@@ -1536,10 +1541,10 @@ function App() {
         )}
       >
         {/* The night a herzie hatches under, where Home's sky goes. */}
-        {hatchSkyShown ? <HatchSky fading={!hatching} /> : null}
+        {hatchSkyShown ? <HatchSky fading={!hatchStage} /> : null}
         {/* Home's sky (an equipped scenery item's), under the world: it
             shows as the world fades away round the herzie at Home. */}
-        {homeSkyShown && herzie && !hatching ? (
+        {homeSkyShown && herzie && !hatchStage ? (
           <HomeSky
             userId={herzie.friendCode}
             isPlaying={!!state.nowPlaying}
@@ -1627,7 +1632,7 @@ function App() {
             (base !== "home" ||
               herzieStageTop === null ||
               !standInShown ||
-              hatching) &&
+              hatchStage) &&
               "hidden",
             // The world's herzie has taken over: this one fades out from
             // under it, standing in the same spot.
@@ -1681,7 +1686,7 @@ function App() {
             base === "home" ? "flex" : "hidden",
             homeInWorld && "pointer-events-none",
             // Laid out all the same (Home's stage is measured from it).
-            hatching && "invisible opacity-0",
+            hatchStage && "invisible opacity-0",
           )}
         >
           <HomeView
@@ -1705,7 +1710,7 @@ function App() {
         className={cn(
           "relative -mx-3 transition-opacity duration-500",
           townWorld && "h-0",
-          hatching && "invisible opacity-0",
+          hatchStage && "invisible opacity-0",
         )}
       >
         <div
@@ -1761,7 +1766,7 @@ function App() {
             "pointer-events-none fixed bottom-3 z-65 flex transition-opacity duration-300",
             // The big window: the nav at the bottom right, together.
             bigWindow ? "right-3" : "inset-x-3",
-            (endScreen || hatching) && "opacity-0",
+            (endScreen || hatchStage) && "opacity-0",
           )}
         >
           <div
@@ -1770,7 +1775,7 @@ function App() {
             // between them leaves the Town clickable.
             className={cn(
               "w-full",
-              !endScreen && !hatching && "[&_button]:pointer-events-auto",
+              !endScreen && !hatchStage && "[&_button]:pointer-events-auto",
             )}
           >
             {/* Just hatched: nothing to press until its guide's there. */}
@@ -2102,10 +2107,8 @@ function App() {
           onClosed={windowClosed("herzies")}
           onClose={closeWindow}
           title="Select herzie"
-          narrow={bigWindow}
-          onHome={base === "home"}
+          centered
           inTown={townWorld}
-          fit
           noStage
           className="overflow-y-auto"
         >
@@ -2121,6 +2124,20 @@ function App() {
                   ? "You can't swap herzies out here. Head back to Town first."
                   : null
             }
+            swapping={hatch.swap}
+            onSwap={async (ask) => {
+              // The hole opens at Home, and this window shuts with every
+              // other (a hatching has Home to itself): the swap's seen.
+              if (!(await swapOut())) return;
+              try {
+                await ask();
+              } catch (e) {
+                // The hole gives the herzie back, and the window says why.
+                failSwap();
+                setOverlay("herzies");
+                throw e;
+              }
+            }}
             onHatch={() => {
               if (switchView("home")) hatchAnother();
             }}
@@ -2313,7 +2330,7 @@ function App() {
       )}
 
       {/* Nobody yet: a name to give, and nothing else (town/hatch). */}
-      {hatching && <HatchForm />}
+      {hatchStage && <HatchForm />}
 
       {/* Short messages that matter now (lib/notices.ts). */}
       {popups && <Notices />}

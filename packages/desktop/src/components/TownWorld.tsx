@@ -437,6 +437,7 @@ export function TownWorld({
                   {profile.classLabel && ` · ${profile.classLabel}`}
                 </div>
                 <PlayerBars
+                  herzie={profile.friendCode}
                   level={profile.level}
                   progress={profile.progress}
                   xp={profile.xp}

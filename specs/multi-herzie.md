@@ -152,7 +152,11 @@ Opening the screen from the World goes Home first, since a herzie is swapped in 
 
 Hatching another herzie has Home to itself, as a first hatching does. The herzie that was there is only out of sight, so what's its is held back until it's back or the new one's there: what it or its guide says over its head, any window or panel (nothing opens, and what was open is shut), and what pops up over the app (a trade or a friend asking, an update, what's new, the class choice, a title, a notice).
 
-The portraits are all drawn at one scale, so a hatchling is small beside a grown herzie, and headwear adds height without shrinking the herzie under it. A portrait shows the herzie and what it wears (head, face, body, feet, skin); its spirit and what stands on its ground are left out, and its class gear isn't drawn at rest.
+The window stands in the middle of the app, in the small window and the big one alike.
+
+**The swap.** Select shuts the window and swaps the herzies through the hole a herzie hatches out of (`town/hatch`: `swapOut`, `failSwap`): it opens over the herzie at Home and draws it up, the server is asked for the other one only once the first is out of sight, and the hole lets the other drop out when the app's state has it. Home's UI stays up (no night sky, no name to give), but a swap holds back what a hatching does, so nothing opens until the new herzie has landed: about two seconds, which is the only cooldown on swapping (the server has none). If the server refuses, the hole lets the first herzie back out and the window opens again with the reason. A swap made on another device has no hole: the herzie is simply the other one. The exp bar shows the new herzie's progress as it stands, rather than running up from the last one's.
+
+The portraits are all drawn at one scale, so a hatchling is small beside a grown herzie, and headwear adds height without shrinking the herzie under it; each is centred in its row. A portrait shows the herzie and what it wears (head, face, body, feet, skin); its spirit and what stands on its ground are left out, and its class gear isn't drawn at rest.
 
 Leaderboards and friends stay per herzie; nothing on those screens changes.
 

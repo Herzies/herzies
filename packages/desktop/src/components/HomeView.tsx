@@ -242,6 +242,7 @@ export function HomeView({
         {herzie.class && ` · ${CLASS_DEFS[herzie.class].name}`}
       </div>
       <PlayerBars
+        herzie={herzie.friendCode}
         level={herzie.level}
         progress={levelProgress(herzie)}
         xp={herzie.xp}

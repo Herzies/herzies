@@ -6,7 +6,7 @@
 #   scripts/local.sh up                 functions + web (:3101) + Town (:8797), Ctrl-C stops all
 #   scripts/local.sh desktop            the desktop app against them (quit the installed beta first)
 #   scripts/local.sh desktop-release    the same, as a release build (the production-only window handlers)
-#   scripts/local.sh herzie EMAIL LVL   set a local herzie's level (xp and stage to match)
+#   scripts/local.sh herzie EMAIL LVL [NAME]  set a local herzie's level (xp and stage to match): the selected one, or NAME
 #   scripts/local.sh fresh EMAIL        a local herzie as it hatched, back in the tutorial: nothing
 #                                       owned, earned or learned (then log out and in, in the app)
 #   scripts/local.sh unhatch EMAIL      no herzie at all, to hatch one from the start: the login
@@ -147,7 +147,8 @@ cmd_desktop_release() {
 }
 
 cmd_herzie() {
-  local email="${1:?email}" level="${2:?level}"
+  # The selected herzie, or the one called `name`.
+  local email="${1:?email}" level="${2:?level}" name="${3:-}"
   # Cumulative XP for the level (totalXpForLevel) and its stage
   # (stageForLevel), so the next sync doesn't move it back.
   psql_local <<SQL
@@ -157,7 +158,9 @@ update public.herzies h
                from generate_series(2, $level) i),
        stage = case when $level >= 25 then 3 when $level >= 10 then 2 else 1 end
   from auth.users u
- where u.id = h.account_id and h.active and u.email = '$email'
+ where u.id = h.account_id and u.email = '$email'
+   and h.deleted_at is null
+   and case when '$name' = '' then h.active else h.name = '$name' end
 returning h.name, h.level, h.stage, h.class,
           h.stat_stamina, h.stat_sonic, h.stat_euphony, h.stat_timing;
 SQL
