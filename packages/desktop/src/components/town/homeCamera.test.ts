@@ -1,9 +1,12 @@
 import { VIEW_CAMERA_DISTANCE, VIEW_FRAME_HEIGHT } from "@herzies/shared/gl";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
+import { HATCH } from "./hatch";
 import {
   azimuthWithOnLeft,
   blendPose,
+  type FramedMiddle,
+  frameMiddle,
   type HomePose,
   homeAzimuth,
   homePose,
@@ -84,6 +87,60 @@ describe("homePose", () => {
     const toCamera = p.position.clone().sub(center).setY(0).normalize();
     const forward = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
     expect(toCamera.dot(forward)).toBeGreaterThan(0.9);
+  });
+});
+
+describe("frameMiddle", () => {
+  const frame = { feetY: 451, viewHeight: 304, zoom: 1 };
+  const feet = new THREE.Vector3(0, 0, 0);
+  /** Where a hatching's hole is drawn (px down the canvas), framed on a
+   * middle `height` over the feet. */
+  function holeY(height: number): number {
+    const p = homePose(
+      new THREE.Vector3(0, height, 0),
+      feet,
+      0,
+      frame,
+      1024,
+      728,
+      pose(),
+    );
+    const cam = new THREE.PerspectiveCamera(p.fov, 1024 / 728, 0.1, 400);
+    cam.position.copy(p.position);
+    cam.lookAt(p.target);
+    cam.setViewOffset(1024, 728, 0, p.pan, 1024, 728);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    const hole = new THREE.Vector3(0, HATCH.height, -HATCH.back);
+    return ((1 - hole.project(cam).y) / 2) * 728;
+  }
+  // A grown herzie's middle, and a hatchling's.
+  const GROWN = 1.3;
+  const SMALL = 0.5;
+
+  it("keeps a hole where it is in the picture while the herzie under it is changed for another", () => {
+    // Framed on each herzie's own middle, the hole would be drawn
+    // somewhere else for the one let out than for the one taken in.
+    expect(Math.abs(holeY(GROWN) - holeY(SMALL))).toBeGreaterThan(3);
+    const m: FramedMiddle = { height: null, settling: false };
+    const taken = holeY(frameMiddle(m, GROWN, true, 0.1));
+    // In the hole, the herzie drawn becomes the small one.
+    for (let i = 0; i < 120; i++)
+      expect(holeY(frameMiddle(m, SMALL, true, 0.1))).toBe(taken);
+  });
+
+  it("goes to the new herzie's middle once the hole has closed, and follows a herzie's own at once otherwise", () => {
+    const m: FramedMiddle = { height: null, settling: false };
+    frameMiddle(m, GROWN, true, 0.1);
+    frameMiddle(m, SMALL, true, 0.1);
+    // Closed: on its way, not there in one frame.
+    const first = frameMiddle(m, SMALL, false, 0.1);
+    expect(first).toBeLessThan(GROWN);
+    expect(first).toBeGreaterThan(SMALL);
+    for (let i = 0; i < 120; i++) frameMiddle(m, SMALL, false, 0.1);
+    expect(m).toEqual({ height: SMALL, settling: false });
+    // No hole: a herzie that grows is framed as it is, the same frame.
+    expect(frameMiddle(m, GROWN, false, 0.1)).toBe(GROWN);
   });
 });
 
