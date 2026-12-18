@@ -18,7 +18,7 @@ Decisions the user made (2026-12-17):
 - **GM belongs to the account**, so every herzie of a GM is a GM.
 - **Each herzie has its own leaderboard rows and its own friends.** One person can hold three places; a friend sees a benched herzie as offline.
 - **A benched herzie's streak is frozen, not broken** (see One active herzie).
-- **Local only.** Branch `feat/multi-herzie`, worktree `../herzies-multi-herzie`, Docker Supabase. Production is not touched (see Working locally).
+- **Local only.** Branch `feat/multi-herzie`, worktree `.claude/worktrees/multi-herzie` in the `dev` checkout, Docker Supabase. Production is not touched (see Working locally).
 
 **Status:** phases 1 to 3 are built on `feat/multi-herzie` and run on the local stack only. Phase 1 is the identity split (migrations 00180 and 00181, the web and edge-function resolvers). Phase 2 is the server side of having several herzies (00182: slots, hatching, switching; 00183: what stays once per account). Phase 3 is the desktop app: the Select herzie screen, hatching another herzie, and following a switch. Phase 4 is deleting and restoring a herzie, the purge after seven days, and deleting the whole account from Settings (00184). The release (phase 5) is planned.
 
@@ -203,7 +203,7 @@ Leaderboards and friends stay per herzie; nothing on those screens changes.
 - Deploy order below.
 
 ## Working locally, and keeping production out of it
-- Work only in `/Users/mathias/dev/herzies-multi-herzie`. `pnpm install` there.
+- Work only in `/Users/mathias/dev/herzies/.claude/worktrees/multi-herzie`. `pnpm install` there.
 - `scripts/local.sh up`, then `scripts/local.sh desktop`. Never a bare `tauri dev`: with the env vars missing the app falls back to production URLs (`packages/desktop/src-tauri/src/api.rs:104-130`). The local app keeps its login in `~/.config/herzies-local`.
 - The Docker stack is one per machine, not per worktree: `project_id = "herzies"`, container `supabase_db_herzies`. After `scripts/local.sh reset` here, the local database has this branch's schema; reset again from another worktree before working there.
 - Migrations only through `supabase db reset --local` or `supabase migration up --local`.
