@@ -1982,8 +1982,9 @@ describe("boss loot", () => {
       new URL(`../../../supabase/migrations/${name}`, import.meta.url),
       "utf8",
     );
-  // settle_boss_fight and the roll were both last replaced in 00182.
+  // The roll was last replaced in 00182, settle_boss_fight in 00186.
   const sql = migration("00182_level_gated_drops.sql");
+  const settle = migration("00186_once_per_account.sql");
   const rollStart = sql.indexOf("FUNCTION public.boss_loot_roll(");
   const roll = sql.slice(rollStart, sql.indexOf("$$;", rollStart));
 
@@ -2005,7 +2006,7 @@ describe("boss loot", () => {
   });
 
   it("drops BOSS_BONUS_DROPS of them per herzie", () => {
-    expect(sql).toContain(`generate_series(1, ${BOSS_BONUS_DROPS})`);
+    expect(settle).toContain(`generate_series(1, ${BOSS_BONUS_DROPS})`);
   });
 
   it("leans rarer than a listening drop", () => {

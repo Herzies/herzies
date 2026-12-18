@@ -11,7 +11,7 @@
 alter table public.event_claims
   add column account_id uuid references auth.users(id) on delete cascade;
 
--- A claim left by a herzie deleted before 00180 is keyed by its login.
+-- A claim left by a herzie deleted before 00183 is keyed by its login.
 update public.event_claims c
    set account_id = coalesce(
          (select h.account_id from public.herzies h where h.user_id = c.user_id),
@@ -42,7 +42,7 @@ create trigger event_claims_account
   for each row execute function public.event_claims_account();
 
 -- 2. Hint plays. hint_plays.user_id is the login from here on, as it was
---    before 00180 pointed it at the herzie: three plays of a hint for the
+--    before 00183 pointed it at the herzie: three plays of a hint for the
 --    person, whichever herzie they are playing.
 create temp table hint_plays_by_account on commit drop as
 select p.audio_key,
@@ -138,3 +138,124 @@ revoke execute on function public.boss_participants_one_per_account() from publi
 create trigger boss_participants_one_per_account
   before insert on public.boss_participants
   for each row execute function public.boss_participants_one_per_account();
+
+-- The claim is the "already paid" ledger of a fight, and it is the account's
+-- now: a second herzie of a paid account runs into event_claims_event_account,
+-- which `on conflict (event_id, user_id)` does not cover, and the error would
+-- stop every payout of the run. The roster keeps siblings apart; a fight
+-- with no roster pays whoever contributed, and nothing does there. As 00182,
+-- skipping on either key.
+create or replace function public.settle_boss_fight(p_event_id uuid default null)
+returns int as $$
+declare
+  v_event       record;
+  v_participant record;
+  v_base_item   text;
+  v_roster      boolean;
+  v_paid        int := 0;
+  v_lands       timestamptz := now() + interval '90 seconds';
+  v_pools       jsonb;
+  v_pool        jsonb;
+  v_items       text[];
+  v_chance      numeric;
+  v_level       int;
+begin
+  for v_event in
+    select e.id, e.config
+      from public.events e
+      join public.boss_state bs on bs.event_id = e.id
+     where e.type = 'boss_fight'
+       and bs.killed
+       and not bs.settled
+       and (p_event_id is null or e.id = p_event_id)
+  loop
+    v_base_item := v_event.config ->> 'rewardItemId';
+    v_pools := case
+      when jsonb_typeof(v_event.config -> 'rewardPools') = 'array'
+        then v_event.config -> 'rewardPools'
+      else '[]'::jsonb
+    end;
+    v_roster := exists (
+      select 1 from public.boss_participants bp where bp.event_id = v_event.id
+    );
+
+    for v_participant in
+      select bp.user_id
+        from public.boss_participants bp
+       where v_roster and bp.event_id = v_event.id and bp.status = 'in'
+      union
+      select bd.user_id
+        from public.boss_damage bd
+       where not v_roster
+         and bd.event_id = v_event.id
+         and public.boss_contribution(bd.damage + bd.adds, bd.healing, bd.blocked) > 0
+    loop
+      insert into public.event_claims (event_id, user_id)
+      values (v_event.id, v_participant.user_id)
+      on conflict do nothing;
+
+      -- Conflict means this player, or another herzie of their account, was
+      -- already paid: on an earlier run, or earlier in this one.
+      if not found then
+        continue;
+      end if;
+
+      select h.level into v_level
+        from public.herzies h
+       where h.user_id = v_participant.user_id;
+      if not found then
+        continue;
+      end if;
+
+      if v_base_item is not null then
+        insert into public.pending_drops (user_id, item_id, dropped_at, source_event)
+        values (v_participant.user_id, v_base_item, v_lands, v_event.id);
+      end if;
+
+      for v_pool in select value from jsonb_array_elements(v_pools) loop
+        v_items := array(
+          select x
+            from jsonb_array_elements_text(
+                   case when jsonb_typeof(v_pool -> 'itemIds') = 'array'
+                        then v_pool -> 'itemIds' else '[]'::jsonb end
+                 ) as x
+           where exists (select 1 from public.items i where i.id = x)
+        );
+        continue when cardinality(v_items) = 0;
+
+        if v_pool ->> 'mode' = 'all' then
+          insert into public.pending_drops (user_id, item_id, dropped_at, source_event)
+          select v_participant.user_id, x, v_lands, v_event.id
+            from unnest(v_items) as x;
+        elsif v_pool ->> 'mode' = 'chance' then
+          v_chance := case when jsonb_typeof(v_pool -> 'chance') = 'number'
+                           then (v_pool ->> 'chance')::numeric else 0 end;
+          if random() * 100 < v_chance then
+            insert into public.pending_drops (user_id, item_id, dropped_at, source_event)
+            values (
+              v_participant.user_id,
+              v_items[1 + floor(random() * cardinality(v_items))::int],
+              v_lands,
+              v_event.id
+            );
+          end if;
+        end if;
+      end loop;
+
+      insert into public.pending_drops (user_id, item_id, dropped_at, source_event)
+      select v_participant.user_id, public.boss_loot_roll(v_level), v_lands, v_event.id
+        from generate_series(1, 10);
+
+      v_paid := v_paid + 1;
+    end loop;
+
+    update public.boss_state set settled = true where event_id = v_event.id;
+    update public.events set active = false where id = v_event.id;
+  end loop;
+
+  return v_paid;
+end;
+$$ language plpgsql security definer set search_path = '';
+
+revoke execute on function public.settle_boss_fight(uuid)
+  from public, anon, authenticated;

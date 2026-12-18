@@ -8,7 +8,7 @@ import { createAdminClient } from "./supabase-admin";
  *
  * `userId` is that herzie's PLAYER id: `herzies.user_id`, and what every
  * `p_user` RPC argument and every game table's `user_id` means. It is not
- * the login's id (00180). `accountId` is the login: use it only for what
+ * the login's id (00183). `accountId` is the login: use it only for what
  * belongs to the person (store orders, the Spotify link, Realtime topics).
  */
 export interface AuthedPlayer {

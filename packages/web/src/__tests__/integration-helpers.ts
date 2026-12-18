@@ -52,7 +52,7 @@ const accountOfPlayer = new Map<string, string>();
  * `userId` is the PLAYER id their herzie will have (createTestHerzie), which
  * is what game tables and RPCs are keyed by. `accountId` is the login. The
  * two differ on purpose: an account's later herzies have a key of their own
- * (00180), and code that passes a login's id where a player's belongs then
+ * (00183), and code that passes a login's id where a player's belongs then
  * finds nothing here, instead of passing because the two happened to match.
  *
  * A herzie registered through POST /api/herzie is the account's first, and
@@ -289,7 +289,7 @@ export async function cleanupTestData() {
     .from("trades")
     .delete()
     .neq("id", "00000000-0000-0000-0000-000000000000");
-  // Orders outlive the login they were made under (00184), so they'd stay
+  // Orders outlive the login they were made under (00187), so they'd stay
   // behind the users deleted below, and their fixed session ids would clash
   // with the next run's.
   await admin

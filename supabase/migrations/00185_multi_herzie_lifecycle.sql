@@ -1,6 +1,6 @@
 -- More than one herzie per account (specs/multi-herzie.md, phase 2): the
 -- slots an account has opened, hatching another herzie, and switching which
--- one is played. 00180 gave herzies an account and an `active` flag; this is
+-- one is played. 00183 gave herzies an account and an `active` flag; this is
 -- what moves them.
 --
 -- An account plays one herzie at a time. The others are benched: they earn
@@ -92,7 +92,7 @@ revoke execute on function public.bench_active_herzie(uuid) from public, anon, a
 -- code-taken, in-wilds.
 --
 -- An account's first herzie is keyed by the login's own id and starts in the
--- tutorial, as before accounts (00180, 00178). Any later one gets a key of
+-- tutorial, as before accounts (00183, 00178). Any later one gets a key of
 -- its own and no tutorial: its player has been through it.
 create function public.create_herzie(
   p_account     uuid,

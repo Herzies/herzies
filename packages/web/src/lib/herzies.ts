@@ -3,8 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { rowToHerzie } from "./game-server";
 
-/** Why create_herzie or switch_herzie (00182), delete_herzie or
- * restore_herzie (00184) said no, as the app shows it. "Friend code" is
+/** Why create_herzie or switch_herzie (00185), delete_herzie or
+ * restore_herzie (00187) said no, as the app shows it. "Friend code" is
  * matched by the app, which then tries another code. */
 const REFUSALS: Record<string, { status: number; error: string }> = {
   "no-slot": { status: 409, error: "No free herzie slot" },
@@ -43,7 +43,7 @@ function refused(
 }
 
 /** The account's herzies, the slots it has opened and the deleted herzies
- * it can still restore (00184 herzies_json), for the Select herzie screen. */
+ * it can still restore (00187 herzies_json), for the Select herzie screen. */
 export async function listHerzies(
   admin: SupabaseClient,
   accountId: string,

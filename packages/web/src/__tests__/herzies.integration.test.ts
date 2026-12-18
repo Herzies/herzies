@@ -1,5 +1,5 @@
 /**
- * More than one herzie per account (00182, 00183): slots, hatching another,
+ * More than one herzie per account (00185, 00186): slots, hatching another,
  * switching which one is played, and what stays once per account.
  * Requires `npx supabase start` to be running.
  */
@@ -464,5 +464,59 @@ describe("once per account", () => {
     expect(await sibling(other)).toBe(true);
     expect(await sibling(user.userId)).toBe(false);
     expect(await sibling(friend.userId)).toBe(false);
+  });
+
+  it("pays a boss fight's loot to one herzie per account", async () => {
+    const user = await createTestUser();
+    const friend = await createTestUser();
+    await createTestHerzie(user.userId);
+    await createTestHerzie(friend.userId);
+    const other = await createBenchedHerzie(user.accountId);
+    const { data: event } = await admin()
+      .from("events")
+      .insert({
+        type: "boss_fight",
+        title: "Rosterless Boss",
+        active: true,
+        starts_at: new Date().toISOString(),
+        ends_at: new Date(Date.now() + 3600_000).toISOString(),
+        config: {},
+      })
+      .select("id")
+      .single();
+    await admin()
+      .from("boss_state")
+      .insert({ event_id: event?.id, hp: 0, max_hp: 100, killed: true });
+    // No roster, so the fight pays whoever contributed, and nothing kept
+    // the account's second herzie out of that.
+    await admin()
+      .from("boss_damage")
+      .insert(
+        [user.userId, other, friend.userId].map((user_id) => ({
+          event_id: event?.id,
+          user_id,
+          damage: 10,
+        })),
+      );
+
+    const { data: paid, error } = await admin().rpc("settle_boss_fight", {
+      p_event_id: event?.id,
+    });
+    expect(error).toBeNull();
+    expect(paid).toBe(2);
+
+    const { data: claims } = await admin()
+      .from("event_claims")
+      .select("account_id")
+      .eq("event_id", event?.id);
+    expect(claims?.map((c) => c.account_id).sort()).toEqual(
+      [user.accountId, friend.accountId].sort(),
+    );
+    const { data: drops } = await admin()
+      .from("pending_drops")
+      .select("user_id")
+      .eq("source_event", event?.id)
+      .in("user_id", [user.userId, other]);
+    expect(new Set(drops?.map((d) => d.user_id)).size).toBe(1);
   });
 });

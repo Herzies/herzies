@@ -1244,7 +1244,7 @@ export async function processSync(
 
       // Check if this account already claimed this hunt (it got the
       // item_granted notif instead, on whichever herzie found it; a claim is
-      // once per account, 00183)
+      // once per account, 00186)
       const { data: ownClaim } = await admin
         .from("event_claims")
         .select("id")
@@ -1332,7 +1332,7 @@ export async function processSync(
   //
   // Only while it's still the herzie being played: a sync that was under way
   // when its account switched away must not write over a benched herzie
-  // (which earns nothing and plays nothing, 00182).
+  // (which earns nothing and plays nothing, 00185).
   const { data: syncedRow } = await admin
     .from("herzies")
     .update(updateData)
@@ -1589,7 +1589,7 @@ async function checkSecretTrackEvents(
     const maxClaims = (config.maxClaims as number | undefined) ?? Infinity;
     if ((totalClaims ?? 0) >= maxClaims) continue;
 
-    // Check if this account already claimed (once per account, 00183)
+    // Check if this account already claimed (once per account, 00186)
     const { data: existingClaim } = await admin
       .from("event_claims")
       .select("id")

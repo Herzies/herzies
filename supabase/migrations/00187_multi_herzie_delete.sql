@@ -4,7 +4,7 @@
 -- A deleted herzie is kept for seven days, out of everyone's sight, and can
 -- be restored into a free slot. After that it's purged: what was bought for
 -- it with money moves to the herzie its account is playing, and the row goes,
--- taking everything keyed by it along (the cascades of 00180).
+-- taking everything keyed by it along (the cascades of 00183).
 --
 -- Only a herzie that isn't being played can be deleted, so an account always
 -- keeps one. Giving up the whole account is delete_account.
@@ -82,7 +82,7 @@ $$;
 -- 2. Delete and restore.
 
 -- How long a deleted herzie can be restored, and so how long its name stays
--- taken. The same seven days create_herzie counts new herzies over (00182):
+-- taken. The same seven days create_herzie counts new herzies over (00185):
 -- a herzie is gone for good only once it no longer counts as a new one.
 create function public.herzie_restore_window()
 returns interval
@@ -197,7 +197,7 @@ end;
 $$;
 revoke execute on function public.restore_herzie(uuid, uuid) from public, anon, authenticated;
 
--- As 00182, with the herzies that can still be restored.
+-- As 00185, with the herzies that can still be restored.
 create or replace function public.herzies_json(p_account uuid)
 returns jsonb
 language sql
@@ -256,7 +256,7 @@ $$;
 revoke execute on function public.forget_friend_codes(text[]) from public, anon, authenticated;
 
 -- Hands what was bought with money for one herzie to another of its account,
--- before the first is purged. A purchase is the account's (00180): it
+-- before the first is purged. A purchase is the account's (00183): it
 -- outlives the herzie it was bought for.
 --
 --   - Emotes and bank expansions only ever come from the store: all of them.
@@ -406,7 +406,7 @@ begin
   perform pg_advisory_xact_lock(hashtextextended(p_account::text, 0));
   perform public.forget_friend_codes(array(
     select h.friend_code from public.herzies h where h.account_id = p_account));
-  -- Its herzies go with it (00180), and theirs with them.
+  -- Its herzies go with it (00183), and theirs with them.
   delete from public.accounts where account_id = p_account;
 end;
 $$;

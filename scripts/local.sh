@@ -60,7 +60,7 @@ load_stack() {
 psql_local() { docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -At "$@"; }
 
 # SQL for the player id (herzies.user_id) of the herzie a login is playing.
-# A login's id is not its herzie's key (00180).
+# A login's id is not its herzie's key (00183).
 player_of() {
   echo "(select h.user_id from public.herzies h join auth.users a on a.id = h.account_id where a.email = '$1' and h.active)"
 }
@@ -223,7 +223,7 @@ SQL
 
 # No herzie at all, to hatch one from the start. The login stays, with what's
 # the account's rather than a herzie's (a Spotify link, orders). Everything
-# keyed by the herzie goes with its row (00180); the Spotify plays already
+# keyed by the herzie goes with its row (00183); the Spotify plays already
 # counted, which the login keeps, are cleared here.
 #
 # The account has had a herzie, so the next one it hatches gets a player id
