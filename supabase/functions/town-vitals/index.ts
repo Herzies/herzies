@@ -130,16 +130,16 @@ async function wildsPresence(
 }
 
 /** Items picked as listening picks a drop — the droppable pool (less
- * `exclude`), by rarity, leaning on the herzie's Luck — one per entry of
- * `leans`, each leaning on its rarities by that much more (a Tower drop's
- * floor: towerLootLean). */
+ * `exclude`), by rarity, leaning on the herzie's Luck and held to its
+ * level — one per entry of `leans`, each leaning on its rarities by that
+ * much more (a Tower drop's floor: towerLootLean). */
 async function rollDrops(
   db: SupabaseClient,
   uid: string,
   leans: Record<Rarity, number>[],
   exclude: readonly string[] = [],
 ): Promise<string[]> {
-  const [{ data: pool }, { data: unitRows }] = await Promise.all([
+  const [{ data: pool }, { data: unitRows }, { data: herzie }] = await Promise.all([
     db
       .from("items")
       .select("id, rarity")
@@ -149,7 +149,9 @@ async function rollDrops(
         `(${NON_DROPPABLE_ITEM_IDS.map((id) => `"${id}"`).join(",")})`,
       ),
     db.rpc("item_units_json", { p_user_id: uid }),
+    db.from("herzies").select("level").eq("user_id", uid).maybeSingle(),
   ]);
+  const level = Number(herzie?.level) || 1;
   const droppable = (pool ? filterDroppablePool(pool) : []).filter(
     (i) => !exclude.includes(i.id),
   );
@@ -158,7 +160,7 @@ async function rollDrops(
   );
   const out: string[] = [];
   for (const lean of leans) {
-    const picked = pickWeightedDrop(droppable, luck, Math.random, lean);
+    const picked = pickWeightedDrop(droppable, { luck, level, lean });
     if (picked) out.push(picked.id);
   }
   return out;

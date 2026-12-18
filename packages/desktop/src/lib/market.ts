@@ -56,7 +56,8 @@ const RARITIES = new Set<string>([
   "mythic",
 ] satisfies Rarity[]);
 
-/** The items a search on the Browse tab means, for the board to narrow to.
+/** The items a search on the Browse or Sell tab means, for the board (or the
+ * bank) to narrow to.
  * Every word must fit: a rarity ("rare") picks that rarity; any other word
  * matches the name, the id, or the slot it's worn in ("head", "back").
  * Nothing typed matches nothing. */

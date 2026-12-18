@@ -242,6 +242,16 @@ const EXTRA_ICONS: ArtItem[] = [
     name: "Good ol' George (Town portrait)",
     autoColor: "#f5c518",
   },
+  {
+    id: "visitor-tower",
+    name: "The Tower (bulletin board)",
+    autoColor: "#e4dccd",
+  },
+  {
+    id: "visitor-wilds",
+    name: "The Wilds (bulletin board)",
+    autoColor: "#4f8f45",
+  },
 ].map((extra) => ({
   ...extra,
   description: "",

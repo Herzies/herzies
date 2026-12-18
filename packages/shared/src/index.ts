@@ -45,6 +45,7 @@ export * from "./skipper.js";
 export * from "./stats.js";
 export * from "./thread-physics.js";
 export * from "./titles.js";
+export * from "./touch-grass.js";
 export * from "./tower.js";
 export * from "./tower-guard.js";
 export * from "./town-interpolation.js";

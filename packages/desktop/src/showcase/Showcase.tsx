@@ -7,7 +7,9 @@ import {
   NAKATA_KEY,
   PIP_KEY,
   SKIPPER_KEY,
+  TOUCH_GRASS_KEY,
   TOWER_GUARD_KEY,
+  touchGrassName,
 } from "@herzies/shared";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
@@ -32,6 +34,7 @@ import {
   TownRuntimeContext,
   type TownSpot,
 } from "../components/town/runtime";
+import { dayOfYear, groundOn } from "../components/town/Seasons";
 import { Supersample } from "../components/town/Supersample";
 import "../components/town/shadows";
 import { statueSpots } from "../components/town/Statues";
@@ -168,6 +171,7 @@ const RESIDENTS = [
   MADAS_KEY,
   LIL_PRINCE_KEY,
   TOWER_GUARD_KEY,
+  TOUCH_GRASS_KEY,
 ];
 
 const noop = () => {};
@@ -184,7 +188,11 @@ function residentSpots(map: TownMap): TownSpot[] {
         key: type,
         card: {
           type,
-          title: SPOT_NAMES[type] ?? type,
+          // Grass goes by what's underfoot today: Snow in winter.
+          title:
+            type === TOUCH_GRASS_KEY
+              ? touchGrassName(groundOn(dayOfYear()))
+              : (SPOT_NAMES[type] ?? type),
           description: null,
           status: "live",
           at: null,

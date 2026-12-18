@@ -21,9 +21,13 @@ import { type Portrait, PortraitSvg, portraitOf } from "./CreaturePortrait";
 // visitor with one shows it; one without (every boss, each with its own
 // face) is drawn from their 3D look below. The seeded entries began as a
 // 24x24 snapshot of exactly that drawing, so an untouched one looks the same.
+// The Tower and the Wilds are places, not herzies: they only have the
+// painted one.
 const PAINTED: Record<string, { grid: string[]; palette: string[] }> = {
   song_hunt: rawItemIconGrids["visitor-orphiez"],
   merchant: rawItemIconGrids["visitor-george"],
+  tower: rawItemIconGrids["visitor-tower"],
+  wilds: rawItemIconGrids["visitor-wilds"],
 };
 
 // A portrait is one render of a fixed creature, so it's worked out once per

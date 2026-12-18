@@ -72,6 +72,7 @@ import {
   SH,
   signTownTicket,
   totalXpForLevel,
+  touchGrassName,
   WILDS_DEPART_DEFAULT_S,
   WILDS_LEG_MS,
 } from "@herzies/shared";
@@ -135,7 +136,7 @@ import {
   townLive,
   townSave,
 } from "./components/town/runtime";
-import { dayOfYear } from "./components/town/Seasons";
+import { dayOfYear, groundOn } from "./components/town/Seasons";
 import { CastBar, SkillHud } from "./components/town/SkillHud";
 import TownCanvas from "./components/town/TownCanvas";
 import { setVitals } from "./components/town/vitals";
@@ -298,6 +299,8 @@ const spots: TownSpot[] = [
   ["skipper", "Blåmann"],
   ["madas", "Madas"],
   ["lil_prince", "The Lil Prince"],
+  // Grass, or Snow on a winter's day (the one it opened on: ?day=).
+  ["touch_grass", touchGrassName(groundOn(sandboxSeason()))],
 ]
   // Only those the map has a spot for (the boss lives in its cave now).
   .filter(([type]) => SPOTS[type])

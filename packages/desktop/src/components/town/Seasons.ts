@@ -1,3 +1,4 @@
+import type { Ground } from "@herzies/shared";
 import * as THREE from "three";
 
 /** How the world looks at one time of year. Summer is the Town as it
@@ -205,6 +206,12 @@ export function seasonLook(days: number): SeasonLook {
     smoke: mix(a.smoke, b.smoke, t),
     christmas: christmasOf(d),
   };
+}
+
+/** What lies underfoot on a day: snow once it's more than half settled
+ * (late November to mid March), grass the rest of the year. */
+export function groundOn(days: number): Ground {
+  return seasonLook(days).snow > 0.5 ? "snow" : "grass";
 }
 
 /** Which time of year to show: a fixed day, one read every frame (the
