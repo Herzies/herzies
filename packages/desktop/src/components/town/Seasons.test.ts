@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayOfYear, seasonLook } from "./Seasons";
+import { dayOfYear, groundOn, seasonLook } from "./Seasons";
 
 const on = (month: number, day: number) =>
   dayOfYear(new Date(2026, month - 1, day, 12));
@@ -8,6 +8,15 @@ describe("seasons", () => {
   it("counts the day of the year from the 1st of January", () => {
     expect(on(1, 1)).toBeCloseTo(0.5, 1);
     expect(on(12, 31)).toBeGreaterThan(364);
+  });
+
+  it("has snow underfoot from late November to mid March, grass otherwise", () => {
+    expect(groundOn(on(11, 1))).toBe("grass");
+    expect(groundOn(on(12, 17))).toBe("snow");
+    expect(groundOn(on(1, 20))).toBe("snow");
+    expect(groundOn(on(3, 1))).toBe("snow");
+    expect(groundOn(on(4, 1))).toBe("grass");
+    expect(groundOn(on(7, 15))).toBe("grass");
   });
 
   it("is winter in January and summer in July", () => {

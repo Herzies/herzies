@@ -41,6 +41,7 @@ import {
   VIOLET_RAMP,
 } from "./ascii3d.ts";
 import type { HerzieClass } from "./classes.ts";
+import { levelForStage } from "./leveling.ts";
 import { isLoadoutIndex, type LoadoutIndex } from "./loadouts.ts";
 import {
   levelStats,
@@ -996,7 +997,7 @@ export interface ItemDef {
   protection?: boolean;
   /** The stage a herzie must have reached to wear this. Body items are 3: the
    * neckwear sits where the head meets the body, which a herzie only grows
-   * at stage 3. */
+   * at stage 3. Shoes are 3 too (level 25). */
   minStage?: Stage;
   /** Only a herzie of this class can wear it (equip_unit checks
    * items.required_class). It trades, sells and lists like anything else. */
@@ -1534,11 +1535,16 @@ export const BOSS_LOOT_EXCLUDED_ITEM_IDS = ["cd"];
 
 /** What a boss's random loot is drawn from, and how likely each is: every
  * item that drops from listening (not in NON_DROPPABLE_ITEM_IDS, no
- * seasonal window, not in BOSS_LOOT_EXCLUDED_ITEM_IDS), weighted per BOSS_LOOT_RARITY_BOOST. settle_boss_fight
- * rolls from a copy of this list (boss_loot_roll, last in 00177_eivinds_halo.sql);
- * items.test.ts checks the two agree, so a new droppable item needs adding
- * there too. */
-export function bossLootWeights(): { itemId: string; weight: number }[] {
+ * seasonal window, not in BOSS_LOOT_EXCLUDED_ITEM_IDS), weighted per
+ * BOSS_LOOT_RARITY_BOOST, with its itemDropLevel for the roll to hold it to
+ * the herzie's level by. settle_boss_fight rolls from a copy of this list
+ * (boss_loot_roll, last in 00182_level_gated_drops.sql); items.test.ts
+ * checks the two agree, so a new droppable item needs adding there too. */
+export function bossLootWeights(): {
+  itemId: string;
+  weight: number;
+  level: number;
+}[] {
   const never = new Set<string>([
     ...NON_DROPPABLE_ITEM_IDS,
     ...BOSS_LOOT_EXCLUDED_ITEM_IDS,
@@ -1549,6 +1555,7 @@ export function bossLootWeights(): { itemId: string; weight: number }[] {
       (ITEM_DROP_WEIGHT_OVERRIDES[i.id] ?? RARITY_DROP_WEIGHTS[i.rarity]) *
         BOSS_LOOT_RARITY_BOOST[i.rarity],
     ),
+    level: itemDropLevel(i),
   }));
 }
 
@@ -1578,17 +1585,56 @@ export const RARITY_LUCK_WEIGHT_BONUS: Record<Rarity, number> = {
   mythic: 0.05,
 };
 
-/** Weighted-random pick from a rarity-tagged candidate pool. `luck` (default
- * 0, a herzie's summed luck stat — see getHerzieStats) biases which
- * candidate wins via RARITY_LUCK_WEIGHT_BONUS. `rng` returns a float in
- * [0, 1) — inject Math.random in production, a seeded fn in tests. `lean`
- * multiplies each rarity's weight on top (a Tower drop's: towerLootLean in
- * tower.ts); a rarity it leaves out keeps its own. */
+/** The level a herzie needs for an item to drop at full odds (below it,
+ * dropLevelFactor holds the item back): the level its card asks of the
+ * wearer ("Level 25+", from minStage). */
+export function itemDropLevel(
+  item: Pick<ItemDef, "minStage"> | undefined,
+): number {
+  return levelForStage(item?.minStage ?? 1);
+}
+
+/** How hard an item's drop odds fall off below its level: its weight is
+ * multiplied by (herzie level / item level) to this power. At 2, a level-25
+ * item drops for a level-20 herzie at 64% of its full odds, level 10 at 16%,
+ * level 1 at 0.16%; a level-10 item for a level-5 herzie at 25%, level 1 at
+ * 1%. What's held back goes to everything else in proportion, mostly CDs.
+ * boss_loot_roll (00182) has its own copy; items.test.ts checks they agree. */
+export const DROP_LEVEL_FALLOFF = 2;
+
+/** The factor on the drop weight of an item at `itemLevel` (itemDropLevel)
+ * for a herzie at `herzieLevel`: 1 once the herzie has reached it, less the
+ * further below it the herzie is (DROP_LEVEL_FALLOFF). */
+export function dropLevelFactor(
+  itemLevel: number,
+  herzieLevel: number,
+): number {
+  return herzieLevel >= itemLevel
+    ? 1
+    : (Math.max(1, herzieLevel) / itemLevel) ** DROP_LEVEL_FALLOFF;
+}
+
+/** Weighted-random pick from a rarity-tagged candidate pool.
+ * - `luck` (default 0, a herzie's summed luck stat — see getHerzieStats)
+ *   biases which candidate wins via RARITY_LUCK_WEIGHT_BONUS.
+ * - `level`, the herzie's, holds back items above it (itemDropLevel,
+ *   dropLevelFactor). Left out (the dev spawn), nothing is held back.
+ * - `lean` multiplies each rarity's weight on top (a Tower drop's:
+ *   towerLootLean in tower.ts); a rarity it leaves out keeps its own.
+ * - `rng` returns a float in [0, 1): Math.random unless a test seeds it. */
 export function pickWeightedDrop<T extends { id: string; rarity: Rarity }>(
   candidates: T[],
-  luck = 0,
-  rng: () => number = Math.random,
-  lean: Partial<Record<Rarity, number>> = {},
+  {
+    luck = 0,
+    level,
+    lean = {},
+    rng = Math.random,
+  }: {
+    luck?: number;
+    level?: number;
+    lean?: Partial<Record<Rarity, number>>;
+    rng?: () => number;
+  } = {},
 ): T | undefined {
   if (candidates.length === 0) return undefined;
   const weights = candidates.map((c) => {
@@ -1597,7 +1643,10 @@ export function pickWeightedDrop<T extends { id: string; rarity: Rarity }>(
     return (
       base *
       (1 + luck * RARITY_LUCK_WEIGHT_BONUS[c.rarity]) *
-      (lean[c.rarity] ?? 1)
+      (lean[c.rarity] ?? 1) *
+      (level === undefined
+        ? 1
+        : dropLevelFactor(itemDropLevel(getItem(c.id)), level))
     );
   });
   const total = weights.reduce((a, b) => a + b, 0);
@@ -5451,6 +5500,7 @@ export const ITEMS: ItemDef[] = [
     },
     equipable: true,
     equipSlot: "feet",
+    minStage: 3,
     sellPrice: 250,
     stats: { luck: 10 },
   },
@@ -5505,7 +5555,7 @@ export const ITEMS: ItemDef[] = [
     },
     equipable: true,
     equipSlot: "feet",
-    minStage: 2,
+    minStage: 3,
     sellPrice: 1500,
     stats: { moveSpeed: 20 },
   },
@@ -5555,6 +5605,7 @@ export const ITEMS: ItemDef[] = [
     },
     equipable: true,
     equipSlot: "feet",
+    minStage: 3,
     sellPrice: 250,
     stats: { luck: 10 },
   },
@@ -5657,7 +5708,7 @@ export const ITEMS: ItemDef[] = [
     },
     equipable: true,
     equipSlot: "feet",
-    minStage: 2,
+    minStage: 3,
     requiredClass: "bard",
     sellPrice: 500,
     stats: { euphony: 8, moveSpeed: 4 },
@@ -5702,7 +5753,7 @@ export const ITEMS: ItemDef[] = [
     },
     equipable: true,
     equipSlot: "feet",
-    minStage: 2,
+    minStage: 3,
     requiredClass: "record_slinger",
     sellPrice: 500,
     stats: { critChance: 3, critDamage: 10 },
@@ -5747,7 +5798,7 @@ export const ITEMS: ItemDef[] = [
     },
     equipable: true,
     equipSlot: "feet",
-    minStage: 2,
+    minStage: 3,
     requiredClass: "percussionist",
     sellPrice: 500,
     stats: { def: 6, stamina: 4 },
@@ -5837,6 +5888,7 @@ export const ITEMS: ItemDef[] = [
     },
     equipable: true,
     equipSlot: "feet",
+    minStage: 3,
     sellPrice: 250,
     stats: { luck: 10 },
   },

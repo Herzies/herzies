@@ -1063,7 +1063,10 @@ export async function processSync(
       ) {
         pickedIds.push(rollBit(Math.random()));
       } else {
-        const picked = pickWeightedDrop(droppable, herzieStats.luck);
+        const picked = pickWeightedDrop(droppable, {
+          luck: herzieStats.luck,
+          level: herzie.level,
+        });
         if (picked) pickedIds.push(picked.id);
       }
       // Seasonal extras (the Halloween Treat) roll on their own, on top —
@@ -1797,7 +1800,9 @@ export async function attuneCrystal(
   } else if (droppable.length > 0) {
     for (let i = 0; i < rollsAvailable; i++) {
       const ids: string[] = [];
-      const main = pickWeightedDrop(droppable, luck);
+      // Held to the level now, not while listening: a level only grows, so
+      // keeping drops in the Crystal for longer only waits for them.
+      const main = pickWeightedDrop(droppable, { luck, level: herzie.level });
       if (main) ids.push(main.id);
       ids.push(...rollSeasonalBonusDrops(now));
       if (picked.length + ids.length > groundRoom) {

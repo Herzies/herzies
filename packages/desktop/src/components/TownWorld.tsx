@@ -577,7 +577,8 @@ export function TownWorld({
             promptAt,
           )}
         >
-          Talk to {near.card.title} <span className="text-text-dim">[E]</span>
+          {near.card.prompt ?? `Talk to ${near.card.title}`}{" "}
+          <span className="text-text-dim">[E]</span>
         </button>
       ) : portalTo ? (
         <button

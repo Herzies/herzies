@@ -34,9 +34,12 @@ import {
   SKIPPER_KEY,
   SKIPPER_NAME,
   type StatPoints,
+  TOUCH_GRASS_KEY,
   TOWER_GUARD_KEY,
   TOWER_GUARD_NAME,
   TREAT_TRADER_NAME,
+  touchGrassName,
+  touchGrassPrompt,
   VISITORS,
   visitorName,
   withStatPoints,
@@ -80,6 +83,7 @@ import { OrphiezStage } from "./OrphiezStage";
 import { PIP, QuestGiverPanel } from "./QuestGiverPanel";
 import { SkipperPanel } from "./SkipperPanel";
 import { TabButton } from "./TabButton";
+import { TouchGrassPanel, useGround } from "./TouchGrassPanel";
 import { TowerGuardPanel } from "./TowerGuardPanel";
 import type { EventCard } from "./TownScene";
 import { TownWorld } from "./TownWorld";
@@ -322,6 +326,7 @@ const TALK_ONLY = new Set<string>([
   SKIPPER_KEY,
   LIL_PRINCE_KEY,
   HUNT_CRYSTAL_KEY,
+  TOUCH_GRASS_KEY,
 ]);
 
 /** List order of the visitors that always get a card in Town. */
@@ -737,6 +742,9 @@ function EventsViewImpl({
   const tutorial = useTutorial();
   const bobokuNotice = tutorial.step === "instrument" && !tutorial.shopping;
 
+  // Grass, or Snow while there's snow on the ground.
+  const ground = useGround();
+
   // Plutus's board: your listings, and what's waiting there (his "!").
   // Fetched with the Town, every few minutes while it's up, and whenever his
   // panel opens or closes.
@@ -1021,6 +1029,20 @@ function EventsViewImpl({
       detail: "Has heard every instrument",
       notice: needsClassChoice(herzie),
     });
+    // And Grass, on its lawn, named for what's underfoot: Snow in winter.
+    // Each is its own arrival (eventId), so Snow wears the newcomer's "!"
+    // the first winter, and the model is redrawn when the snow comes.
+    cards.push({
+      type: TOUCH_GRASS_KEY,
+      title: touchGrassName(ground),
+      description: null,
+      status: "live",
+      at: null,
+      openKey: TOUCH_GRASS_KEY,
+      eventId: ground,
+      detail: "Thinks you should go outside",
+      prompt: touchGrassPrompt(ground),
+    });
     // Nearest in time first: what's on now, then what starts soonest, then
     // types with nothing on the calendar.
     const when = (c: EventCard) =>
@@ -1077,6 +1099,7 @@ function EventsViewImpl({
       return (
         <ScreenView
           closable={screenClosable}
+          ownName
           title="Bulletin board"
           colour="cyan"
           childrenClassName="flex min-h-0 flex-col"
@@ -1194,6 +1217,21 @@ function EventsViewImpl({
           backButton={back}
         >
           <NakataPanel equipped={equipped} paused={!active || !visible} />
+        </ScreenView>
+      );
+    }
+
+    if (selected === TOUCH_GRASS_KEY) {
+      return (
+        <ScreenView
+          closable={screenClosable}
+          ownName
+          title={touchGrassName(ground)}
+          colour="cyan"
+          childrenClassName="flex min-h-0 flex-col"
+          backButton={back}
+        >
+          <TouchGrassPanel ground={ground} paused={!active || !visible} />
         </ScreenView>
       );
     }
