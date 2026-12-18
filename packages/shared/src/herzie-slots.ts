@@ -19,6 +19,10 @@ export const THIRD_SLOT_LEVELS = 20;
 /** New herzies an account may hatch in any seven days, its first included. */
 export const HERZIES_PER_WEEK = 3;
 
+/** Days a deleted herzie can be restored, before it's gone for good (00184:
+ * herzie_restore_window). */
+export const RESTORE_DAYS = 7;
+
 /** Slots the given herzies' levels open, before any already opened. */
 export function unlockedSlots(levels: readonly number[]): number {
   let slots = 1;
@@ -44,8 +48,17 @@ export interface HerzieSummary {
   active: boolean;
 }
 
-/** An account's herzies, oldest first, and how many slots it has opened. */
+/** A deleted herzie that can still be restored. */
+export interface DeletedHerzie extends HerzieSummary {
+  /** When it's gone for good (ISO): seven days after it was deleted. */
+  purgeAt: string;
+}
+
+/** An account's herzies, oldest first, how many slots it has opened, and
+ * the deleted ones it can still get back, first deleted first. Those take
+ * no slot until they're restored. */
 export interface HerzieList {
   slots: number;
   herzies: HerzieSummary[];
+  deleted: DeletedHerzie[];
 }

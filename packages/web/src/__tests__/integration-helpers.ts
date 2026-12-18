@@ -289,9 +289,9 @@ export async function cleanupTestData() {
     .from("trades")
     .delete()
     .neq("id", "00000000-0000-0000-0000-000000000000");
-  // Orders reference auth.users with no ON DELETE CASCADE, so a player who has
-  // one can't be deleted below — the delete fails quietly and the user (and
-  // their fixed-session-id orders) leak into the next run.
+  // Orders outlive the login they were made under (00184), so they'd stay
+  // behind the users deleted below, and their fixed session ids would clash
+  // with the next run's.
   await admin
     .from("store_orders")
     .delete()

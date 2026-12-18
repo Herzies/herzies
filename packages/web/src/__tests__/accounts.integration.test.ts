@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST as registerHerzie } from "@/app/api/herzie/route";
-import { DELETE as deleteMe, GET as getMe } from "@/app/api/me/route";
+import { GET as getMe } from "@/app/api/me/route";
 import { POST as syncRoute } from "@/app/api/sync/route";
 import {
   authenticatedRequest,
@@ -62,10 +62,14 @@ describe("a login and its herzie", () => {
     });
     expect(logError).toBeNull();
 
-    expect(
-      (await deleteMe(authenticatedRequest("/me", accessToken, {}, "DELETE")))
-        .status,
-    ).toBe(200);
+    // The herzie goes and the login stays, as herzies deleted before the app
+    // kept one per account did. (Giving up an account takes the login too,
+    // and the purge only takes a herzie that isn't the last.)
+    const { error: gone } = await admin
+      .from("herzies")
+      .delete()
+      .eq("user_id", accountId);
+    expect(gone).toBeNull();
 
     // No herzie: the answer the app takes as "hatch one", not a stranger's.
     const none = await getMe(

@@ -23,6 +23,19 @@ export const registerHerzieSchema = z.object({
 /** Which herzie to play: its `Herzie.id`. */
 export const switchHerzieSchema = z.object({ id: z.guid() });
 
+/** Which herzie to delete, and its name as the player typed it. */
+export const deleteHerzieSchema = z.object({
+  id: z.guid(),
+  confirmName: z.string(),
+});
+
+/** Which deleted herzie to bring back. */
+export const restoreHerzieSchema = z.object({ id: z.guid() });
+
+/** Giving up the account has to be asked for by name: a bare DELETE, sent by
+ * mistake, does nothing. */
+export const deleteAccountSchema = z.object({ confirm: z.literal("DELETE") });
+
 export const updateMeSchema = z.object({
   shareListening: z.boolean(),
 });

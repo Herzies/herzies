@@ -60,15 +60,19 @@ export default function TermsPage() {
         <p className="text-xs text-text-dim">// the nuclear option</p>
         <div className="bg-bg-panel border border-border rounded-2xl p-4 flex flex-col gap-3 mt-3">
           <p className="text-[13px]">
-            You can permanently delete your herzie and all associated data from
-            our servers. This removes your account, herzie stats, listening
-            history, friend connections, and leaderboard entry. This action is
-            irreversible.
+            You can permanently delete your account and all associated data from
+            our servers. This removes your login, every herzie on the account
+            with its stats, listening history, friend connections and
+            leaderboard entries. This action is irreversible. A record of any
+            purchase is kept, no longer tied to you.
           </p>
           <p className="text-[13px]">
-            To delete your herzie, log in through the CLI and run{" "}
-            <code className="text-xs text-text-dim">herzies kill</code>. Your
-            local data will be removed as well.
+            To delete your account, open Settings in the app and choose{" "}
+            <code className="text-xs text-text-dim">Delete account</code>. Your
+            local data will be removed as well. To delete a single herzie and
+            keep the rest, use{" "}
+            <code className="text-xs text-text-dim">Select herzie</code> in the
+            menu: it can be restored for 7 days.
           </p>
         </div>
       </section>

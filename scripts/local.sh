@@ -13,6 +13,8 @@
 #                                       stays (then log out and in, in the app: not just a restart)
 #   scripts/local.sh alt EMAIL NAME [LVL]  another herzie for the login, benched, with a slot
 #                                       opened for it: to switch to without levelling for the slot
+#   scripts/local.sh purge EMAIL        the login's deleted herzies gone for good now, as after
+#                                       their seven days (delete one in the app first)
 #   scripts/local.sh boss [HP] [LOBBY]  open the cave's lobby now; the fight locks in LOBBY
 #                                       minutes (default 3) with HP per herzie (default 20000)
 #   scripts/local.sh tower [HOURS]      open the Tower (its portal in Town) for a few hours
@@ -276,6 +278,23 @@ select h.name, h.level, h.stage, h.active
 SQL
 }
 
+# What the nightly purge does to a login's deleted herzies once their seven
+# days are up, now: they're gone for good, and what was bought for them is
+# the selected herzie's. Other logins' deleted herzies keep their days.
+cmd_purge() {
+  local email="${1:?email}"
+  psql_local <<SQL
+update public.herzies h
+   set deleted_at = now() - public.herzie_restore_window()
+  from auth.users u
+ where u.id = h.account_id and u.email = '$email' and h.deleted_at is not null;
+select 'purged ' || public.purge_deleted_herzies();
+select h.name, h.level, h.active
+  from public.herzies h join auth.users u on u.id = h.account_id
+ where u.email = '$email' order by h.created_at;
+SQL
+}
+
 # A herzie ready for duels and loadouts: the level, a class (its skills come
 # with it, and an old class's go, 00176), the class's instrument in hand,
 # and two of each wearable slot (one worn) so loadout 2 has something to
@@ -388,6 +407,7 @@ case "${1:-}" in
   fresh) shift; cmd_fresh "$@" ;;
   unhatch) shift; cmd_unhatch "$@" ;;
   alt) shift; cmd_alt "$@" ;;
+  purge) shift; cmd_purge "$@" ;;
   kit) shift; cmd_kit "$@" ;;
   bot) shift; cmd_bot "$@" ;;
   boss) shift; cmd_boss "$@" ;;

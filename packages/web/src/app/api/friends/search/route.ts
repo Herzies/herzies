@@ -29,7 +29,10 @@ export async function GET(request: Request) {
 
   const myFriendCodes = new Set<string>(me?.friend_codes ?? []);
 
-  let query = admin.from("herzies").select("user_id, name, friend_code, level");
+  let query = admin
+    .from("herzies")
+    .select("user_id, name, friend_code, level")
+    .is("deleted_at", null);
 
   const asCode = q.toUpperCase();
   if (FRIEND_CODE_RE.test(asCode)) {
