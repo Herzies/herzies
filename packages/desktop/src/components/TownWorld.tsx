@@ -405,7 +405,7 @@ export function TownWorld({
         home && "town-home",
       )}
     >
-      {net.status === "outdated" ? (
+      {net.status === "outdated" && hatch.phase === "none" ? (
         <div className="pointer-events-none absolute top-[calc(var(--hud-top,0px)+0.75rem)] right-3 z-30 rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white/70">
           Update Herzies to see other players
         </div>

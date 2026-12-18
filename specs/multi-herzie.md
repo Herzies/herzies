@@ -94,7 +94,7 @@ Already-shipped desktop builds keep working: `/me`, `sync` and the ticket have t
 - `switch_herzie(p_account, p_herzie)`, one transaction: lock the account; refuse if the target is deleted or not on this account; refuse while the outgoing herzie is on the Wilds (`wilds_until`); cancel its open trades; flip `active`; stamp the outgoing herzie's `benched_at`; set the incoming herzie's `last_billed_at` and `last_synced_at` to now; clear the outgoing `now_playing`. Restarting the billing clock closes the hole where one stretch of listening is claimed for two herzies. The API names a herzie by `Herzie.id` (`herzies.id`), which the app already holds; player ids stay on the server.
 - A sync that was under way when its account switched does not write over the benched herzie: `processSync`'s last update only lands on the herzie still being played.
 - **Streak freeze.** If the incoming herzie's streak was alive when it was benched (`streak_last_date` was that day or the day before), `switch_herzie` moves its `streak_last_date` up to yesterday, by the same date rule `processSync` uses. Listening today then extends it; skipping today breaks it as usual. A frozen streak never grows, so benching earns nothing. A deleted-then-restored herzie gets the same treatment.
-- The client offers switching only at Home, outside the tutorial lock, a trade, a duel, a boss fight and the Tower.
+- The client switches only at Home: opening the Select herzie screen goes there. It doesn't offer switching in the tutorial lock, a trade, or on an island you fight on (the cave, the Tower, the Wilds), where there's no Home to go to.
 - A Town ticket for the old herzie lives at most 10 minutes and cannot be renewed (the renewal carries another `uid`).
 
 ### Slots
@@ -148,7 +148,9 @@ Menu item "Select herzie" (`TabBar.tsx:93`), view `"herzies"`, an `OverlayWindow
 
 Under the slots, a Deleted list: each deleted herzie's name, "Gone for good in n days" and Restore. They take no slot; Restore is off, with the reason, while no slot is free.
 
-Select and Hatch are offered at Home only, and not during a trade; the screen says why when they're off. Delete and Restore leave the selected herzie alone, so they work from anywhere. The menu itself is replaced by the tutorial's bar while the tutorial is on, so the screen can't be reached then.
+Opening the screen from the World goes Home first, since a herzie is swapped in there. Select and Hatch are off during a trade, and on an island you fight on (no Home to go to from there); the screen says why. Delete and Restore leave the selected herzie alone, so they work from anywhere. The menu itself is replaced by the tutorial's bar while the tutorial is on, so the screen can't be reached then.
+
+Hatching another herzie has Home to itself, as a first hatching does. The herzie that was there is only out of sight, so what's its is held back until it's back or the new one's there: what it or its guide says over its head, any window or panel (nothing opens, and what was open is shut), and what pops up over the app (a trade or a friend asking, an update, what's new, the class choice, a title, a notice).
 
 The portraits are all drawn at one scale, so a hatchling is small beside a grown herzie, and headwear adds height without shrinking the herzie under it. A portrait shows the herzie and what it wears (head, face, body, feet, skin); its spirit and what stands on its ground are left out, and its class gear isn't drawn at rest.
 
