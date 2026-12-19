@@ -202,7 +202,7 @@ fn add_unit(units: &mut Vec<ItemUnit>, drop: &PendingDrop) {
     units.push(ItemUnit {
         id: drop.id.clone(),
         item_id: drop.item_id.clone(),
-        upgrade_level: 0,
+        upgrade_level: drop.upgrade_level,
         equipped_slot: None,
         held_by: None,
     });
@@ -219,6 +219,7 @@ mod tests {
             item_id: item.into(),
             dropped_at: "2026-11-05T00:00:00Z".into(),
             wilds: false,
+            upgrade_level: 0,
         }
     }
 
@@ -269,6 +270,18 @@ mod tests {
             Some(&units),
             None,
         );
+    }
+
+    #[test]
+    fn an_upgraded_drop_lands_at_its_level() {
+        let mut s = state();
+        s.pending_drops = vec![PendingDrop {
+            upgrade_level: 3,
+            ..drop("d2", "lute")
+        }];
+        assert!(s.begin_collect("d2"));
+        let u = s.units.iter().find(|u| u.id == "d2").unwrap();
+        assert_eq!(u.upgrade_level, 3);
     }
 
     #[test]

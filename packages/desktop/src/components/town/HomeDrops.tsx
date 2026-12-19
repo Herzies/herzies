@@ -143,7 +143,7 @@ export function HomeDrops({ map }: { map: TownMap }) {
     list: [] as Drop[],
     rifts: [] as Rift[],
     /** Waiting to be summoned, in order. */
-    queue: [] as { id: string; itemId: string }[],
+    queue: [] as { id: string; itemId: string; level: number }[],
     queued: new Set<string>(),
     spots: loadSpots(),
     seenVersion: -1,
@@ -311,18 +311,18 @@ export function HomeDrops({ map }: { map: TownMap }) {
           // pickup failed): back on the ground where it was.
           if (d.phase === "done" && d.collecting && now - d.since > 1_500) {
             dropDrop(st, p.id);
-            restDrop(st, p.id, p.itemId, d.spot, map, now);
+            restDrop(st, p.id, p.itemId, p.upgradeLevel ?? 0, d.spot, map, now);
             changed = true;
           }
           continue;
         }
         if (st.queued.has(p.id)) continue;
         const spot = st.spots.get(p.id);
-        if (!spot) enqueue(st, p.id, p.itemId);
+        if (!spot) enqueue(st, p.id, p.itemId, p.upgradeLevel ?? 0);
         else if (spot.map === map.id) {
-          restDrop(st, p.id, p.itemId, spot, map, now);
+          restDrop(st, p.id, p.itemId, p.upgradeLevel ?? 0, spot, map, now);
           changed = true;
-        } else enqueue(st, p.id, p.itemId);
+        } else enqueue(st, p.id, p.itemId, p.upgradeLevel ?? 0);
       }
       // Gone from the ground some other way: drawn back into a hole. One
       // we picked up ourselves just goes.
@@ -379,7 +379,16 @@ export function HomeDrops({ map }: { map: TownMap }) {
     if (st.queue.length > 0 && settled && now >= st.nextSummonAt) {
       const next = st.queue[0];
       if (
-        summon(st, next.id, next.itemId, player, place(player, away), map, now)
+        summon(
+          st,
+          next.id,
+          next.itemId,
+          next.level,
+          player,
+          place(player, away),
+          map,
+          now,
+        )
       ) {
         st.queue.shift();
         st.queued.delete(next.id);
@@ -436,7 +445,7 @@ export function HomeDrops({ map }: { map: TownMap }) {
 type State = {
   live: Map<string, Drop>;
   rifts: Rift[];
-  queue: { id: string; itemId: string }[];
+  queue: { id: string; itemId: string; level: number }[];
   queued: Set<string>;
   spots: Map<string, DropSpot>;
   spotsDirty: boolean;
@@ -447,10 +456,10 @@ type State = {
 /** Rifts whose closing sound has played. */
 const closed = new WeakSet<Rift>();
 
-function enqueue(st: State, id: string, itemId: string) {
+function enqueue(st: State, id: string, itemId: string, level: number) {
   if (st.queued.has(id)) return;
   st.queued.add(id);
-  st.queue.push({ id, itemId });
+  st.queue.push({ id, itemId, level });
 }
 
 function dropDrop(st: State, id: string) {
@@ -466,6 +475,7 @@ function makeDrop(
   st: State,
   dropId: string,
   itemId: string,
+  level: number,
   spot: Vec2,
   ground: number,
 ): Drop | null {
@@ -475,6 +485,7 @@ function makeDrop(
     key: `${dropId}:${st.keySeq++}`,
     dropId,
     item,
+    level,
     tier: tierOf(item.rarity),
     color: RARITY_COLORS[item.rarity],
     spot,
@@ -511,11 +522,12 @@ function restDrop(
   st: State,
   id: string,
   itemId: string,
+  level: number,
   spot: Vec2,
   map: TownMap,
   now: number,
 ) {
-  const d = makeDrop(st, id, itemId, spot, groundY(map, spot.x, spot.z));
+  const d = makeDrop(st, id, itemId, level, spot, groundY(map, spot.x, spot.z));
   if (!d) return;
   d.phase = "resting";
   // Past its landing bounces: hovering, already lit.
@@ -534,6 +546,7 @@ function summon(
   st: State,
   id: string,
   itemId: string,
+  level: number,
   player: Vec2,
   /** Where it lands (null: nowhere yet). */
   spot: Vec2 | null,
@@ -547,7 +560,7 @@ function summon(
   }
   if (!spot) return false;
   const ground = groundY(map, spot.x, spot.z);
-  const d = makeDrop(st, id, itemId, spot, ground);
+  const d = makeDrop(st, id, itemId, level, spot, ground);
   if (!d) return true;
   // The hole hangs above, a little further from you than where it lands,
   // so what it lets go of falls toward you.

@@ -954,6 +954,8 @@ if (crystalParam !== null) {
         itemId: id,
         name: def?.name ?? id,
         rarity: def?.rarity ?? "common",
+        // The first find comes upgraded, to show the " +N" label.
+        upgradeLevel: i === 0 ? 2 : 0,
       };
     });
     const after = {
@@ -970,6 +972,7 @@ if (crystalParam !== null) {
         id: `sandbox-crystal-${Date.now()}-${dropSeq++}`,
         itemId: it.itemId,
         droppedAt: new Date().toISOString(),
+        upgradeLevel: it.upgradeLevel,
       })),
     ];
     homeDropFeed.set(pendingDrops);

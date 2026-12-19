@@ -154,6 +154,8 @@ export interface CrystalPayoutItem {
   itemId: string;
   name: string;
   rarity: string;
+  /** The level it came upgraded to (DROP_UPGRADE_ODDS). Absent at +0. */
+  upgradeLevel?: number;
 }
 
 /** Build a CrystalState from a herzies row's crystal columns. */

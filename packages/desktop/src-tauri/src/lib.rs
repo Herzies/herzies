@@ -3779,6 +3779,7 @@ mod landed_drop_tests {
             item_id: "cd".into(),
             dropped_at: dropped_at.into(),
             wilds: false,
+            upgrade_level: 0,
         }
     }
 
