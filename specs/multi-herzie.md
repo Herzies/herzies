@@ -61,7 +61,7 @@ Decisions the user made (2026-12-17):
 - The `herzies.user_id → auth.users` foreign key is dropped. `idx_herzies_user_id` stays unique, so the 9 foreign keys to `herzies(user_id)` stay valid.
 - An account's first herzie keeps the login's id as its player id, as every existing herzie has. Any later one gets a fresh uuid. So a single-herzie account looks exactly as it did, and a player id is never reused: `duel_results`, `market_listings.buyer_id` and `wilds_caches.opened_by` keep raw ids on purpose.
 - A herzie inserted without an `account_id` is taken to be its login's own (a trigger fills it in and makes the `accounts` row). That keeps the bots, the scripts and the web code deployed before this migration working.
-- The 13 per-herzie tables that point at `auth.users` are repointed to `herzies(user_id) on delete cascade`. Deleting a herzie then removes everything of its, and a later herzie inherits nothing. The constraints are added `NOT VALID`: rows orphaned by herzies deleted earlier stay where they are until phase 5 decides about them.
+- The 13 per-herzie tables that point at `auth.users` are repointed to `herzies(user_id) on delete cascade`. Deleting a herzie then removes everything of its, and a later herzie inherits nothing. The constraints are added `NOT VALID`, in case a herzie deleted earlier left rows behind; 00195 validates them (phase 5).
 
 A small `accounts` table holds what belongs to the person: `accounts(account_id → auth.users, slots, gm)`. It is backfilled with one row per herzie owner (`gm` copied from the herzie) and made for new accounts by the trigger above. `chat`, `town-ticket` and `broadcast_chat_message` read `accounts.gm` through the herzie's `account_id`. `herzies.gm` is dropped by its own migration (00191), applied after those functions are deployed: the ones before them select the column.
 
@@ -205,7 +205,9 @@ Leaderboards and friends stay per herzie; nothing on those screens changes.
 - `herzie-deletion.integration.test.ts` covers the server side.
 
 **Phase 5: getting ready for production (separate decision, not part of this branch's local work)**
-- Read-only count of rows in the 13 tables whose `user_id` has no herzie. The repointed keys are `NOT VALID` until those rows are dealt with; deciding what happens to them is the user's call, and the constraints are validated after.
+- Orphan rows: counted read-only on production on 2026-12-19 (at 00179, 57 herzies, 62 logins). None: no row in any of the 13 tables, under any of the 15 repointed keys, has a `user_id` without a herzie. The five logins without a herzie own nothing in them, and every store order's login has a herzie. All 15 keys are on production under the names 00190 drops them by (`<table>_<column>_fkey`).
+- So there are no rows to decide about. Migration `00195_validate_herzie_keys.sql` validates the 14 keys still `NOT VALID` after 00194 (00193 points `hint_plays` back at the login). It only reads: a row without a herzie fails it and changes nothing.
+- The count is of that day. Count again just before 00190 (the same anti-join: each key's column against `herzies.user_id`).
 - Deploy order below.
 
 ## Working locally, and keeping production out of it
@@ -213,13 +215,14 @@ Leaderboards and friends stay per herzie; nothing on those screens changes.
 - `scripts/local.sh up`, then `scripts/local.sh desktop`. Never a bare `tauri dev`: with the env vars missing the app falls back to production URLs (`packages/desktop/src-tauri/src/api.rs:104-130`). The local app keeps its login in `~/.config/herzies-local`.
 - The Docker stack is one per machine, not per worktree: `project_id = "herzies"`, container `supabase_db_herzies`. After `scripts/local.sh reset` here, the local database has this branch's schema; reset again from another worktree before working there.
 - Migrations only through `supabase db reset --local` or `supabase migration up --local`.
-- **Not run while this is in development:** the Supabase MCP tools (`apply_migration`, `execute_sql`, `deploy_edge_function`, branch tools; they are the production path, `README.md` "Releasing"), `supabase link`, `supabase db push`, `supabase functions deploy`, `wrangler deploy`, a push to `main`, a `desktop-v*` tag.
+- **Not run while this is in development:** the Supabase MCP tools (`apply_migration`, `execute_sql`, `deploy_edge_function`, branch tools; they are the production path, `README.md` "Releasing"), `supabase link`, `supabase db push`, `supabase functions deploy`, `wrangler deploy`, a push to `main`, a `desktop-v*` tag. The one exception so far is phase 5's orphan count: two `SELECT`s through `execute_sql`, and `list_migrations`.
 - No production dump. The backfill is tested on made-up data: reset to 00179 (`supabase db reset --local --version`, flag to be confirmed on CLI v2), create herzies with `scripts/local.sh herzie`, `kit` and `bot`, hand-make orphans by deleting a herzie row, then `supabase migration up --local` and check the result.
 
 ## Deploy order (when the time comes)
 1. Migration 00190, then web and the edge functions, then migration 00191. Old builds keep working.
-2. Phase 2 and 4 migrations, web, edge functions.
-3. Desktop release with the screen.
+2. Phase 2 and 4 migrations (00192 to 00194), web, edge functions.
+3. Migration 00195, once the orphan count has come back empty again.
+4. Desktop release with the screen.
 The Town server needs no deploy.
 
 ## Verification
@@ -245,7 +248,7 @@ The Town server needs no deploy.
 - **`listen_log`.** Planned as per herzie (repointed). If the website shows it as the person's history, it should stay per account instead.
 - **Old builds seeing a switch.** A shipped build has no reset routine: its `sync_tick` copies the answering herzie's level, XP, minutes and coins onto the herzie it holds, and keeps that one's name and look. Someone who switches on a new build and still runs an old one elsewhere sees that mix there until they update. Switching needs the new build, so nobody else is affected.
 - **The extra lookup on every request.** If it shows up in `sync` timings, fold it into `sync_context`.
-- **Orphan rows in production.** See phase 5.
+- **Orphan rows in production.** None as of 2026-12-19; see phase 5.
 - **A payment that lands after its account is gone.** The order is completed and grants nothing, as there is no herzie to grant to. Only reachable by deleting the account in the seconds between paying and Stripe's webhook.
 - **A herzie in the boss room but off the roster.** Only reachable with a Town ticket issued before a switch. The database keeps it off the roster and out of the loot; what the Town server does with it in the room is unchecked.
 - **The app and the new refusals.** `town-ticket`'s `sibling` reason and the hatch and switch refusals are new to the app. Phase 3 shows them.
