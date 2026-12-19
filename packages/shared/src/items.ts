@@ -1416,12 +1416,8 @@ export const NON_DROPPABLE_ITEM_IDS = [
   "pumpkin-spice",
   "blood-moon",
   "trick-or-treat",
-  // Class equipment comes from choosing a class, never from a drop.
-  "lute",
-  "compact-discs",
-  "worn-stick",
-  "old-cymbal",
-  // The Wilds' bits and instruments come only from the Wilds (wilds-loot.ts).
+  // The Wilds' bits and instruments come only from the Wilds (wilds-loot.ts):
+  // the class instruments they're built on drop, these are crafted.
   "tonewood",
   "sky-string",
   "storm-hide",
@@ -1463,6 +1459,62 @@ export const DROP_TICK_MINUTES = 10;
  * 1 = guaranteed — every 10-minute tick drops something, with which item
  * decided by ITEM_DROP_WEIGHT_OVERRIDES / RARITY_DROP_WEIGHTS below. */
 export const DROP_CHANCE_PER_TICK = 1;
+
+/** How rarely a drop comes already upgraded: one drop of an upgradable item
+ * (isUpgradableItem) in `n` lands at that level, the rest at +0. About one
+ * in 14 comes upgraded at all, mostly +1; past +3 it's a once-in-thousands
+ * find. Never +10: the table stops at MAX_DROP_UPGRADE_LEVEL. Every random
+ * drop rolls it — listening, the Crystal, a Tower kill or chest, a boss's
+ * random loot — never a fixed reward (a boss's own, a cache's, the
+ * tutorial's). drop_upgrade_level (00189) has its own copy; items.test.ts
+ * checks they agree. */
+export const DROP_UPGRADE_ODDS: Readonly<Record<number, number>> = {
+  1: 20,
+  2: 70,
+  3: 250,
+  4: 2_500,
+  5: 10_000,
+  6: 50_000,
+  7: 200_000,
+  8: 1_000_000,
+  9: 5_000_000,
+};
+
+/** The highest level a drop can come at: one short of the cap, so a +10 is
+ * only ever made with dice. */
+export const MAX_DROP_UPGRADE_LEVEL = MAX_ITEM_UPGRADE_LEVEL - 1;
+
+/** Whether a copy of `item` can carry an upgrade level at all: a statted
+ * card that isn't kept from dice (noUpgrade). The same two checks
+ * applyItemUpgrade turns a die down on. */
+export function isUpgradableItem(
+  item: Pick<ItemDef, "stats" | "noUpgrade"> | undefined,
+): boolean {
+  return !!item?.stats && Object.keys(item.stats).length > 0 && !item.noUpgrade;
+}
+
+/** The level a drop of `itemId` lands at (DROP_UPGRADE_ODDS): 0 for most,
+ * and always for an item that can't be upgraded. `rng` returns a float in
+ * [0, 1): Math.random unless a test seeds it. */
+export function rollDropUpgradeLevel(
+  itemId: string,
+  rng: () => number = Math.random,
+): number {
+  if (!isUpgradableItem(getItem(itemId))) return 0;
+  const r = rng();
+  let cumulative = 0;
+  for (let level = 1; level <= MAX_DROP_UPGRADE_LEVEL; level++) {
+    cumulative += 1 / (DROP_UPGRADE_ODDS[level] ?? Number.POSITIVE_INFINITY);
+    if (r < cumulative) return level;
+  }
+  return 0;
+}
+
+/** A card's name with its upgrade level, as drops and pickups say it:
+ * "Lute +2", or just "Lute" at +0. */
+export function upgradedName(name: string, level = 0): string {
+  return level > 0 ? `${name} +${level}` : name;
+}
 
 /** Seasonal items rolled on their own, on top of every drop tick's normal
  * pick, while their dropWindow is open. Each is a separate coin toss, so it
@@ -1508,6 +1560,14 @@ export const ITEM_DROP_WEIGHT_OVERRIDES: Partial<Record<string, number>> = {
   "power-dice-2": 8,
   "power-dice-3": 3,
   "safety-pick": 8,
+  // The class instruments are commons, but common's weight (that of a CD)
+  // would make them nearly half of every drop. Between uncommon and rare
+  // instead: at the live pool (total ~6,350) one of the four about every 5
+  // listened hours, a given one about every 20.
+  lute: 50,
+  "compact-discs": 50,
+  "worn-stick": 50,
+  "old-cymbal": 50,
 };
 
 /** How many random items each herzie who helped beat a boss gets, on top of
@@ -1533,13 +1593,16 @@ export const BOSS_LOOT_EXCLUDED_ITEM_IDS = ["cd"];
  * item that drops from listening (not in NON_DROPPABLE_ITEM_IDS, no
  * seasonal window, not in BOSS_LOOT_EXCLUDED_ITEM_IDS), weighted per
  * BOSS_LOOT_RARITY_BOOST, with its itemDropLevel for the roll to hold it to
- * the herzie's level by. settle_boss_fight rolls from a copy of this list
- * (boss_loot_roll, last in 00182_level_gated_drops.sql); items.test.ts
- * checks the two agree, so a new droppable item needs adding there too. */
+ * the herzie's level by, and whether it can come upgraded
+ * (isUpgradableItem, rolled per DROP_UPGRADE_ODDS). settle_boss_fight rolls
+ * from a copy of this list (boss_loot_drop, in 00189_upgraded_drops.sql);
+ * items.test.ts checks the two agree, so a new
+ * droppable item needs adding there too. */
 export function bossLootWeights(): {
   itemId: string;
   weight: number;
   level: number;
+  upgradable: boolean;
 }[] {
   const never = new Set<string>([
     ...NON_DROPPABLE_ITEM_IDS,
@@ -1552,6 +1615,7 @@ export function bossLootWeights(): {
         BOSS_LOOT_RARITY_BOOST[i.rarity],
     ),
     level: itemDropLevel(i),
+    upgradable: isUpgradableItem(i),
   }));
 }
 
@@ -1595,7 +1659,7 @@ export function itemDropLevel(
  * item drops for a level-20 herzie at 64% of its full odds, level 10 at 16%,
  * level 1 at 0.16%; a level-10 item for a level-5 herzie at 25%, level 1 at
  * 1%. What's held back goes to everything else in proportion, mostly CDs.
- * boss_loot_roll (00182) has its own copy; items.test.ts checks they agree. */
+ * boss_loot_drop (00189) has its own copy; items.test.ts checks they agree. */
 export const DROP_LEVEL_FALLOFF = 2;
 
 /** The factor on the drop weight of an item at `itemLevel` (itemDropLevel)
@@ -5178,7 +5242,8 @@ export const ITEMS: ItemDef[] = [
   },
   // Class equipment (classes.ts): Boboku sells it (00112). Only its class can
   // wear it; it sells for a little, like any common item (00109), trades like
-  // anything else, and never drops (NON_DROPPABLE_ITEM_IDS).
+  // anything else, and drops from listening, the Tower and a boss's loot like
+  // any common item (now and then already upgraded: DROP_UPGRADE_ODDS).
   {
     id: "lute",
     name: "Lute",
@@ -5245,7 +5310,7 @@ export const ITEMS: ItemDef[] = [
   // Wilds instruments: each crafted from its class instrument (used up, its
   // upgrade level carried over) and bits (WILDS_RECIPES), about half as
   // strong again, and played exactly like it (classes.ts instrumentsOf).
-  // None of the eight ever drop from the normal pools
+  // None of them (bits or Wilds instruments) ever drop from the normal pools
   // (NON_DROPPABLE_ITEM_IDS), and no shop sells them.
   {
     id: "tonewood",
