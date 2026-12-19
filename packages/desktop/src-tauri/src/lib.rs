@@ -763,6 +763,28 @@ async fn apply_dice_upgrade(
     Ok(data)
 }
 
+/// Combines Power Dice in the Void (DICE_COMBINES in @herzies/shared), `times`
+/// over; applies the returned item state.
+#[tauri::command]
+async fn combine_dice(
+    dice_item_id: String,
+    times: u32,
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<serde_json::Value, String> {
+    let client = api::http();
+    // Before the request: the response's item state is at least this new.
+    let issued_at = Instant::now();
+    let data = api::api_combine_dice(&client, &dice_item_id, times).await?;
+    let mut s = state.lock().unwrap();
+    if let Some(snapshot) = snapshot_from_response(&data, &s, issued_at) {
+        apply_inventory(&mut s, snapshot, None);
+        drop(s);
+        emit_state_update(&app);
+    }
+    Ok(data)
+}
+
 /// Crafts a Wilds instrument (recipe from WILDS_RECIPES); applies the returned item state.
 #[tauri::command]
 async fn craft_wilds_instrument(
@@ -774,26 +796,6 @@ async fn craft_wilds_instrument(
     // Before the request: the response's item state is at least this new.
     let issued_at = Instant::now();
     let data = api::api_craft_wilds_instrument(&client, &recipe).await?;
-    let mut s = state.lock().unwrap();
-    if let Some(snapshot) = snapshot_from_response(&data, &s, issued_at) {
-        apply_inventory(&mut s, snapshot, None);
-        drop(s);
-        emit_state_update(&app);
-    }
-    Ok(data)
-}
-
-/// Tunes one instrument copy with crafting bits; applies the returned item state.
-#[tauri::command]
-async fn tune_instrument(
-    unit_id: String,
-    app: AppHandle,
-    state: tauri::State<'_, SharedState>,
-) -> Result<serde_json::Value, String> {
-    let client = api::http();
-    // Before the request: the response's item state is at least this new.
-    let issued_at = Instant::now();
-    let data = api::api_tune_instrument(&client, &unit_id).await?;
     let mut s = state.lock().unwrap();
     if let Some(snapshot) = snapshot_from_response(&data, &s, issued_at) {
         apply_inventory(&mut s, snapshot, None);
@@ -3352,8 +3354,8 @@ pub fn run() {
             fetch_inventory,
             sell_item,
             apply_dice_upgrade,
+            combine_dice,
             craft_wilds_instrument,
-            tune_instrument,
             buy_from_merchant,
             buy_from_boboku,
             fetch_tower_guard,

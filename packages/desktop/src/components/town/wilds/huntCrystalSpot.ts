@@ -12,7 +12,7 @@ import { cellCenter, groundY, objectAt, type TownMap } from "../map";
  * editor. */
 export const HUNT_CRYSTAL = "G";
 
-/** Window key, like CRAFTING_KEY. */
+/** Window key, like CRYSTAL_KEY / BULLETIN_KEY. */
 export const HUNT_CRYSTAL_KEY = "hunt-crystal";
 
 /** How close you need to be to talk to it (its cradle's a little wider

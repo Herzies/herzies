@@ -112,6 +112,12 @@ export const VISITOR_THEMES: Record<string, VisitorTheme> = {
     dim: "#b8aee0",
     accent: "#b49cff",
   },
+  // The Void: the dark, and the amber of what's falling into it.
+  void: {
+    background: "linear-gradient(90deg, #050308 0%, #1c0f08 55%, #040206 100%)",
+    dim: "#c9a68a",
+    accent: "#ff9d4a",
+  },
   // The Tower: deep moss, like its island.
   tower: {
     background: "linear-gradient(90deg, #06180a 0%, #12381a 55%, #051208 100%)",

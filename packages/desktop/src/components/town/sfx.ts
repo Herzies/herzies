@@ -1018,6 +1018,136 @@ export function sfxRiftClose(): void {
   tone(a, "sine", 320, 90, 0.07, 0.01, 0.2);
 }
 
+// --- The Void ------------------------------------------------------------------
+// The big hole in Town (vfx/theVoid.ts): lower and rounder than the little
+// ones, and as soft. Fed, it works, then gives something back or doesn't.
+
+/** Something going in: air drawn after it, a note falling away. */
+export function sfxVoidFeed(): void {
+  const a = audio();
+  if (!a) return;
+  const k = wobble(0.06);
+  noiseBurst(a, "bandpass", 1900, 240, 1.2, 0.07, 0.28);
+  tone(a, "sine", 520 * k, 110 * k, 0.09, 0.01, 0.3);
+}
+
+/**
+ * The Void at work on what it was fed: a hum that climbs and quickens,
+ * then holds there for as long as the answer takes. Stop it as it lets go
+ * (or refuses).
+ */
+export function sfxVoidWork(): { stop: () => void } | null {
+  const a = audio();
+  if (!a) return null;
+  const { ctx: c, out } = a;
+  const t = c.currentTime;
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.06, t + 0.5);
+  const trem = c.createGain();
+  trem.gain.value = 0.6;
+  const lfo = c.createOscillator();
+  lfo.frequency.setValueAtTime(5, t);
+  lfo.frequency.exponentialRampToValueAtTime(16, t + 0.9);
+  const depth = c.createGain();
+  depth.gain.value = 0.4;
+  lfo.connect(depth).connect(trem.gain);
+  g.connect(trem).connect(out);
+  const base = 82 * wobble(0.03);
+  const oscs = [base, base * 1.5 * 1.003].map((f, i) => {
+    const o = c.createOscillator();
+    o.type = i === 0 ? "sine" : "triangle";
+    o.frequency.setValueAtTime(f, t);
+    // Up a fourth and a bit over the beat (about five semitones), then held.
+    o.frequency.exponentialRampToValueAtTime(f * 1.34, t + 0.9);
+    o.connect(g);
+    o.start(t);
+    return o;
+  });
+  lfo.start(t);
+  return {
+    stop: () => {
+      const now = c.currentTime;
+      g.gain.cancelScheduledValues(now);
+      g.gain.setTargetAtTime(0.0001, now, 0.03);
+      for (const o of [...oscs, lfo]) o.stop(now + 0.2);
+    },
+  };
+}
+
+/** The Void giving something back: a low thump under a bright pop, and a
+ * chime on top that climbs with how rare it is. */
+export function sfxVoidGive(tier: LootTier): void {
+  const a = audio();
+  if (!a) return;
+  const k = wobble(0.04);
+  tone(a, "sine", 92, 46, 0.2, 0.004, 0.32);
+  tone(a, "sine", 440 * k, 990 * k, 0.12, 0.004, 0.14);
+  noiseBurst(a, "bandpass", 2600, 900, 1.2, 0.05, 0.09);
+  // A step up the ladder for each rarity, a second note for the rarest.
+  const note = LADDER[Math.min(LADDER.length - 1, tier + 1)];
+  tone(
+    a,
+    "triangle",
+    note * k,
+    note * k,
+    0.05 + tier * 0.006,
+    0.004,
+    0.4,
+    0.06,
+  );
+  if (tier >= 3)
+    tone(a, "sine", note * 1.5 * k, note * 1.5 * k, 0.04, 0.004, 0.5, 0.14);
+}
+
+/** The Void not taking what was offered: a dull knock, nothing bright. */
+export function sfxVoidRefuse(): void {
+  const a = audio();
+  if (!a) return;
+  tone(a, "sine", 150, 68, 0.14, 0.006, 0.2);
+  noiseBurst(a, "lowpass", 420, 160, 0.8, 0.05, 0.16);
+}
+
+/** The Void's hum, while it's held: `level` (0..1) is how awake it is. */
+export type VoidHum = { level: (v: number) => void; stop: () => void };
+
+/** The Void's hum, heard as you come near it: low, and slow to swell. */
+export function sfxVoidHum(): VoidHum | null {
+  const a = audio(true);
+  if (!a) return null;
+  const { ctx: c, out } = a;
+  const g = c.createGain();
+  g.gain.value = 0;
+  // A slow swell, so it breathes rather than drones.
+  const swell = c.createGain();
+  swell.gain.value = 0.7;
+  const lfo = c.createOscillator();
+  lfo.frequency.value = 0.22;
+  const depth = c.createGain();
+  depth.gain.value = 0.3;
+  lfo.connect(depth).connect(swell.gain);
+  g.connect(swell).connect(out);
+  const oscs = [55, 82.6, 110.4].map((f, i) => {
+    const o = c.createOscillator();
+    o.type = i === 0 ? "sine" : "triangle";
+    o.frequency.value = f;
+    const og = c.createGain();
+    og.gain.value = i === 0 ? 1 : 0.2;
+    o.connect(og).connect(g);
+    o.start();
+    return o;
+  });
+  lfo.start();
+  return {
+    level: (v) => g.gain.setTargetAtTime(0.05 * v, c.currentTime, 0.25),
+    stop: () => {
+      const t = c.currentTime;
+      g.gain.setTargetAtTime(0, t, 0.08);
+      for (const o of [...oscs, lfo]) o.stop(t + 0.5);
+    },
+  };
+}
+
 // --- The Crystal -------------------------------------------------------------
 
 /** Attuning: light gathering in the crystal, a soft glassy rise. */

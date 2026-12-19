@@ -5306,7 +5306,8 @@ export const ITEMS: ItemDef[] = [
   },
   // The Wilds' loot (wilds-loot.ts). Bits: crafting materials that drop
   // only there (a cache, a herzie taken down, listening on the island),
-  // spent on the Wilds instruments and on tuning; plain stackable cards.
+  // spent on the Wilds instruments (Resonite on nothing yet: no recipe
+  // takes it); plain stackable cards.
   // Wilds instruments: each crafted from its class instrument (used up, its
   // upgrade level carried over) and bits (WILDS_RECIPES), about half as
   // strong again, and played exactly like it (classes.ts instrumentsOf).
@@ -5316,7 +5317,7 @@ export const ITEMS: ItemDef[] = [
     id: "tonewood",
     name: "Tonewood",
     description:
-      "Crafting bit from the Wilds. Crafts Wilds instruments and tunes instruments up to +3 at the Crafting Station.",
+      "Crafting bit from the Wilds. Crafts Wilds instruments in the Void.",
     rarity: "common",
     get frames() {
       return tonewoodFrames();
@@ -5328,7 +5329,7 @@ export const ITEMS: ItemDef[] = [
     id: "sky-string",
     name: "Sky String",
     description:
-      "Crafting bit from the Wilds. Crafts Wilds instruments and tunes instruments from +2 to +5 at the Crafting Station.",
+      "Crafting bit from the Wilds. Crafts Wilds instruments in the Void.",
     rarity: "uncommon",
     get frames() {
       return skyStringFrames();
@@ -5340,7 +5341,7 @@ export const ITEMS: ItemDef[] = [
     id: "storm-hide",
     name: "Storm Hide",
     description:
-      "Crafting bit from the Wilds. Crafts Wilds instruments and tunes instruments from +3 to +6 at the Crafting Station.",
+      "Crafting bit from the Wilds. Crafts Wilds instruments in the Void.",
     rarity: "rare",
     get frames() {
       return stormHideFrames();
@@ -5352,7 +5353,7 @@ export const ITEMS: ItemDef[] = [
     id: "resonite",
     name: "Resonite",
     description:
-      "Crafting bit from the Wilds. Tunes instruments from +5 to +6 at the Crafting Station.",
+      "Crafting bit from the Wilds. Might be useful in the Void… at some point.",
     rarity: "legendary",
     get frames() {
       return resoniteFrames();

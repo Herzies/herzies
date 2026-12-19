@@ -3,6 +3,7 @@ import {
   LIL_PRINCE_KEY,
   TOUCH_GRASS_KEY,
   touchGrassName,
+  VOID_KEY,
 } from "@herzies/shared";
 import { HerzieModel, turnToward } from "@herzies/shared/gl";
 import { Html } from "@react-three/drei";
@@ -38,6 +39,7 @@ import {
 } from "./roam";
 import { roseGeometry, roseSpot } from "./rose";
 import { NOTICE_RANGE, type TownSpot, townSave } from "./runtime";
+import { TheVoid, VOID_TOP } from "./TheVoid";
 import { TOUCH_GRASS_FIGURES } from "./touchGrassModel";
 
 /** The boss looms: drawn this much bigger than it's built (a stage-3
@@ -91,7 +93,8 @@ const standingAt = new Map<string, { x: number; y: number; z: number }>();
  * there's nothing. A few residents (ROAMERS) wander round their spot and
  * dance now and then, the ring and name going with them. `bare` (the
  * website's Town, or seen from a sky ship) leaves out the ring, the name
- * and the "!".
+ * and the "!". Two aren't herzies: Grass, and the Void (TheVoid), which
+ * hangs over its spot with its name over it.
  *
  * What's seen is drawn outside the physics, so it's there from a ship
  * before you step ashore and stays put as you do; what you bump into is
@@ -127,10 +130,13 @@ export function Visitor({
         ? "snow"
         : "grass"
       : null;
+  // Nor is the Void: a black hole hangs there.
+  const isVoid = standing && card.type === VOID_KEY;
   // Keyed on who, not on the card object, which is rebuilt every render.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   const herzie = useMemo(() => {
-    if (!standing || card.type === TOUCH_GRASS_KEY) return null;
+    if (!standing || card.type === TOUCH_GRASS_KEY || card.type === VOID_KEY)
+      return null;
     const look = lookOf(card);
     const s = new HerzieModel(look, {
       seed: at.x * 7 + at.z * 3,
@@ -143,9 +149,10 @@ export function Visitor({
     return s;
   }, [standing, card.type, card.eventId, ground]);
   useEffect(() => () => herzie?.dispose(), [herzie]);
-  const shown = !!herzie || !!patch;
+  const shown = !!herzie || !!patch || isVoid;
   const height =
-    herzie?.height ?? (patch ? TOUCH_GRASS_FIGURES[patch].height : 0);
+    herzie?.height ??
+    (patch ? TOUCH_GRASS_FIGURES[patch].height : isVoid ? VOID_TOP : 0);
   useEffect(
     () => () => {
       standingAt.delete(spot.key);
@@ -281,6 +288,7 @@ export function Visitor({
           receiveShadow
         />
       )}
+      {isVoid && <TheVoid at={at} ground={ground} />}
       {herzie && roseAt && (
         <mesh
           ref={rose}
