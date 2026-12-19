@@ -5,6 +5,11 @@
 --
 -- Callers keep naming the herzie (the player id) and the database works out
 -- its account, so the code deployed before this migration keeps working.
+--
+-- One transaction, whatever applies it: hint_plays is emptied and refilled
+-- from a temp table that goes at commit, and a failure in between must leave
+-- it as it was rather than empty.
+begin;
 
 -- 1. Song hunts and secret tracks. The claim still belongs to the herzie
 --    that made it (its wins, its title); the account is what may claim once.
@@ -262,3 +267,5 @@ $$ language plpgsql security definer set search_path = '';
 
 revoke execute on function public.settle_boss_fight(uuid)
   from public, anon, authenticated;
+
+commit;

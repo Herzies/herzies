@@ -1,6 +1,6 @@
 {
   "name": "herzies-desktop",
-  "version": "0.1.0-beta.83",
+  "version": "0.1.0-beta.84",
   "private": true,
   "description": "Herzies desktop app for macOS",
   "scripts": {
