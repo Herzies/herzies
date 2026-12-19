@@ -42,6 +42,7 @@ import {
   normalizeUnits,
   pickWeightedDrop,
   type Rarity,
+  rollDropUpgradeLevel,
 } from "../_shared/shared/items.ts";
 import {
   isChestFloor,
@@ -55,7 +56,10 @@ import {
   towerXpPerKill,
 } from "../_shared/shared/tower.ts";
 import { rollCacheLoot } from "../_shared/shared/wilds-loot.ts";
-import { verifyVitalsRequest } from "../_shared/shared/town-net.ts";
+import {
+  type LootDrop,
+  verifyVitalsRequest,
+} from "../_shared/shared/town-net.ts";
 import { authenticateRequest, isAuthError } from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 
@@ -132,13 +136,15 @@ async function wildsPresence(
 /** Items picked as listening picks a drop — the droppable pool (less
  * `exclude`), by rarity, leaning on the herzie's Luck and held to its
  * level — one per entry of `leans`, each leaning on its rarities by that
- * much more (a Tower drop's floor: towerLootLean). */
+ * much more (a Tower drop's floor: towerLootLean). Each comes with the
+ * level it rolled to come at (rollDropUpgradeLevel), in step: the RPCs take
+ * the two as parallel arrays. */
 async function rollDrops(
   db: SupabaseClient,
   uid: string,
   leans: Record<Rarity, number>[],
   exclude: readonly string[] = [],
-): Promise<string[]> {
+): Promise<{ itemIds: string[]; levels: number[] }> {
   const [{ data: pool }, { data: unitRows }, { data: herzie }] = await Promise.all([
     db
       .from("items")
@@ -158,12 +164,15 @@ async function rollDrops(
   const { luck } = getHerzieStatsFromUnits(
     Array.isArray(unitRows) ? normalizeUnits(unitRows) : [],
   );
-  const out: string[] = [];
+  const itemIds: string[] = [];
+  const levels: number[] = [];
   for (const lean of leans) {
     const picked = pickWeightedDrop(droppable, { luck, level, lean });
-    if (picked) out.push(picked.id);
+    if (!picked) continue;
+    itemIds.push(picked.id);
+    levels.push(rollDropUpgradeLevel(picked.id));
   }
-  return out;
+  return { itemIds, levels };
 }
 
 type RaidMessage = {
@@ -607,8 +616,8 @@ async function handleRoom(request: Request, body: string): Promise<Response> {
     // day's caps, once per batch; then a chest opened, once per floor per
     // Tower (00155), its items leaning rarer still and outside the cap.
     let tower = null as {
-      drops: { id: string; item: string }[];
-      chest?: { id: string; item: string }[];
+      drops: LootDrop[];
+      chest?: LootDrop[];
     } | null;
     let towerFailed = false;
     const tw = msg.tower;
@@ -642,14 +651,17 @@ async function handleRoom(request: Request, body: string): Promise<Response> {
         const leans = kills
           .filter(() => Math.random() < TOWER_DROP_CHANCE)
           .map((k) => towerLootLean(k.floor));
-        const items = leans.length > 0 ? await rollDrops(db, tw.uid, leans) : [];
+        const items = leans.length > 0
+          ? await rollDrops(db, tw.uid, leans)
+          : { itemIds: [], levels: [] };
         tower = (await rpc(db, "tower_grant", {
           p_user: tw.uid,
           p_event: tw.event,
           p_batch: tw.batch,
           p_xp: xp,
           p_cleared: cleared,
-          p_item_ids: items,
+          p_item_ids: items.itemIds,
+          p_upgrade_levels: items.levels,
           p_xp_cap: TOWER_XP_DAILY_CAP,
           p_drop_cap: TOWER_DROPS_DAILY_CAP,
           p_climb: climb,
@@ -671,8 +683,9 @@ async function handleRoom(request: Request, body: string): Promise<Response> {
             p_user: tw.uid,
             p_event: tw.event,
             p_floor: chestFloor,
-            p_item_ids: inChest,
-          })) as { id: string; item: string }[];
+            p_item_ids: inChest.itemIds,
+            p_upgrade_levels: inChest.levels,
+          })) as LootDrop[];
         }
       } catch {
         towerFailed = true;

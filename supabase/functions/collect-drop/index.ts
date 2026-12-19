@@ -61,7 +61,7 @@ Deno.serve(async (request) => {
     const [{ data: dropRow }, { data: herzieRow }] = await Promise.all([
       admin
         .from("pending_drops")
-        .select("item_id")
+        .select("item_id, upgrade_level")
         .eq("id", dropId)
         .eq("user_id", userId)
         .maybeSingle(),
@@ -133,7 +133,10 @@ Deno.serve(async (request) => {
       name = (itemRow?.name as string | undefined) ?? (itemId as string);
     }
 
-    return jsonResponse({ collected: { itemId, name } });
+    // The copy is minted at the level the drop came at (00189). Read from
+    // the row looked up before the claim: the claim deleted it.
+    const upgradeLevel = Number(dropRow?.upgrade_level) || 0;
+    return jsonResponse({ collected: { itemId, name, upgradeLevel } });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Internal server error";

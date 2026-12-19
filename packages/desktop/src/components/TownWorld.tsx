@@ -9,6 +9,7 @@ import {
   LIL_PRINCE_KEY,
   MADAS_KEY,
   TOWER_GUARD_KEY,
+  VOID_KEY,
 } from "@herzies/shared";
 import {
   Component,
@@ -93,8 +94,14 @@ const spotKey = (card: EventCard) =>
   `${card.type}-${card.eventId ?? card.status}`;
 
 /** Who stands only where a map gives them a spot of their own (never on a
- * spare one), and doesn't bring the visitors along with them. */
-const PINNED: ReadonlySet<string> = new Set([TOWER_GUARD_KEY, MADAS_KEY]);
+ * spare one), and doesn't bring the visitors along with them. The Void
+ * too: a hole in the sky isn't something to turn up wherever there's
+ * room. */
+const PINNED: ReadonlySet<string> = new Set([
+  TOWER_GUARD_KEY,
+  MADAS_KEY,
+  VOID_KEY,
+]);
 
 /**
  * The Town as a place you walk around in third person: your own herzie on
@@ -627,13 +634,11 @@ export function TownWorld({
                   ? "Attune to the Crystal"
                   : bench === "upgrade"
                     ? "Upgrade crystal"
-                    : bench === "crafting"
-                      ? "Crafting Station"
-                      : bench === "hunt"
-                        ? "Talk to the Hunt Crystal"
-                        : bench === "chest"
-                          ? "Open the chest"
-                          : "Stand up"}{" "}
+                    : bench === "hunt"
+                      ? "Talk to the Hunt Crystal"
+                      : bench === "chest"
+                        ? "Open the chest"
+                        : "Stand up"}{" "}
           <span className="text-text-dim">[E]</span>
         </button>
       ) : null}

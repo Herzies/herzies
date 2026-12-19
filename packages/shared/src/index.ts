@@ -54,6 +54,7 @@ export * from "./tutorial.js";
 export * from "./types.js";
 export * from "./visitors.js";
 export * from "./vitals.js";
+export * from "./void.js";
 export * from "./water-physics.js";
 export * from "./wilds.js";
 export * from "./wilds-loot.js";

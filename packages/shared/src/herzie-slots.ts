@@ -1,7 +1,7 @@
 /**
  * How many herzies one account may hold, and what opens each slot.
  *
- * The server decides (00185: unlocked_slots, create_herzie), and remembers
+ * The server decides (00192: unlocked_slots, create_herzie), and remembers
  * an opened slot for good. This is the same rule for the client to explain
  * a locked slot with; an integration test keeps the two equal.
  */
@@ -19,7 +19,7 @@ export const THIRD_SLOT_LEVELS = 20;
 /** New herzies an account may hatch in any seven days, its first included. */
 export const HERZIES_PER_WEEK = 3;
 
-/** Days a deleted herzie can be restored, before it's gone for good (00187:
+/** Days a deleted herzie can be restored, before it's gone for good (00194:
  * herzie_restore_window). */
 export const RESTORE_DAYS = 7;
 

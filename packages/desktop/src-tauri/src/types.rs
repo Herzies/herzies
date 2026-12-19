@@ -255,6 +255,13 @@ pub struct PendingDrop {
     /// It lies on the Wilds (00159): shown and picked up only there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wilds: bool,
+    /// Drops can come already upgraded (+1…+9); 0 = plain.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub upgrade_level: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,15 +1,14 @@
 /**
  * What there is to get on the Wilds, besides a fight: its bits (crafting
- * materials found nowhere else), the instruments made from them, tuning an
- * instrument with them, the caches that listening there brings out, the
- * listening bonus for being there, and what a herzie drops when it's taken
- * down. Pure rules and numbers, shared by the Wilds room (which decides
- * who's near what), the database's edge functions (which grant and take)
- * and the app (which shows it all).
+ * materials found nowhere else), the instruments made from them, the caches
+ * that listening there brings out, the listening bonus for being there, and
+ * what a herzie drops when it's taken down. Pure rules and numbers, shared
+ * by the Wilds room (which decides who's near what), the database's edge
+ * functions (which grant and take) and the app (which shows it all).
  *
  * Who may do what is always the server's call: the room judges reach and
- * who's first, `town-vitals` writes, the web API crafts and tunes. Nothing
- * here trusts a client.
+ * who's first, `town-vitals` writes, the web API crafts. Nothing here
+ * trusts a client.
  */
 
 import { WILDS_SAFE_CAMP } from "./wilds.js";
@@ -18,7 +17,7 @@ import { WILDS_SAFE_CAMP } from "./wilds.js";
 
 /** The Wilds' crafting materials, commonest first: stackable cards that
  * drop only there (a cache, a herzie taken down, listening on the island),
- * spent on Wilds instruments and on tuning. */
+ * spent on Wilds instruments. */
 export const WILDS_BITS = [
   "tonewood",
   "sky-string",
@@ -51,7 +50,7 @@ export function rollBit(r: number): WildsBit {
   return WILDS_BITS[0];
 }
 
-/** Bits by how many: what a recipe or a tuning step costs. */
+/** Bits by how many: what a recipe costs. */
 export type BitCost = Partial<Record<WildsBit, number>>;
 
 // --- Instruments --------------------------------------------------------------
@@ -92,39 +91,6 @@ export const WILDS_RECIPES: readonly WildsRecipe[] = [
 
 export function recipeFor(id: string): WildsRecipe | null {
   return WILDS_RECIPES.find((r) => r.id === id) ?? null;
-}
-
-/** Every instrument a class plays (the class's own and the Wilds' build of
- * it), main hand and off hand: what tuning takes. */
-export const TUNABLE_INSTRUMENTS: readonly string[] = WILDS_RECIPES.flatMap(
-  (r) => [r.base, r.id],
-);
-
-// --- Tuning -------------------------------------------------------------------
-
-/** How far bits can take an instrument: past this, Power Dice as ever. */
-export const TUNING_MAX_LEVEL = 6;
-
-/** Bits to tune an instrument up from `level` (its current upgrade level)
- * to the next. Tuning never fails and never breaks the instrument. Null:
- * past what tuning does. */
-export function tuningCost(level: number): BitCost | null {
-  switch (level) {
-    case 0:
-      return { tonewood: 3 };
-    case 1:
-      return { tonewood: 5 };
-    case 2:
-      return { tonewood: 6, "sky-string": 2 };
-    case 3:
-      return { "sky-string": 4, "storm-hide": 1 };
-    case 4:
-      return { "sky-string": 5, "storm-hide": 2 };
-    case 5:
-      return { "storm-hide": 3, resonite: 1 };
-    default:
-      return null;
-  }
 }
 
 /** Whether `have` (bits by id) covers `cost`. */
@@ -219,7 +185,7 @@ export function wildsCacheId(event: string, at: number, shard: number): string {
 }
 
 /** What's in a cache: a handful of bits, and now and then a Power Die or a
- * Safety Pick (for the rolls tuning doesn't reach). `rand` gives [0, 1). */
+ * Safety Pick. `rand` gives [0, 1). */
 export function rollCacheLoot(rand: () => number): string[] {
   const out: string[] = [];
   const n = 3 + Math.floor(rand() * 3);

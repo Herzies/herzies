@@ -1,6 +1,6 @@
 /**
  * Deleting a herzie, restoring it, the purge after seven days and what it
- * hands on, and giving up the whole account (00187).
+ * hands on, and giving up the whole account (00194).
  * Requires `npx supabase start` to be running.
  */
 import { type HerzieList, RESTORE_DAYS } from "@herzies/shared";

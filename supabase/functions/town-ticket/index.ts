@@ -168,7 +168,7 @@ Deno.serve(async (request) => {
     if (vitals.down && !claim.locked?.roster.includes(userId)) {
       return jsonResponse({ error: "Knocked out", reason: "down" }, 403);
     }
-    // One herzie per account in a fight (00186): its loot is per roster
+    // One herzie per account in a fight (00193): its loot is per roster
     // member, not per herzie a player can bring.
     const { data: siblingIn } = await admin.rpc("boss_sibling_joined", {
       p_event: claim.event,

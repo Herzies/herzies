@@ -61,10 +61,6 @@ import {
 import { dayOfYear } from "./components/town/Seasons";
 import { STAND, standFacing } from "./components/town/Stands";
 import TownCanvas, { PIXEL_SCALE } from "./components/town/TownCanvas";
-import {
-  CRAFTING_STATION,
-  craftingFacing,
-} from "./components/town/wilds/craftingSpot";
 import { HUNT_CRYSTAL } from "./components/town/wilds/huntCrystalSpot";
 
 // The Crystal is drawn here even while the server has it off, the
@@ -120,7 +116,6 @@ const PALETTE: Paint[] = [
       "p",
       "I",
       "X",
-      "W",
       "G",
       "Y",
     ] as const
@@ -136,8 +131,8 @@ const PALETTE: Paint[] = [
  * (market stand), I (bulletin board, "info"), Y (training dummy), O
  * (portal), Q (Crystal), Z (barrel), / (pots), ; (the Tower), ' (the
  * Sky dock: it faces out of the island, the ship moored past its pier),
- * \ (a Crafting station, "workbench"), ` (a Hunt crystal) and shift-Y (a
- * Christmas tree, "Yule": in the game only at Christmas, here all year).
+ * ` (a Hunt crystal) and shift-Y (a Christmas tree, "Yule": in the game
+ * only at Christmas, here all year).
  * Clear of the 3D preview's keys (WASD, arrows, E) and the tools' (B, R,
  * F, M, P). */
 const KEYS = [
@@ -158,7 +153,6 @@ const KEYS = [
   "/",
   ";",
   "'",
-  "\\",
   "`",
   "Y",
   "x",
@@ -250,11 +244,9 @@ function eighthsAt(map: TownMap, col: number, row: number): number {
         ? standFacing(map, col, row)
         : o === BOARD
           ? boardFacing(map, col, row)
-          : o === CRAFTING_STATION
-            ? craftingFacing(map, col, row)
-            : o === "@"
-              ? Math.atan2(-x, -z)
-              : objectJitter(map, col, row).yaw);
+          : o === "@"
+            ? Math.atan2(-x, -z)
+            : objectJitter(map, col, row).yaw);
   return Math.round(yaw / EIGHTH);
 }
 
@@ -476,9 +468,6 @@ function drawMap(
           ctx.beginPath();
           ctx.fillStyle = "#5b5850";
           ctx.arc(cx, cy, zoom * 0.22, 0, Math.PI * 2);
-        } else if (o === CRAFTING_STATION) {
-          // A workbench: a long plank.
-          ctx.rect(cx - zoom * 0.42, cy - zoom * 0.2, zoom * 0.84, zoom * 0.4);
         } else if (o === HUNT_CRYSTAL) {
           // A gem: a diamond, taller than wide.
           ctx.moveTo(cx, cy - zoom * 0.45);

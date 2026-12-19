@@ -1,5 +1,5 @@
 /**
- * More than one herzie per account (00185, 00186): slots, hatching another,
+ * More than one herzie per account (00192, 00193): slots, hatching another,
  * switching which one is played, and what stays once per account.
  * Requires `npx supabase start` to be running.
  */

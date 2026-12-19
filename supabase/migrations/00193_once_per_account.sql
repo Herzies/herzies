@@ -11,7 +11,7 @@
 alter table public.event_claims
   add column account_id uuid references auth.users(id) on delete cascade;
 
--- A claim left by a herzie deleted before 00183 is keyed by its login.
+-- A claim left by a herzie deleted before 00190 is keyed by its login.
 update public.event_claims c
    set account_id = coalesce(
          (select h.account_id from public.herzies h where h.user_id = c.user_id),
@@ -42,7 +42,7 @@ create trigger event_claims_account
   for each row execute function public.event_claims_account();
 
 -- 2. Hint plays. hint_plays.user_id is the login from here on, as it was
---    before 00183 pointed it at the herzie: three plays of a hint for the
+--    before 00190 pointed it at the herzie: three plays of a hint for the
 --    person, whichever herzie they are playing.
 create temp table hint_plays_by_account on commit drop as
 select p.audio_key,
@@ -143,7 +143,7 @@ create trigger boss_participants_one_per_account
 -- now: a second herzie of a paid account runs into event_claims_event_account,
 -- which `on conflict (event_id, user_id)` does not cover, and the error would
 -- stop every payout of the run. The roster keeps siblings apart; a fight
--- with no roster pays whoever contributed, and nothing does there. As 00182,
+-- with no roster pays whoever contributed, and nothing does there. As 00189,
 -- skipping on either key.
 create or replace function public.settle_boss_fight(p_event_id uuid default null)
 returns int as $$
@@ -242,9 +242,12 @@ begin
         end if;
       end loop;
 
-      insert into public.pending_drops (user_id, item_id, dropped_at, source_event)
-      select v_participant.user_id, public.boss_loot_roll(v_level), v_lands, v_event.id
-        from generate_series(1, 10);
+      insert into public.pending_drops
+        (user_id, item_id, dropped_at, source_event, upgrade_level)
+      select v_participant.user_id, r.item_id, v_lands, v_event.id,
+             r.upgrade_level
+        from generate_series(1, 10) as g(n)
+       cross join lateral public.boss_loot_drop(v_level + 0 * g.n) r;
 
       v_paid := v_paid + 1;
     end loop;

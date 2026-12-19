@@ -58,12 +58,14 @@ import {
   POINTS_PER_LEVEL,
   pickWeightedDrop,
   recordGenreMinutes,
+  rollDropUpgradeLevel,
   rollSeasonalBonusDrops,
   type SecretTrackConfig,
   type SkillId,
   type Stage,
   scaledBonus,
   stageForLevel,
+  upgradedName,
   withStatPoints,
   xpBonusConfig,
 } from "./game-rules.js";
@@ -479,6 +481,25 @@ export interface SyncOptions {
   dropTestMode?: boolean;
 }
 
+/** A pending_drops row as sync_context lists it and the table reads. */
+type PendingDropRow = {
+  id: string;
+  item_id: string;
+  dropped_at: string;
+  wilds?: boolean;
+  upgrade_level?: number;
+};
+
+function pendingDropFromRow(r: PendingDropRow): PendingDrop {
+  return {
+    id: r.id,
+    itemId: r.item_id,
+    droppedAt: r.dropped_at,
+    ...(r.wilds ? { wilds: true } : {}),
+    ...(r.upgrade_level ? { upgradeLevel: r.upgrade_level } : {}),
+  };
+}
+
 /**
  * Everything processSync reads up front, returned by the sync_context RPC
  * (00060_sync_context.sql) in a single round trip. Field names mirror the
@@ -500,13 +521,9 @@ interface SyncContext {
     amount: number;
     cap: number | null;
   }[];
-  /** `wilds` (00159): it lies on the Wilds. Absent on an older database. */
-  pending_drops: {
-    id: string;
-    item_id: string;
-    dropped_at: string;
-    wilds?: boolean;
-  }[];
+  /** `wilds` (00159): it lies on the Wilds. `upgrade_level` (00189): the
+   * level it came at. Each absent on a database older than that. */
+  pending_drops: PendingDropRow[];
   /** Server feature switches (game_flags, 00140). Absent on an older
    * database, which reads as every flag off. */
   flags?: Record<string, boolean>;
@@ -1076,10 +1093,12 @@ export async function processSync(
       // there, under a row lock, so two concurrent syncs can't both see room
       // for the same slot). Read the count rather than assuming
       // pickedIds.length, or a fully-blocked roll would look like an insert
-      // and skip the re-fetch below.
+      // and skip the re-fetch below. Each comes at the level it rolled
+      // (0 for anything that can't be upgraded: a bit, a Treat, a CD).
       const { data: inserted } = await admin.rpc("roll_pending_drops", {
         p_user_id: userId,
         p_item_ids: pickedIds,
+        p_upgrade_levels: pickedIds.map((id) => rollDropUpgradeLevel(id)),
       });
       rollsInserted = typeof inserted === "number" ? inserted : 0;
     }
@@ -1096,22 +1115,14 @@ export async function processSync(
   if (rolledThisSync) {
     const { data: pendingDropRows } = await admin
       .from("pending_drops")
-      .select("id, item_id, dropped_at, wilds")
+      .select("id, item_id, dropped_at, wilds, upgrade_level")
       .eq("user_id", userId)
       .order("dropped_at", { ascending: true });
-    pendingDrops = (pendingDropRows ?? []).map((r) => ({
-      id: r.id as string,
-      itemId: r.item_id as string,
-      droppedAt: r.dropped_at as string,
-      ...(r.wilds ? { wilds: true } : {}),
-    }));
+    pendingDrops = ((pendingDropRows ?? []) as PendingDropRow[]).map(
+      pendingDropFromRow,
+    );
   } else {
-    pendingDrops = (ctx.pending_drops ?? []).map((r) => ({
-      id: r.id,
-      itemId: r.item_id,
-      droppedAt: r.dropped_at,
-      ...(r.wilds ? { wilds: true } : {}),
-    }));
+    pendingDrops = (ctx.pending_drops ?? []).map(pendingDropFromRow);
   }
 
   const wornSpirit = normalizeEquipped(row.equipped).spirit;
@@ -1177,11 +1188,12 @@ export async function processSync(
         },
       );
       if (collectedId) {
-        // collect_pending_drop mints the unit under the drop's own id.
+        // collect_pending_drop mints the unit under the drop's own id, at
+        // the level the drop came at.
         collectedUnits.push({
           id: drop.id,
           itemId: collectedId as string,
-          upgradeLevel: 0,
+          upgradeLevel: drop.upgradeLevel ?? 0,
           equippedSlot: null,
         });
         // Keep the running tally in step so the next iteration sees this one —
@@ -1193,7 +1205,10 @@ export async function processSync(
           title: getItem(wornSpirit)?.name ?? "Spirit",
           // Display name from the shared catalog — collectedId is the raw
           // item id (e.g. "cd"), not something to show a player.
-          message: `Picked up "${getItem(collectedId as string)?.name ?? collectedId}"`,
+          message: `Picked up "${upgradedName(
+            getItem(collectedId as string)?.name ?? (collectedId as string),
+            drop.upgradeLevel,
+          )}"`,
           itemId: collectedId as string,
           quantity: 1,
           // Activity log only — the whole point of the pet is picking things
@@ -1240,7 +1255,7 @@ export async function processSync(
 
       // Check if this account already claimed this hunt (it got the
       // item_granted notif instead, on whichever herzie found it; a claim is
-      // once per account, 00186)
+      // once per account, 00193)
       const { data: ownClaim } = await admin
         .from("event_claims")
         .select("id")
@@ -1328,7 +1343,7 @@ export async function processSync(
   //
   // Only while it's still the herzie being played: a sync that was under way
   // when its account switched away must not write over a benched herzie
-  // (which earns nothing and plays nothing, 00185).
+  // (which earns nothing and plays nothing, 00192).
   const { data: syncedRow } = await admin
     .from("herzies")
     .update(updateData)
@@ -1585,7 +1600,7 @@ async function checkSecretTrackEvents(
     const maxClaims = (config.maxClaims as number | undefined) ?? Infinity;
     if ((totalClaims ?? 0) >= maxClaims) continue;
 
-    // Check if this account already claimed (once per account, 00186)
+    // Check if this account already claimed (once per account, 00193)
     const { data: existingClaim } = await admin
       .from("event_claims")
       .select("id")
@@ -1796,12 +1811,15 @@ export async function attuneCrystal(
   );
   const now = new Date();
   const picked: string[] = [];
+  // The level each of `picked` comes at, in step with it.
+  const levels: number[] = [];
   let rollsUsed = 0;
   let groundFull = false;
   if (row.tutorial === true) {
     // The tutorial's attune (00178) puts down its starter finds instead of
     // rolling; what's been charged meanwhile waits for the next attune.
     picked.push(...tutorialFinds(droppable));
+    levels.push(...picked.map(() => 0));
   } else if (droppable.length > 0) {
     for (let i = 0; i < rollsAvailable; i++) {
       const ids: string[] = [];
@@ -1815,6 +1833,7 @@ export async function attuneCrystal(
         break;
       }
       picked.push(...ids);
+      levels.push(...ids.map((id) => rollDropUpgradeLevel(id)));
       rollsUsed++;
     }
   }
@@ -1824,6 +1843,7 @@ export async function attuneCrystal(
     p_expected_attunes: expectedAttunes,
     p_rolls: rollsUsed,
     p_items: picked,
+    p_upgrade_levels: levels,
   });
   if (error) throw new Error(`crystal_attune failed: ${error.message}`);
   const res = paid as {
@@ -1856,10 +1876,11 @@ export async function attuneCrystal(
     levelBefore,
     levelAfter: preview.level,
     newStage: events.evolved ? events.newStage : undefined,
-    items: picked.map((id) => ({
+    items: picked.map((id, i) => ({
       itemId: id,
       name: getItem(id)?.name ?? byId.get(id)?.name ?? id,
       rarity: getItem(id)?.rarity ?? byId.get(id)?.rarity ?? "common",
+      ...(levels[i] > 0 ? { upgradeLevel: levels[i] } : {}),
     })),
     dropsLeft: crystal.dropsWaiting,
     groundFull,

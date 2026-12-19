@@ -21,6 +21,7 @@ import {
   DECK_TOTAL_SLOTS,
   DICE_TIERS,
   DROP_LEVEL_FALLOFF,
+  DROP_UPGRADE_ODDS,
   dropLevelFactor,
   EQUIP_SLOT_LABELS,
   EQUIP_SLOTS,
@@ -51,7 +52,9 @@ import {
   isInBag,
   isInDropWindow,
   isModifierEquipped,
+  isUpgradableItem,
   itemDropLevel,
+  MAX_DROP_UPGRADE_LEVEL,
   MAX_ITEM_UPGRADE_LEVEL,
   MAX_MODIFIERS,
   MAX_MOVE_SPEED,
@@ -64,6 +67,7 @@ import {
   RARITY_LUCK_WEIGHT_BONUS,
   type Rarity,
   requiredDiceForLevel,
+  rollDropUpgradeLevel,
   rollSeasonalBonusDrops,
   SAFETY_PICK_ID,
   shownStatKeys,
@@ -436,6 +440,7 @@ describe("seasonal drop windows", () => {
       itemId: "sailors-starter-pack",
       weight: 225,
       level: 1,
+      upgradable: true,
     });
   });
 
@@ -824,7 +829,7 @@ describe("applyEquip", () => {
     expect(unitsToEquipped(next)).toEqual({ off_hand: "old-cymbal" });
   });
 
-  it("instruments are class gear, sell for a little, and never drop", () => {
+  it("instruments are class gear, sell for a little; only the Wilds' builds never drop", () => {
     const gear = ITEMS.filter(
       (i) => i.equipSlot === "main_hand" || i.equipSlot === "off_hand",
     );
@@ -841,7 +846,11 @@ describe("applyEquip", () => {
       expect(item.requiredClass).toBeDefined();
       // The Wilds' builds of them are worth more (see "Wilds loot").
       expect(item.sellPrice).toBe(item.rarity === "rare" ? 40 : 10);
-      expect(NON_DROPPABLE_ITEM_IDS).toContain(item.id);
+      // The class instruments drop; what's built from them is crafted.
+      const crafted = WILDS_RECIPES.some((r) => r.id === item.id);
+      expect(
+        (NON_DROPPABLE_ITEM_IDS as readonly string[]).includes(item.id),
+      ).toBe(crafted);
     }
   });
 
@@ -1982,21 +1991,49 @@ describe("boss loot", () => {
       new URL(`../../../supabase/migrations/${name}`, import.meta.url),
       "utf8",
     );
-  // The roll was last replaced in 00182, settle_boss_fight in 00186.
-  const sql = migration("00182_level_gated_drops.sql");
-  const settle = migration("00186_once_per_account.sql");
-  const rollStart = sql.indexOf("FUNCTION public.boss_loot_roll(");
+  // The roll was last replaced in 00189, settle_boss_fight in 00193.
+  const sql = migration("00189_upgraded_drops.sql");
+  const settle = migration("00193_once_per_account.sql");
+  const rollStart = sql.indexOf("FUNCTION public.boss_loot_drop(");
   const roll = sql.slice(rollStart, sql.indexOf("$$;", rollStart));
 
-  it("rolls from the same weights and levels as bossLootWeights", () => {
-    const rows = [...roll.matchAll(/\('([a-z0-9-]+)', (\d+), (\d+)\)/g)].map(
-      ([, itemId, weight, level]) => ({
-        itemId,
-        weight: Number(weight),
-        level: Number(level),
-      }),
-    );
+  it("rolls from the same weights, levels and upgradability as bossLootWeights", () => {
+    const rows = [
+      ...roll.matchAll(/\('([a-z0-9-]+)', (\d+), (\d+), (true|false)\)/g),
+    ].map(([, itemId, weight, level, upgradable]) => ({
+      itemId,
+      weight: Number(weight),
+      level: Number(level),
+      upgradable: upgradable === "true",
+    }));
     expect(rows).toEqual(bossLootWeights());
+  });
+
+  it("rolls a drop's level from the same odds as DROP_UPGRADE_ODDS", () => {
+    const start = sql.indexOf("function public.drop_upgrade_level(");
+    const fn = sql.slice(start, sql.indexOf("$$;", start));
+    const odds = Object.fromEntries(
+      [...fn.matchAll(/\((\d+), (\d+)\)/g)].map(([, level, oneIn]) => [
+        level,
+        Number(oneIn),
+      ]),
+    );
+    expect(odds).toEqual(
+      Object.fromEntries(
+        Object.entries(DROP_UPGRADE_ODDS).map(([l, n]) => [l, Number(n)]),
+      ),
+    );
+    // The column holds a drop to the same ceiling.
+    expect(sql).toContain(
+      `check (upgrade_level between 0 and ${MAX_DROP_UPGRADE_LEVEL})`,
+    );
+  });
+
+  it("drops the class instruments, now and then upgraded", () => {
+    const loot = new Map(bossLootWeights().map((w) => [w.itemId, w]));
+    for (const id of ["lute", "compact-discs", "worn-stick", "old-cymbal"]) {
+      expect(loot.get(id)?.upgradable).toBe(true);
+    }
   });
 
   it("falls off below an item's level as a listening drop does", () => {
@@ -2030,6 +2067,60 @@ describe("boss loot", () => {
         ITEM_DROP_WEIGHT_OVERRIDES[id] ?? RARITY_DROP_WEIGHTS[rarity],
     );
     expect(rareShare((id) => boss.get(id) ?? 0)).toBeGreaterThan(listening);
+  });
+});
+
+describe("drops that come upgraded", () => {
+  /** The share of upgradable drops at each level, +1 first. */
+  const shares = Array.from(
+    { length: MAX_DROP_UPGRADE_LEVEL },
+    (_, i) => 1 / (DROP_UPGRADE_ODDS[i + 1] ?? Number.POSITIVE_INFINITY),
+  );
+
+  it("never comes at +10: the rarest band is +9, and past it +0", () => {
+    expect(MAX_DROP_UPGRADE_LEVEL).toBe(MAX_ITEM_UPGRADE_LEVEL - 1);
+    expect(DROP_UPGRADE_ODDS[MAX_ITEM_UPGRADE_LEVEL]).toBeUndefined();
+    // Just inside the end of each level's band, and just past the last.
+    let end = 0;
+    shares.forEach((share, i) => {
+      end += share;
+      expect(rollDropUpgradeLevel("lute", () => end - 1e-12)).toBe(i + 1);
+    });
+    expect(rollDropUpgradeLevel("lute", () => end)).toBe(0);
+    expect(rollDropUpgradeLevel("lute", () => 1 - Number.EPSILON)).toBe(0);
+    for (let i = 0; i < 100_000; i++) {
+      expect(rollDropUpgradeLevel("lute", () => i / 100_000)).toBeLessThan(
+        MAX_ITEM_UPGRADE_LEVEL,
+      );
+    }
+  });
+
+  it("is rarer the higher the level, and past +3 rarer than 1 in 1,000", () => {
+    for (let i = 1; i < shares.length; i++) {
+      expect(shares[i]).toBeLessThan(shares[i - 1]);
+    }
+    const upgraded = shares.reduce((a, b) => a + b, 0);
+    // Uncommon: a few percent of drops, not one in ten.
+    expect(upgraded).toBeGreaterThan(0.03);
+    expect(upgraded).toBeLessThan(0.1);
+    expect(shares.slice(3).reduce((a, b) => a + b, 0)).toBeLessThan(1 / 1000);
+  });
+
+  it("always comes at +0 for what can't be upgraded", () => {
+    for (const id of ["cd", "power-dice-1", "safety-pick", "tonewood"]) {
+      expect(isUpgradableItem(getItem(id))).toBe(false);
+      for (const r of [0, 1e-9, 0.01, 0.5]) {
+        expect(rollDropUpgradeLevel(id, () => r)).toBe(0);
+      }
+    }
+    expect(isUpgradableItem(getItem("lute"))).toBe(true);
+    expect(rollDropUpgradeLevel("lute", () => 0)).toBe(1);
+  });
+
+  it("can drop a class instrument from listening's pool", () => {
+    for (const id of ["lute", "compact-discs", "worn-stick", "old-cymbal"]) {
+      expect(NON_DROPPABLE_ITEM_IDS as readonly string[]).not.toContain(id);
+    }
   });
 });
 

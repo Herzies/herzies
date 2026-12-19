@@ -32,4 +32,5 @@ Herzies is an indie passion project in open beta. The desktop app is built with 
 - [Source code](https://github.com/Herzies/herzies): the desktop app, server and website
 - [Releases](https://github.com/Herzies/herzies/releases/latest): latest builds and release notes
 - [Discord](https://discord.gg/DxECVqT5sh): community, bug reports and feedback
+- [itch.io](https://slowtaxi.itch.io/herzies): the game's itch.io page, with the same macOS and Windows builds
 - [Terms of service](https://www.herzies.app/terms)

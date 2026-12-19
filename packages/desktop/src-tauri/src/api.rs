@@ -1101,6 +1101,22 @@ async fn api_send_surfacing(
     Ok(data)
 }
 
+/// Combines Power Dice in the Void: three of `dice_item_id` for one of the
+/// next up, `times` over. Errs with the server's reason (not enough of them,
+/// nothing to make of that die, bag full).
+pub async fn api_combine_dice(
+    client: &Client,
+    dice_item_id: &str,
+    times: u32,
+) -> Result<serde_json::Value, String> {
+    api_post_surfacing(
+        client,
+        "/inventory/combine",
+        serde_json::json!({ "diceItemId": dice_item_id, "times": times }),
+    )
+    .await
+}
+
 /// Crafts a Wilds instrument from a base instrument plus crafting bits.
 /// Errs with the server's reason (unknown recipe, not enough bits, bag full…).
 pub async fn api_craft_wilds_instrument(
@@ -1111,20 +1127,6 @@ pub async fn api_craft_wilds_instrument(
         client,
         "/wilds/craft",
         serde_json::json!({ "recipe": recipe }),
-    )
-    .await
-}
-
-/// Tunes one instrument copy up a level with crafting bits.
-/// Errs with the server's reason (not tunable, already maxed, not enough bits).
-pub async fn api_tune_instrument(
-    client: &Client,
-    unit_id: &str,
-) -> Result<serde_json::Value, String> {
-    api_post_surfacing(
-        client,
-        "/wilds/tune",
-        serde_json::json!({ "unitId": unit_id }),
     )
     .await
 }

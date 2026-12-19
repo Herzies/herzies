@@ -42,7 +42,7 @@ function garbleText(text: string, seed: string): string {
 const MAX_HINT_AUDIO_PLAYS = 3;
 
 /** `accountId` is the caller's login, not their herzie: a hint's plays are
- * counted per account (00186). */
+ * counted per account (00193). */
 export async function buildSongHuntConfig(
   admin: SupabaseClient,
   eventId: string,

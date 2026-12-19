@@ -978,8 +978,10 @@ export type TowerFloor = {
   offers?: TowerBoon[];
 };
 
-/** One piece of boss loot: a pending drop's id and its item id. */
-export type LootDrop = { id: string; item: string };
+/** One piece of loot (a boss's, a Tower's): a pending drop's id, its item
+ * id, and the level it came upgraded to (absent at +0, and from older
+ * servers). */
+export type LootDrop = { id: string; item: string; level?: number };
 
 /** What a herzie did over a boss fight, as the end screen shows it. */
 export type AwardStats = {
