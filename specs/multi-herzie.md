@@ -208,6 +208,9 @@ Leaderboards and friends stay per herzie; nothing on those screens changes.
 - Orphan rows: counted read-only on production on 2026-12-19 (at 00179, 57 herzies, 62 logins). None: no row in any of the 13 tables, under any of the 15 repointed keys, has a `user_id` without a herzie. The five logins without a herzie own nothing in them, and every store order's login has a herzie. All 15 keys are on production under the names 00190 drops them by (`<table>_<column>_fkey`).
 - So there are no rows to decide about. Migration `00195_validate_herzie_keys.sql` validates the 14 keys still `NOT VALID` after 00194 (00193 points `hint_plays` back at the login). It only reads: a row without a herzie fails it and changes nothing.
 - The count is of that day. Count again just before 00190 (the same anti-join: each key's column against `herzies.user_id`).
+- Rehearsed on 2026-12-19 on a copy of production (a dump restored into a throwaway local stack), in the deploy order below: every migration applies; no herzie's own columns change; 57 accounts, the one GM among them; every claim and store order gets its account and herzie; `hint_plays` comes out row for row as it went in; the 14 keys validate. Apart from the rhythm tables (on production from `feat/rhythm`, not in this repo's migrations, and not touched here), the schema comes out the same as this repo's from nothing.
+- 00193 runs in a transaction of its own (`begin` / `commit` in the file): with an error forced right after `hint_plays` is emptied, the copy kept all its rows and nothing of 00193 was left behind.
+- No rollback script (`supabase/rollbacks`) is written for these. The way back is the dump taken before the first migration.
 - Deploy order below.
 
 ## Working locally, and keeping production out of it
@@ -219,10 +222,12 @@ Leaderboards and friends stay per herzie; nothing on those screens changes.
 - No production dump. The backfill is tested on made-up data: reset to 00179 (`supabase db reset --local --version`, flag to be confirmed on CLI v2), create herzies with `scripts/local.sh herzie`, `kit` and `bot`, hand-make orphans by deleting a herzie row, then `supabase migration up --local` and check the result.
 
 ## Deploy order (when the time comes)
-1. Migration 00190, then web and the edge functions, then migration 00191. Old builds keep working.
-2. Phase 2 and 4 migrations (00192 to 00194), web, edge functions.
-3. Migration 00195, once the orphan count has come back empty again.
-4. Desktop release with the screen.
+1. A dump of production, then the orphan count again.
+2. Migrations 00190, 00192, 00193 and 00194 (after `dev`'s 00182, 00188 and 00189). The web and edge functions deployed before them keep working against all four.
+3. The edge functions and the web. Not before step 2: they resolve the login through `active_player` (00190), and `sync` reads `event_claims.account_id` (00193).
+4. Migration 00191. Not before step 3: it drops the column the old `chat` and `town-ticket` read. From here the old functions can't be put back.
+5. Migration 00195.
+6. Desktop release with the screen.
 The Town server needs no deploy.
 
 ## Verification
