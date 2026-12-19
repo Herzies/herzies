@@ -136,6 +136,11 @@ pub struct ManagedState {
     /// before the trade was created hides the invite the broadcast just
     /// showed, and the next sync notifies about it again.
     pub trade_epoch: u64,
+    /// Bumped when another herzie becomes the one being played
+    /// (`enter_herzie`). A `sync_tick` or cache refresh captures it before
+    /// its network call and drops the response if it moved: it was asked for
+    /// as the herzie before.
+    pub herzie_epoch: u64,
     /// Active XP multipliers from the last `/sync`. Held here (and persisted
     /// for the next launch) rather than re-read from disk by every
     /// `to_app_state`, which runs every few seconds under this state's lock.
@@ -208,6 +213,7 @@ impl ManagedState {
             currency_epoch: 0,
             crystal_epoch: 0,
             trade_epoch: 0,
+            herzie_epoch: 0,
             multipliers: crate::storage::load_multipliers(),
             pending_minutes_saved_at: None,
             track_started_at: None,
@@ -297,6 +303,29 @@ impl ManagedState {
         crystal.insert("shards".into(), serde_json::json!(held + shards));
         self.crystal_epoch = self.crystal_epoch.wrapping_add(1);
         true
+    }
+
+    /// Another herzie is the one being played (a switch, a hatching beside
+    /// the others): everything held for the one before goes, as at a logout,
+    /// and whatever is still on its way for that one is to be dropped.
+    ///
+    /// Listening not yet billed was the last herzie's and goes with it: the
+    /// server starts the new one's clock at the switch, so carrying it over
+    /// would only be refused there.
+    pub fn enter_herzie(&mut self, herzie: Herzie) {
+        self.clear_app_cache();
+        self.herzie = Some(herzie);
+        self.pending_minutes = 0.0;
+        crate::storage::save_pending_minutes(0.0);
+        self.multipliers = None;
+        self.herzie_epoch = self.herzie_epoch.wrapping_add(1);
+        self.friend_epoch = self.friend_epoch.wrapping_add(1);
+        self.drop_epoch = self.drop_epoch.wrapping_add(1);
+        self.equip_epoch = self.equip_epoch.wrapping_add(1);
+        self.inventory_epoch = self.inventory_epoch.wrapping_add(1);
+        self.currency_epoch = self.currency_epoch.wrapping_add(1);
+        self.title_epoch = self.title_epoch.wrapping_add(1);
+        self.trade_epoch = self.trade_epoch.wrapping_add(1);
     }
 
     pub fn clear_app_cache(&mut self) {
@@ -691,6 +720,7 @@ mod tests {
             currency_epoch: 0,
             crystal_epoch: 0,
             trade_epoch: 0,
+            herzie_epoch: 0,
             multipliers: None,
             pending_minutes_saved_at: None,
             track_started_at: None,

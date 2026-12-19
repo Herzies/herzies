@@ -7,7 +7,8 @@ import {
 } from "@/__tests__/helpers";
 
 vi.mock("@/lib/auth", () => ({
-  authenticateRequest: vi.fn(),
+  authenticateAccount: vi.fn(),
+  activePlayer: vi.fn(),
   isAuthError: (r: unknown) => r instanceof Response,
 }));
 
@@ -15,15 +16,18 @@ vi.mock("@/lib/supabase-admin", () => ({
   createAdminClient: vi.fn(),
 }));
 
-import { authenticateRequest } from "@/lib/auth";
+import { activePlayer, authenticateAccount } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase-admin";
 import { POST } from "./route";
 
-const mockAuth = vi.mocked(authenticateRequest);
+const mockAuth = vi.mocked(authenticateAccount);
+const mockPlaying = vi.mocked(activePlayer);
 const mockAdmin = vi.mocked(createAdminClient);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // No herzie yet, unless a test says otherwise.
+  mockPlaying.mockResolvedValue(null);
 });
 
 const validBody = {
@@ -52,7 +56,7 @@ describe("POST /api/herzie", () => {
   });
 
   it("returns 400 on invalid body (missing name)", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "user-1" });
     mockAdmin.mockReturnValue(createMockAdmin() as never);
 
     const res = await POST(
@@ -62,7 +66,7 @@ describe("POST /api/herzie", () => {
   });
 
   it("returns 400 on invalid name characters", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "user-1" });
     mockAdmin.mockReturnValue(createMockAdmin() as never);
 
     const res = await POST(fakeRequest({ ...validBody, name: "test@bad!" }));
@@ -70,7 +74,7 @@ describe("POST /api/herzie", () => {
   });
 
   it("returns existing herzie if already registered (idempotent)", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "user-1" });
 
     const existingHerzie = {
       id: "h-1",
@@ -93,28 +97,11 @@ describe("POST /api/herzie", () => {
       updated_at: "2026-01-01",
     };
 
-    let herzieCallCount = 0;
-    const admin = createMockAdmin();
-    const originalFrom = admin.from;
-    admin.from = vi.fn((table: string) => {
-      if (table === "herzies") {
-        herzieCallCount++;
-        const chain = originalFrom("__empty__");
-        if (herzieCallCount === 1) {
-          // First call: check if user already has a herzie
-          (chain as Record<string, unknown>).then = (
-            resolve: (v: unknown) => void,
-          ) => resolve({ data: { id: "h-1" }, error: null });
-        } else {
-          // Second call: fetch full herzie
-          (chain as Record<string, unknown>).then = (
-            resolve: (v: unknown) => void,
-          ) => resolve({ data: existingHerzie, error: null });
-        }
-        return chain;
-      }
-      return originalFrom(table);
-    }) as typeof admin.from;
+    // The account is playing a herzie already.
+    mockPlaying.mockResolvedValue("user-1");
+    const admin = createMockAdmin({
+      herzies: { data: existingHerzie, error: null },
+    });
 
     mockAdmin.mockReturnValue(admin as never);
 
@@ -125,30 +112,17 @@ describe("POST /api/herzie", () => {
   });
 
   it("returns 409 when name is already taken", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "user-1" });
 
-    let herzieCallCount = 0;
-    const admin = createMockAdmin();
-    const originalFrom = admin.from;
-    admin.from = vi.fn((table: string) => {
-      if (table === "herzies") {
-        herzieCallCount++;
-        const chain = originalFrom("__empty__");
-        if (herzieCallCount === 1) {
-          // No existing herzie for this user
-          (chain as Record<string, unknown>).then = (
-            resolve: (v: unknown) => void,
-          ) => resolve({ data: null, error: null });
-        } else if (herzieCallCount === 2) {
-          // Name check: found a match
-          (chain as Record<string, unknown>).then = (
-            resolve: (v: unknown) => void,
-          ) => resolve({ data: { id: "other-herzie" }, error: null });
-        }
-        return chain;
-      }
-      return originalFrom(table);
-    }) as typeof admin.from;
+    const admin = createMockAdmin(
+      {},
+      {
+        create_herzie: {
+          data: { ok: false, reason: "name-taken" },
+          error: null,
+        },
+      },
+    );
 
     mockAdmin.mockReturnValue(admin as never);
 

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/utils";
 import { herzies, useWindowVisible } from "../tauri-bridge";
 import {
+  cancelHatch,
   closeHatchPreview,
   failHatch,
   pressHatch,
@@ -71,9 +72,12 @@ export function HatchSky({ fading }: { fading: boolean }) {
  *
  * In the settings' preview nothing's asked of the server: the player's own
  * herzie hatches again.
+ *
+ * Another herzie, beside the one being played (from the Select herzie
+ * screen), is named here too: Cancel, where Logout is, calls it off.
  */
 export function HatchForm() {
-  const { phase, preview } = useHatch();
+  const { phase, preview, another } = useHatch();
   const naming = phase === "naming";
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -94,7 +98,7 @@ export function HatchForm() {
     pressHatch();
     if (preview) return;
     try {
-      await herzies.registerHerzie(trimmed);
+      await herzies.registerHerzie(trimmed, another);
     } catch (e) {
       failHatch();
       setError(typeof e === "string" ? e : "Something went wrong. Try again.");
@@ -116,6 +120,14 @@ export function HatchForm() {
       >
         {preview ? (
           <span />
+        ) : another ? (
+          <button
+            type="button"
+            onClick={cancelHatch}
+            className="btn px-2 py-1 text-ui text-text-dim"
+          >
+            Cancel
+          </button>
         ) : (
           <button
             type="button"
@@ -149,7 +161,7 @@ export function HatchForm() {
         )}
       >
         <div className="text-center text-ui text-text-dim">
-          Name your herzie
+          {another ? "Name your new herzie" : "Name your herzie"}
         </div>
 
         <input

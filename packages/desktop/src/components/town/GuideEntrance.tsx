@@ -35,7 +35,8 @@ export function GuideEntrance() {
   const arriving = useTutorial().arriving;
   const hatch = useHatch();
   /** A herzie's hatching here, or has and its guide's due: not seen yet. */
-  const due = arriving || (hatch.phase !== "none" && !hatch.preview);
+  const due =
+    arriving || (hatch.phase !== "none" && !hatch.preview && !hatch.another);
   const rift = useMemo<Rift>(
     () => ({
       key: "guide-in",

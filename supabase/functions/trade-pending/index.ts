@@ -12,10 +12,14 @@
  * game logic worth vendoring into `_shared/game-server.ts`.
  */
 import { createClient } from "@supabase/supabase-js";
+import {
+  activePlayer,
+  authenticateAccount,
+  isAuthError,
+} from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 Deno.serve(async (request) => {
@@ -27,26 +31,8 @@ Deno.serve(async (request) => {
   }
 
   // --- Authenticate the caller's access token ---
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return jsonResponse(
-      { error: "Missing or invalid Authorization header" },
-      401,
-    );
-  }
-  const token = authHeader.slice(7);
-
-  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const {
-    data: { user },
-    error: authError,
-  } = await authClient.auth.getUser(token);
-
-  if (authError || !user) {
-    return jsonResponse({ error: "Invalid or expired token" }, 401);
-  }
+  const auth = await authenticateAccount(request);
+  if (isAuthError(auth)) return auth;
 
   try {
     const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
@@ -59,11 +45,17 @@ Deno.serve(async (request) => {
     // 5s per hidden client, so it was the single largest source of those
     // writes.
 
-    // Check for pending trades where this user is the target
+    // An account with no herzie has nobody to trade with.
+    const userId = await activePlayer(admin, auth.accountId);
+    if (!userId) {
+      return jsonResponse({ pending: null });
+    }
+
+    // Check for pending trades where this player is the target
     const { data: pending } = await admin
       .from("trades")
       .select("id, initiator_id")
-      .eq("target_id", user.id)
+      .eq("target_id", userId)
       .eq("state", "pending")
       .gt("expires_at", new Date().toISOString())
       .order("created_at", { ascending: false })

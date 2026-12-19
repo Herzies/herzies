@@ -13,7 +13,8 @@ import { useSyncExternalStore } from "react";
 // card, a loadout tab or a skill's badge onto it; dragged between slots, two
 // swap, and dragged off the bar, a slot empties. Kept in localStorage, per
 // device, like the "!"s (met.ts): a slot that comes back empty on a new
-// machine is harmless.
+// machine is harmless. Each herzie has a bar of its own (setHotbarOwner):
+// what one carries and has learned isn't what another does.
 
 /** How many slots the bar has. */
 export const HOTBAR_SIZE = 8;
@@ -81,9 +82,17 @@ function fromFourSlots(raw: Record<string, unknown>): (string | null)[] {
   return out;
 }
 
+/** Whose bar this is: its friend code. Null: nobody's yet, and the bar is
+ * the one saved before herzies had one each. */
+let owner: string | null = null;
+
+function storageKey(): string {
+  return owner === null ? STORAGE_KEY : `${STORAGE_KEY}:${owner}`;
+}
+
 function load(): { slots: HotbarSlots; offered: Set<number> } {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+    const raw = JSON.parse(localStorage.getItem(storageKey()) ?? "null");
     const offered = new Set<number>(
       Array.isArray(raw?.offered) ? raw.offered : [],
     );
@@ -100,6 +109,27 @@ function load(): { slots: HotbarSlots; offered: Set<number> } {
 }
 
 let { slots, offered } = load();
+
+/** From main.tsx: the herzie being played (its friend code). The bar shown
+ * is that herzie's from here on. */
+export function setHotbarOwner(code: string): void {
+  if (owner === code) return;
+  owner = code;
+  try {
+    // The bar saved before herzies had one each goes to the first herzie
+    // to come: the one its player set it up for.
+    const unowned = localStorage.getItem(STORAGE_KEY);
+    if (unowned !== null) {
+      if (localStorage.getItem(storageKey()) === null)
+        localStorage.setItem(storageKey(), unowned);
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Private mode: nothing was saved to hand over.
+  }
+  ({ slots, offered } = load());
+  for (const l of listeners) l();
+}
 
 /** A skill just learned (your class's `n`th, past the first two): onto the
  * first empty slot, once, so one moved off it isn't put back. */
@@ -118,7 +148,7 @@ export function offerSkillSlot(n: number): void {
 function save() {
   try {
     localStorage.setItem(
-      STORAGE_KEY,
+      storageKey(),
       JSON.stringify({ slots, offered: [...offered] }),
     );
   } catch {

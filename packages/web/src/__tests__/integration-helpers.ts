@@ -36,11 +36,29 @@ export function getUserClient(accessToken: string): SupabaseClient {
 
 let userCounter = 0;
 
-/** Create a test user in Supabase Auth and return their ID + access token */
-export async function createTestUser(): Promise<{
+/** A signed-in test login, and the player id its herzie has or will have. */
+export interface TestUser {
   userId: string;
+  accountId: string;
   accessToken: string;
-}> {
+}
+
+/** The login behind each player id createTestUser has handed out. */
+const accountOfPlayer = new Map<string, string>();
+
+/**
+ * Create a test user in Supabase Auth and return their ids + access token.
+ *
+ * `userId` is the PLAYER id their herzie will have (createTestHerzie), which
+ * is what game tables and RPCs are keyed by. `accountId` is the login. The
+ * two differ on purpose: an account's later herzies have a key of their own
+ * (00190), and code that passes a login's id where a player's belongs then
+ * finds nothing here, instead of passing because the two happened to match.
+ *
+ * A herzie registered through POST /api/herzie is the account's first, and
+ * is keyed by `accountId`.
+ */
+export async function createTestUser(): Promise<TestUser> {
   userCounter++;
   const email = `test-${Date.now()}-${userCounter}@herzies.test`;
   const password = "test-password-123";
@@ -68,8 +86,12 @@ export async function createTestUser(): Promise<{
     throw new Error(`Failed to sign in test user: ${signInError?.message}`);
   }
 
+  const userId = crypto.randomUUID();
+  accountOfPlayer.set(userId, data.user.id);
+
   return {
-    userId: data.user.id,
+    userId,
+    accountId: data.user.id,
     accessToken: session.session.access_token,
   };
 }
@@ -151,14 +173,19 @@ export async function getUnits(userId: string): Promise<
   return data ?? [];
 }
 
-/** Create a herzie row for a test user */
+/** Create a herzie row for a test user, keyed by their player id. */
 export async function createTestHerzie(
   userId: string,
   overrides: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
   const admin = getAdminClient();
+  const accountId = accountOfPlayer.get(userId);
+  if (!accountId) {
+    throw new Error("createTestHerzie: userId is not from createTestUser");
+  }
   const defaults = {
     user_id: userId,
+    account_id: accountId,
     name: `TestHerzie-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     friend_code: `HERZ-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
     appearance: {
@@ -217,6 +244,24 @@ export async function createTestHerzie(
   return fresh ?? data;
 }
 
+/**
+ * Another herzie on a test user's account, benched beside the one they
+ * play. Returns its player id.
+ */
+export async function createBenchedHerzie(
+  accountId: string,
+  overrides: Record<string, unknown> = {},
+): Promise<string> {
+  const userId = crypto.randomUUID();
+  accountOfPlayer.set(userId, accountId);
+  await createTestHerzie(userId, {
+    active: false,
+    benched_at: new Date().toISOString(),
+    ...overrides,
+  });
+  return userId;
+}
+
 /** Clean up all test data (call in afterEach/afterAll) */
 export async function cleanupTestData() {
   const admin = getAdminClient();
@@ -244,9 +289,9 @@ export async function cleanupTestData() {
     .from("trades")
     .delete()
     .neq("id", "00000000-0000-0000-0000-000000000000");
-  // Orders reference auth.users with no ON DELETE CASCADE, so a player who has
-  // one can't be deleted below — the delete fails quietly and the user (and
-  // their fixed-session-id orders) leak into the next run.
+  // Orders outlive the login they were made under (00194), so they'd stay
+  // behind the users deleted below, and their fixed session ids would clash
+  // with the next run's.
   await admin
     .from("store_orders")
     .delete()
@@ -262,7 +307,7 @@ export async function cleanupTestData() {
     await admin
       .from("herzies")
       .delete()
-      .in("user_id", ids.slice(i, i + 100));
+      .in("account_id", ids.slice(i, i + 100));
   }
 
   // Delete test users from auth

@@ -1,8 +1,8 @@
 /**
  * Integration tests for 00154: the Wilds' loot. A card dropped when taken
  * down (escrow, taking it, giving it back, the lazy return), caches opened
- * once, being on the Wilds for the listening bonus, and the Crafting
- * Station's crafting and tuning routes.
+ * once, being on the Wilds for the listening bonus, and the crafting route
+ * (the Void's, in Town).
  *
  * Requires: `npx supabase start`
  */
@@ -11,14 +11,11 @@ import { randomUUID } from "node:crypto";
 import {
   BANK_SLOT_COUNT,
   recipeFor,
-  TUNING_MAX_LEVEL,
-  tuningCost,
   WILDS_LISTEN_LABEL,
 } from "@herzies/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST as syncRoute } from "@/app/api/sync/route";
 import { POST as craftRoute } from "@/app/api/wilds/craft/route";
-import { POST as tuneRoute } from "@/app/api/wilds/tune/route";
 import {
   authenticatedRequest,
   cleanupTestData,
@@ -291,13 +288,11 @@ describe("being on the Wilds", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The Crafting Station
+// Crafting (the Void)
 // ---------------------------------------------------------------------------
 
 const craft = (token: string, recipe: string) =>
   craftRoute(authenticatedRequest("/wilds/craft", token, { recipe }));
-const tune = (token: string, unitId: string) =>
-  tuneRoute(authenticatedRequest("/wilds/tune", token, { unitId }));
 
 describe("crafting a Wilds instrument", () => {
   const lute = recipeFor("wildwood-lute");
@@ -336,7 +331,7 @@ describe("crafting a Wilds instrument", () => {
       return ((await res.json()) as { error: string }).error;
     };
     expect(await errorOf(none.accessToken, "not-a-recipe")).toMatch(
-      /doesn't know/,
+      /doesn't know how to make that/,
     );
     expect(await errorOf(none.accessToken)).toBe("You need a Lute in your bag");
     expect(await errorOf(worn.accessToken)).toBe("Take your Lute off first");
@@ -359,64 +354,5 @@ describe("crafting a Wilds instrument", () => {
     const res = await craft(user.accessToken, "wildwood-lute");
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe("Your Lute is in your other loadout");
-  });
-});
-
-describe("tuning an instrument", () => {
-  /** Enough bits for every step there is. */
-  const plenty = {
-    tonewood: 30,
-    "sky-string": 20,
-    "storm-hide": 10,
-    resonite: 2,
-  };
-
-  it("raises one copy a level, worn or not, for that level's bits", async () => {
-    const user = await player({
-      inventory_v2: { lute: 1, ...plenty },
-      equipped: { main_hand: "lute" },
-      item_upgrades: { lute: 2 },
-    });
-    const [unit] = (await getUnits(user.userId)).filter(
-      (u) => u.item_id === "lute",
-    );
-    const res = await tune(user.accessToken, unit.id);
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json).toMatchObject({ ok: true, newLevel: 3 });
-    const cost = tuningCost(2) as Record<string, number>;
-    const units = await getUnits(user.userId);
-    expect(units.find((u) => u.id === unit.id)).toMatchObject({
-      upgrade_level: 3,
-      equipped_slot: "main_hand",
-    });
-    for (const [bit, n] of Object.entries(cost)) {
-      expect(count(units, bit)).toBe(plenty[bit as keyof typeof plenty] - n);
-    }
-  });
-
-  it("stops at the cap, takes only instruments, and wants the bits", async () => {
-    const user = await player({
-      inventory_v2: { lute: 1, cd: 1, tonewood: 1 },
-      item_upgrades: { lute: TUNING_MAX_LEVEL },
-    });
-    const units = await getUnits(user.userId);
-    const lute = units.find((u) => u.item_id === "lute");
-    const cd = units.find((u) => u.item_id === "cd");
-    if (!lute || !cd) throw new Error("seed");
-    const errorOf = async (unitId: string) => {
-      const res = await tune(user.accessToken, unitId);
-      expect(res.status).toBe(400);
-      return ((await res.json()) as { error: string }).error;
-    };
-    expect(await errorOf(lute.id)).toMatch(/only goes to \+6/);
-    expect(await errorOf(cd.id)).toBe("Only class instruments can be tuned");
-    expect(await errorOf(randomUUID())).toBe("You don't own that card");
-
-    await admin()
-      .from("item_units")
-      .update({ upgrade_level: 0 })
-      .eq("id", lute.id);
-    expect(await errorOf(lute.id)).toBe("You don't have enough bits for that");
   });
 });

@@ -1,4 +1,4 @@
-import { type ItemDef, RARITY_COLORS } from "@herzies/shared";
+import { type ItemDef, RARITY_COLORS, upgradedName } from "@herzies/shared";
 import { BOSS_STAND } from "@herzies/shared/combat";
 import { itemVoxelMeshes, lootPillarMaterial } from "@herzies/shared/gl";
 import type { LootDrop } from "@herzies/shared/town-net";
@@ -321,6 +321,8 @@ export type Phase =
 export type Drop = {
   key: string;
   item: ItemDef;
+  /** Its upgrade level (0: plain). */
+  level: number;
   tier: LootTier;
   color: string;
   spot: Vec2;
@@ -412,7 +414,7 @@ function Drops({
   const drops = useMemo<Drop[]>(() => {
     const known = loot.flatMap((l) => {
       const item = lootItem(l.item);
-      return item ? [{ dropId: l.id, item }] : [];
+      return item ? [{ dropId: l.id, item, level: l.level ?? 0 }] : [];
     });
     // Out of the boss toward you; or (the dev drop) tossed out a little way
     // in front of you, wherever you are.
@@ -455,8 +457,9 @@ function Drops({
             z: townSave.z + fz * 0.5,
           }
         : BOSS_ORIGIN;
-    return known.map(({ dropId, item }, i) => ({
+    return known.map(({ dropId, item, level }, i) => ({
       dropId,
+      level,
       here,
       origin,
       apex: here ? 1.1 : LOOT.apex,
@@ -574,7 +577,7 @@ export function useDropLoop(
     const bySpirit = d.phase === "fetching";
     if (errand === d) errand = null;
     claimed.delete(d);
-    const name = d.item.name;
+    const name = upgradedName(d.item.name, d.level);
     // No room after all (the bag filled meanwhile): the spirit leaves it
     // lying where it was, until there is.
     if (
@@ -1120,7 +1123,7 @@ export function DropView({ drop }: { drop: Drop }) {
               className="whitespace-nowrap text-[11px] font-bold [text-shadow:0_1px_2px_#000,0_0_6px_#000] transition-opacity duration-200"
               style={{ color: drop.color, opacity: 0 }}
             >
-              {drop.item.name}
+              {upgradedName(drop.item.name, drop.level)}
             </div>
           </Html>
         ) : null}

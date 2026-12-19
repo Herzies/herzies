@@ -6,11 +6,15 @@
 #   scripts/local.sh up                 functions + web (:3101) + Town (:8797), Ctrl-C stops all
 #   scripts/local.sh desktop            the desktop app against them (quit the installed beta first)
 #   scripts/local.sh desktop-release    the same, as a release build (the production-only window handlers)
-#   scripts/local.sh herzie EMAIL LVL   set a local herzie's level (xp and stage to match)
+#   scripts/local.sh herzie EMAIL LVL [NAME]  set a local herzie's level (xp and stage to match): the selected one, or NAME
 #   scripts/local.sh fresh EMAIL        a local herzie as it hatched, back in the tutorial: nothing
 #                                       owned, earned or learned (then log out and in, in the app)
 #   scripts/local.sh unhatch EMAIL      no herzie at all, to hatch one from the start: the login
 #                                       stays (then log out and in, in the app: not just a restart)
+#   scripts/local.sh alt EMAIL NAME [LVL]  another herzie for the login, benched, with a slot
+#                                       opened for it: to switch to without levelling for the slot
+#   scripts/local.sh purge EMAIL        the login's deleted herzies gone for good now, as after
+#                                       their seven days (delete one in the app first)
 #   scripts/local.sh boss [HP] [LOBBY]  open the cave's lobby now; the fight locks in LOBBY
 #                                       minutes (default 3) with HP per herzie (default 20000)
 #   scripts/local.sh tower [HOURS]      open the Tower (its portal in Town) for a few hours
@@ -54,6 +58,12 @@ load_stack() {
 }
 
 psql_local() { docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -At "$@"; }
+
+# SQL for the player id (herzies.user_id) of the herzie a login is playing.
+# A login's id is not its herzie's key (00190).
+player_of() {
+  echo "(select h.user_id from public.herzies h join auth.users a on a.id = h.account_id where a.email = '$1' and h.active)"
+}
 
 cmd_up() {
   load_stack
@@ -137,7 +147,8 @@ cmd_desktop_release() {
 }
 
 cmd_herzie() {
-  local email="${1:?email}" level="${2:?level}"
+  # The selected herzie, or the one called `name`.
+  local email="${1:?email}" level="${2:?level}" name="${3:-}"
   # Cumulative XP for the level (totalXpForLevel) and its stage
   # (stageForLevel), so the next sync doesn't move it back.
   psql_local <<SQL
@@ -147,7 +158,9 @@ update public.herzies h
                from generate_series(2, $level) i),
        stage = case when $level >= 25 then 3 when $level >= 10 then 2 else 1 end
   from auth.users u
- where u.id = h.user_id and u.email = '$email'
+ where u.id = h.account_id and u.email = '$email'
+   and h.deleted_at is null
+   and case when '$name' = '' then h.active else h.name = '$name' end
 returning h.name, h.level, h.stage, h.class,
           h.stat_stamina, h.stat_sonic, h.stat_euphony, h.stat_timing;
 SQL
@@ -165,10 +178,10 @@ cmd_fresh() {
   psql_local <<SQL
 do \$\$
 declare
-  u uuid := (select id from auth.users where email = '$email');
+  u uuid := $(player_of "$email");
   sets text;
 begin
-  if u is null then raise exception 'no local user %', '$email'; end if;
+  if u is null then raise exception 'no local herzie for %', '$email'; end if;
   delete from public.market_listings where seller_id = u;
   delete from public.loadout_items where user_id = u;
   delete from public.item_units where user_id = u;
@@ -190,7 +203,9 @@ begin
      and column_name not in (
        -- Who it is, and what's its player's rather than its own.
        'id', 'user_id', 'name', 'friend_code', 'appearance', 'created_at',
-       'friend_codes', 'share_listening', 'gm',
+       'friend_codes', 'share_listening',
+       -- Whether it's the one its account plays.
+       'active', 'deleted_at', 'benched_at',
        -- Drawn from its copies, which are gone.
        'inventory_v2', 'item_upgrades', 'equipped',
        'tutorial');
@@ -201,15 +216,18 @@ end
 \$\$;
 select h.name, h.level, h.stage, h.class, h.tutorial, h.crystal_attunes, h.currency,
        (select count(*) from public.item_units x where x.user_id = h.user_id) as items
-  from public.herzies h join auth.users u on u.id = h.user_id where u.email = '$email';
+  from public.herzies h join auth.users u on u.id = h.account_id
+ where u.email = '$email' and h.active;
 SQL
 }
 
 # No herzie at all, to hatch one from the start. The login stays, with what's
-# the player's rather than the herzie's (a Spotify link, orders, chat,
-# friend requests, trades). What hangs off the herzie's row goes with it (its
-# copies, skills, titles, duels, listings, guild); what it earned that's
-# kept by the login instead is cleared here.
+# the account's rather than a herzie's (a Spotify link, orders). Everything
+# keyed by the herzie goes with its row (00190); the Spotify plays already
+# counted, which the login keeps, are cleared here.
+#
+# The account has had a herzie, so the next one it hatches gets a player id
+# of its own rather than the login's.
 #
 # The app keeps the herzie it last had, and registers it again the next time
 # it logs in: log out in the app (which forgets it), then in again.
@@ -218,22 +236,65 @@ cmd_unhatch() {
   psql_local <<SQL
 do \$\$
 declare
-  u uuid := (select id from auth.users where email = '$email');
-  t text;
+  a uuid := (select id from auth.users where email = '$email');
   gone text;
 begin
-  if u is null then raise exception 'no local user %', '$email'; end if;
-  foreach t in array array[
-    'user_quests', 'listen_log', 'spotify_play_log', 'herzie_xp_monthly',
-    'event_claims', 'hint_plays', 'boss_damage', 'merchant_purchases',
-    'tower_progress', 'tower_daily', 'tower_chests']
-  loop
-    execute format('delete from public.%I where user_id = %L', t, u);
-  end loop;
-  delete from public.herzies where user_id = u returning name into gone;
+  if a is null then raise exception 'no local user %', '$email'; end if;
+  delete from public.spotify_play_log where user_id = a;
+  with d as (delete from public.herzies where account_id = a returning name)
+  select string_agg(name, ', ') into gone from d;
   raise notice '%', coalesce('unhatched ' || gone, 'no herzie to unhatch');
 end
 \$\$;
+SQL
+}
+
+# Another herzie for a login that has one, benched beside it and looking the
+# same, at LVL (default 1). The slot it takes is opened whatever the levels
+# say, so the Select herzie screen can be tried at once. Three at most.
+cmd_alt() {
+  local email="${1:?email}" name="${2:?name}" level="${3:-1}"
+  psql_local <<SQL
+do \$\$
+declare
+  a uuid := (select id from auth.users where email = '$email');
+  n int;
+begin
+  if a is null then raise exception 'no local user %', '$email'; end if;
+  select count(*) into n from public.herzies where account_id = a and deleted_at is null;
+  if n = 0 then raise exception '% has no herzie yet: hatch one in the app first', '$email'; end if;
+  if n >= 3 then raise exception '% already has three herzies', '$email'; end if;
+  insert into public.herzies (
+    user_id, account_id, active, benched_at, name, friend_code, appearance, level, xp, stage)
+  select gen_random_uuid(), a, false, now(), '$name',
+         'HERZ-' || upper(substr(md5(random()::text), 1, 4)), h.appearance, $level,
+         (select coalesce(sum(floor(100 * power(i, 1.5))), 0) from generate_series(2, $level) i),
+         case when $level >= 25 then 3 when $level >= 10 then 2 else 1 end
+    from public.herzies h
+   where h.account_id = a and h.active;
+  update public.accounts set slots = greatest(slots, n + 1) where account_id = a;
+end
+\$\$;
+select h.name, h.level, h.stage, h.active
+  from public.herzies h join auth.users u on u.id = h.account_id
+ where u.email = '$email' order by h.created_at;
+SQL
+}
+
+# What the nightly purge does to a login's deleted herzies once their seven
+# days are up, now: they're gone for good, and what was bought for them is
+# the selected herzie's. Other logins' deleted herzies keep their days.
+cmd_purge() {
+  local email="${1:?email}"
+  psql_local <<SQL
+update public.herzies h
+   set deleted_at = now() - public.herzie_restore_window()
+  from auth.users u
+ where u.id = h.account_id and u.email = '$email' and h.deleted_at is not null;
+select 'purged ' || public.purge_deleted_herzies();
+select h.name, h.level, h.active
+  from public.herzies h join auth.users u on u.id = h.account_id
+ where u.email = '$email' order by h.created_at;
 SQL
 }
 
@@ -251,10 +312,10 @@ cmd_kit() {
   psql_local <<SQL
 do \$\$
 declare
-  u uuid := (select id from auth.users where email = '$email');
+  u uuid := $(player_of "$email");
   r record;
 begin
-  if u is null then raise exception 'no local user %', '$email'; end if;
+  if u is null then raise exception 'no local herzie for %', '$email'; end if;
   update public.herzies set class = '$class' where user_id = u;
   insert into public.item_units (user_id, item_id)
   select u, i.id from public.items i
@@ -286,7 +347,8 @@ begin
 end
 \$\$;
 select h.name, h.level, h.stage, h.class, h.equipped
-  from public.herzies h join auth.users u on u.id = h.user_id where u.email = '$email';
+  from public.herzies h join auth.users u on u.id = h.account_id
+ where u.email = '$email' and h.active;
 SQL
 }
 
@@ -347,6 +409,8 @@ case "${1:-}" in
   herzie) shift; cmd_herzie "$@" ;;
   fresh) shift; cmd_fresh "$@" ;;
   unhatch) shift; cmd_unhatch "$@" ;;
+  alt) shift; cmd_alt "$@" ;;
+  purge) shift; cmd_purge "$@" ;;
   kit) shift; cmd_kit "$@" ;;
   bot) shift; cmd_bot "$@" ;;
   boss) shift; cmd_boss "$@" ;;

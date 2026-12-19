@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { authenticateRequest, isAuthError } from "@/lib/auth";
+import { authenticateAccount, isAuthError } from "@/lib/auth";
 import { findArtistImage } from "@/lib/spotify";
 
 /**
@@ -9,7 +9,7 @@ import { findArtistImage } from "@/lib/spotify";
  * GET /api/artist-image?artist=NAME
  */
 export async function GET(request: Request) {
-  const auth = await authenticateRequest(request);
+  const auth = await authenticateAccount(request);
   if (isAuthError(auth)) return auth;
 
   const artist = new URL(request.url).searchParams.get("artist")?.trim();

@@ -17,7 +17,7 @@ import {
 import { createAdminClient } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
-  const { userId } = await authenticateRequestOptional(request);
+  const { accountId, userId } = await authenticateRequestOptional(request);
   const admin = createAdminClient();
   const now = new Date();
 
@@ -49,7 +49,7 @@ export async function GET(request: Request) {
           e.config as SongHuntConfig,
           now,
           false,
-          userId,
+          accountId,
         );
       } else if (e.type === "boss_fight") {
         config = await buildBossFightConfig(

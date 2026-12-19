@@ -54,6 +54,7 @@ export async function POST(request: Request) {
     .from("herzies")
     .select("user_id, name, friend_code")
     .eq("friend_code", targetFriendCode)
+    .is("deleted_at", null)
     .single();
 
   if (!target) {

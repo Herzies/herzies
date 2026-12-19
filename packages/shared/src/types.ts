@@ -202,6 +202,9 @@ export interface PendingDrop {
   /** It lies on the Wilds (a cache's loot, or listened for there): shown
    * and picked up only there, and gone once their event is over. */
   wilds?: boolean;
+  /** The level it came upgraded to (DROP_UPGRADE_ODDS), and the copy it
+   * turns into once picked up has. Absent at +0. */
+  upgradeLevel?: number;
 }
 
 /** Notification that another player wants to be your friend */

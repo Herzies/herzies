@@ -23,6 +23,11 @@
  * upgrade flow.
  */
 import { createClient } from "@supabase/supabase-js";
+import {
+  activePlayer,
+  authenticateAccount,
+  isAuthError,
+} from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import {
   filterDroppablePool,
@@ -32,10 +37,9 @@ import {
 } from "../_shared/shared/game-rules.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-// Mathias's own user id (auth.users.email = novasism@gmail.com) — see the
+// Mathias's own account id (auth.users.email = novasism@gmail.com) — see the
 // module doc comment for why this endpoint is restricted to it.
 const OWNER_USER_ID = "920a6cf8-3f1c-4274-b549-39d976ee6ee0";
 
@@ -48,28 +52,10 @@ Deno.serve(async (request) => {
   }
 
   // --- Authenticate the caller's access token ---
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return jsonResponse(
-      { error: "Missing or invalid Authorization header" },
-      401,
-    );
-  }
-  const token = authHeader.slice(7);
+  const auth = await authenticateAccount(request);
+  if (isAuthError(auth)) return auth;
 
-  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const {
-    data: { user },
-    error: authError,
-  } = await authClient.auth.getUser(token);
-
-  if (authError || !user) {
-    return jsonResponse({ error: "Invalid or expired token" }, 401);
-  }
-
-  if (user.id !== OWNER_USER_ID) {
+  if (auth.accountId !== OWNER_USER_ID) {
     return jsonResponse({ error: "Not available for this account" }, 403);
   }
 
@@ -88,6 +74,10 @@ Deno.serve(async (request) => {
     const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    // The drop goes to the herzie the account is playing as.
+    const userId = await activePlayer(admin, auth.accountId);
+    if (!userId) return jsonResponse({ error: "Herzie not found" }, 404);
 
     const { data: pool } = await admin
       .from("items")
@@ -117,7 +107,7 @@ Deno.serve(async (request) => {
 
     const { data: row, error } = await admin
       .from("pending_drops")
-      .insert({ user_id: user.id, item_id: picked.id })
+      .insert({ user_id: userId, item_id: picked.id })
       .select("id, item_id, dropped_at")
       .single();
 

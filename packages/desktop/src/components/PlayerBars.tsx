@@ -46,11 +46,16 @@ export const PLAYER_CARD_TOWN = "bg-black/45";
  * gone (or you leave the Wilds).
  */
 export function PlayerBars({
+  herzie,
   level,
   progress,
   xp,
   className,
 }: {
+  /** Whose they are (its friend code). Another herzie's exp bar is shown
+   * as it stands: it didn't gain the levels between the last one's and
+   * its own, so the bar doesn't run up through them. */
+  herzie?: string;
   level: number;
   /** 0..1 through the current level. */
   progress: number;
@@ -82,6 +87,7 @@ export function PlayerBars({
         />
       ) : null}
       <ExpBar
+        key={herzie}
         progress={progress}
         level={level}
         xp={xp}

@@ -41,6 +41,7 @@ const jsonLd = {
   sameAs: [
     "https://github.com/Herzies/herzies",
     "https://discord.gg/DxECVqT5sh",
+    "https://slowtaxi.itch.io/herzies",
   ],
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
 };

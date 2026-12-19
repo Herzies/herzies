@@ -54,15 +54,19 @@ export async function POST(request: Request) {
     let toGround = false;
     const { data: order } = await admin
       .from("store_orders")
-      .select("user_id, grant_item_id, status")
+      .select("grant_item_id, status")
       .eq("stripe_checkout_session_id", session.id)
       .maybeSingle();
 
     if (order?.grant_item_id && order.status !== "completed") {
+      // The herzie the grant will land on, by the rule the RPC itself uses.
+      const { data: playerId } = await admin.rpc("store_order_player", {
+        p_session_id: session.id,
+      });
       const { data: herzie } = await admin
         .from("herzies")
         .select("inventory_v2, equipped, bank_expansions")
-        .eq("user_id", order.user_id as string)
+        .eq("user_id", playerId as string)
         .single();
 
       toGround = !hasRoomFor(

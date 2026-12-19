@@ -8,6 +8,7 @@ import {
   ItemTypeIcon,
   isBankFull,
   levelProgress,
+  upgradedName,
 } from "@herzies/shared";
 import { useEffect, useRef, useState } from "react";
 import { useReportHomeStage } from "../hooks/useStageAlignment";
@@ -33,6 +34,7 @@ import { Tooltip } from "./Tooltip";
 interface GroundDrop {
   id: string;
   itemId: string;
+  level: number;
   /** Ground position, percent from the left, assigned once at spawn. */
   x: number;
 }
@@ -114,7 +116,16 @@ export function HomeView({
   // Any number of drops can be pending at once — every item is independently
   // collectible. Not the Wilds' own, which are only picked up there.
   const dropItems: GroundDrop[] = pendingDrops.flatMap((d) =>
-    d.wilds ? [] : [{ id: d.id, itemId: d.itemId, x: realDropX(d.id) }],
+    d.wilds
+      ? []
+      : [
+          {
+            id: d.id,
+            itemId: d.itemId,
+            level: d.upgradeLevel ?? 0,
+            x: realDropX(d.id),
+          },
+        ],
   );
 
   // Returns whether the drop was actually collected — the Rust side already
@@ -131,14 +142,20 @@ export function HomeView({
     // hasRoomFor, not isBankFull: another copy of a stackable already in the
     // bank shares its slot and still fits at capacity.
     if (!hasRoomFor(inventory, equipped, drop.itemId, capacity)) {
-      const name = getItem(drop.itemId)?.name ?? drop.itemId;
+      const name = upgradedName(
+        getItem(drop.itemId)?.name ?? drop.itemId,
+        drop.level,
+      );
       onActivity?.(`Bag full — couldn't pick up "${name}"`);
       return false;
     }
     setCollectingIds((prev) => new Set(prev).add(drop.id));
     // In the bag now, and said now (the app adds it before the server's
     // answer); a refusal says so after.
-    const name = getItem(drop.itemId)?.name ?? drop.itemId;
+    const name = upgradedName(
+      getItem(drop.itemId)?.name ?? drop.itemId,
+      drop.level,
+    );
     const pickup = announcePickup(name);
     try {
       const outcome = await herzies.collectDrop(drop.id);
@@ -242,6 +259,7 @@ export function HomeView({
         {herzie.class && ` · ${CLASS_DEFS[herzie.class].name}`}
       </div>
       <PlayerBars
+        herzie={herzie.friendCode}
         level={herzie.level}
         progress={levelProgress(herzie)}
         xp={herzie.xp}
@@ -334,7 +352,9 @@ export function HomeView({
                   className="pointer-events-auto absolute bottom-0 -translate-x-1/2"
                   style={{ left: `${drop.x}%` }}
                 >
-                  <Tooltip label={item?.name ?? drop.itemId}>
+                  <Tooltip
+                    label={upgradedName(item?.name ?? drop.itemId, drop.level)}
+                  >
                     <button
                       type="button"
                       // mousedown (not click) so a held-down button can be
