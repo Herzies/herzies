@@ -29,7 +29,14 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import type { Update } from "@tauri-apps/plugin-updater";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { ChatPanel } from "./components/ChatPanel";
 import {
@@ -56,6 +63,7 @@ import { OverlayWindow } from "./components/OverlayWindow";
 import { ProfileView } from "./components/ProfileView";
 import { PromptOverlay } from "./components/PromptOverlay";
 import { QuestsView } from "./components/QuestsView";
+import { SelectHerzieView } from "./components/SelectHerzieView";
 import { SettingsView } from "./components/SettingsView";
 import { SkillsPanel } from "./components/SkillsPanel";
 import { SplashScreen } from "./components/SplashScreen";
@@ -75,9 +83,12 @@ import { setCrystal } from "./components/town/crystalState";
 import { homeDropFeed } from "./components/town/dropSpots";
 import { setOwnedEmotes } from "./components/town/emotes";
 import {
+  failSwap,
   feedHatch,
   getHatch,
+  hatchAnother,
   previewHatch,
+  swapOut,
   useHatch,
 } from "./components/town/hatch";
 import {
@@ -85,7 +96,9 @@ import {
   useHomeMode,
   useWorldSettled,
 } from "./components/town/homeMode";
-import { townNet } from "./components/town/net/townNet";
+import { setHotbarOwner } from "./components/town/hotbarSlots";
+import { townHerzieChanged, townNet } from "./components/town/net/townNet";
+import { goToMap, townSave } from "./components/town/runtime";
 import { UpdateAvailableOverlay } from "./components/UpdateAvailableOverlay";
 import { WhatsNewOverlay } from "./components/WhatsNewOverlay";
 import { useOptimisticUnits } from "./hooks/useOptimisticUnits";
@@ -359,8 +372,11 @@ function App() {
   // A window over Home has the keys: nobody walks off. Nor in the tutorial,
   // until it's time for the World.
   // Nor while a herzie's hatching there (town/hatch): nobody yet, or one
-  // on its way out of its hole. Home's own UI waits for it too.
-  const hatching = useHatch().phase !== "none";
+  // on its way out of its hole. Home's own UI waits for it too: its stage,
+  // which a herzie swapped in for another does without (the UI stays up).
+  const hatch = useHatch();
+  const hatching = hatch.phase !== "none";
+  const hatchStage = hatching && !hatch.swap;
   useEffect(() => {
     homeMode.setLocked(
       overlay !== null || hatching || (tutorialLocked && !tutorialWorld),
@@ -368,7 +384,7 @@ function App() {
   }, [overlay, hatching, tutorialLocked, tutorialWorld]);
   /** The night it hatches under, a moment longer: it fades as Home's UI
    * comes up. */
-  const hatchSkyShown = useLinger(hatching, HATCH_SKY_FADE_MS);
+  const hatchSkyShown = useLinger(hatchStage, HATCH_SKY_FADE_MS);
   /** Real OS full screen (the menu's toggle, or the OS's own way in and
    * out): the world's screens take the big window's layout, and the
    * window's size is left alone until it's back out. */
@@ -420,12 +436,20 @@ function App() {
     setLeavingOverlay((l) => (l === id ? null : l));
   /** Go straight to `v`: a base closes any window; a window opens over the
    * current base. (switchView is the guarded, toggling version.) */
-  const setView = useCallback((v: View) => {
-    if (isBase(v)) {
-      setBase(v);
-      setOverlay(null);
-    } else setOverlay(v);
-  }, []);
+  const setView = useCallback(
+    (v: View) => {
+      if (isBase(v)) {
+        setBase(v);
+        setOverlay(null);
+        return;
+      }
+      // A herzie's swapped in at Home, so its screen takes you there: where
+      // there's a Home to go to (not from an island you fight on).
+      if (v === "herzies" && !homeBlocked) setBase("home");
+      setOverlay(v);
+    },
+    [homeBlocked],
+  );
   // Bumped when the player re-selects the tab they're already on (click or
   // shortcut), so a view that's drilled into a sub-screen — Town → George,
   // Social → a profile — goes back to its top level.
@@ -558,6 +582,20 @@ function App() {
     setMenuOpen(false);
     requestScreen(null);
   }, [tutorialLocked, requestScreen]);
+  // A hatching has Home to itself (town/hatch). Hatching another herzie,
+  // the one that was there is only out of sight: what was open over it is
+  // shut, and nothing of its opens (switchView) or shows (popups) until
+  // it's back, or the new one's there.
+  useEffect(() => {
+    if (!hatching) return;
+    setOverlay(null);
+    setMenuOpen(false);
+    requestScreen(null);
+  }, [hatching, requestScreen]);
+  /** Whether what comes for the herzie may show over the app: a trade or a
+   * friend asking, an update, what's new, a class to choose, a title, a
+   * notice. */
+  const popups = !hatching;
   /** The screen EventsView has open (the bulletin board, a visitor), over
    * Home or the Town. */
   const [eventsPanel, setEventsPanel] = useState<string | null>(null);
@@ -631,6 +669,33 @@ function App() {
   useEffect(() => {
     feedHatch(herzieKnown ? friendCode : undefined);
   }, [herzieKnown, friendCode]);
+  // Each herzie has a hotbar of its own.
+  useEffect(() => {
+    if (friendCode) setHotbarOwner(friendCode);
+  }, [friendCode]);
+  // Another herzie is the one being played: switched to (here, or on another
+  // device, which a sync brings) or hatched beside the one before. The Town
+  // still has the last one in it, on its ticket, and whatever's open is the
+  // last one's: out, and back in as this one, at Home with nothing over it.
+  const herzieId = rawState.herzie?.id ?? null;
+  const playedHerzie = useRef(herzieId);
+  useEffect(() => {
+    const before = playedHerzie.current;
+    playedHerzie.current = herzieId;
+    if (before === null || herzieId === null || before === herzieId) return;
+    if (townSave.map !== "home") goToMap("home");
+    townHerzieChanged();
+    setBase("home");
+    setOverlay(null);
+    setMenuOpen(false);
+    requestScreen(null);
+    setTradeActive(false);
+    setIncomingTradeId(null);
+    setTradeTarget(null);
+    setChatProfileCode(null);
+    setSelfProfile(null);
+    setDeepLinkItem(null);
+  }, [herzieId, requestScreen]);
   const musicHeard = !!rawState.nowPlaying && !ghostMode;
   const wearables = useMemo(() => wearableUnits(state.units), [state.units]);
   const guideWorn = state.equipped.spirit === GUIDE_SPIRIT;
@@ -738,8 +803,8 @@ function App() {
     });
     const unlistenLog = onLogActivity(addLog);
     const unlistenDeepLink = herzies.onDeepLink((payload) => {
-      // Nothing opens over the tutorial.
-      if (getTutorial().locked) return;
+      // Nothing opens over the tutorial, nor over a hatching.
+      if (getTutorial().locked || getHatch().phase !== "none") return;
       if (payload.startsWith("trade:")) {
         const tradeId = payload.slice("trade:".length);
         rememberTradeReturnView();
@@ -973,6 +1038,8 @@ function App() {
     (v: View, toggle = false): boolean => {
       // Its window again, from its tab or shortcut (`toggle`): close it.
       const closing = toggle && !isBase(v) && v === overlay;
+      // Nothing opens over a hatching: it has Home to itself.
+      if (hatching && v !== "home" && !closing) return false;
       // Leaving an in-progress trade needs confirmation. The trade itself stays
       // open server-side and can be rejoined from Social → Trades.
       if (overlay === "trade" && (v !== "trade" || closing) && tradeActive) {
@@ -1010,7 +1077,7 @@ function App() {
       setView(v);
       return true;
     },
-    [base, overlay, tradeActive, setView, statsBeside],
+    [base, overlay, tradeActive, setView, statsBeside, hatching],
   );
 
   // Walking off at Home: out into the Town.
@@ -1474,10 +1541,10 @@ function App() {
         )}
       >
         {/* The night a herzie hatches under, where Home's sky goes. */}
-        {hatchSkyShown ? <HatchSky fading={!hatching} /> : null}
+        {hatchSkyShown ? <HatchSky fading={!hatchStage} /> : null}
         {/* Home's sky (an equipped scenery item's), under the world: it
             shows as the world fades away round the herzie at Home. */}
-        {homeSkyShown && herzie && !hatching ? (
+        {homeSkyShown && herzie && !hatchStage ? (
           <HomeSky
             userId={herzie.friendCode}
             isPlaying={!!state.nowPlaying}
@@ -1565,7 +1632,7 @@ function App() {
             (base !== "home" ||
               herzieStageTop === null ||
               !standInShown ||
-              hatching) &&
+              hatchStage) &&
               "hidden",
             // The world's herzie has taken over: this one fades out from
             // under it, standing in the same spot.
@@ -1619,7 +1686,7 @@ function App() {
             base === "home" ? "flex" : "hidden",
             homeInWorld && "pointer-events-none",
             // Laid out all the same (Home's stage is measured from it).
-            hatching && "invisible opacity-0",
+            hatchStage && "invisible opacity-0",
           )}
         >
           <HomeView
@@ -1643,7 +1710,7 @@ function App() {
         className={cn(
           "relative -mx-3 transition-opacity duration-500",
           townWorld && "h-0",
-          hatching && "invisible opacity-0",
+          hatchStage && "invisible opacity-0",
         )}
       >
         <div
@@ -1699,7 +1766,7 @@ function App() {
             "pointer-events-none fixed bottom-3 z-65 flex transition-opacity duration-300",
             // The big window: the nav at the bottom right, together.
             bigWindow ? "right-3" : "inset-x-3",
-            (endScreen || hatching) && "opacity-0",
+            (endScreen || hatchStage) && "opacity-0",
           )}
         >
           <div
@@ -1708,7 +1775,7 @@ function App() {
             // between them leaves the Town clickable.
             className={cn(
               "w-full",
-              !endScreen && !hatching && "[&_button]:pointer-events-auto",
+              !endScreen && !hatchStage && "[&_button]:pointer-events-auto",
             )}
           >
             {/* Just hatched: nothing to press until its guide's there. */}
@@ -1775,9 +1842,13 @@ function App() {
       )}
 
       {/* The windows over Home or the Town (OverlayWindow). Mounted all
-          along, like the screens, so each keeps its state between visits. */}
+          along, like the screens, so each keeps its state between visits.
+          The herzie's own are keyed by it, so they're made anew for
+          another herzie: what each had open or picked was the last one's.
+          They're siblings, so each key names its window too. */}
       {herzie && (
         <OverlayWindow
+          key={`profile:${herzie.id}`}
           open={overlay === "profile"}
           onClosed={windowClosed("profile")}
           onClose={closeWindow}
@@ -1832,7 +1903,7 @@ function App() {
       {/* The deck and the bag: one window, a tab each (the menu has an item
           for each too). InventoryView portals into it. */}
       {herzie && (
-        <>
+        <Fragment key={`inventory:${herzie.id}`}>
           <OverlayWindow
             open={isInventory(overlay)}
             onClosed={() =>
@@ -1880,11 +1951,12 @@ function App() {
             onTabLanded={onTabLanded}
             wide={bigWindow}
           />
-        </>
+        </Fragment>
       )}
 
       {herzie && (
         <OverlayWindow
+          key={`stats:${herzie.id}`}
           open={overlay === "stats" || statsBesideOpen}
           onClosed={windowClosed("stats")}
           onClose={statsBesideOpen ? () => setStatsBeside(false) : closeWindow}
@@ -1911,6 +1983,7 @@ function App() {
 
       {herzie?.class && (
         <OverlayWindow
+          key={`skills:${herzie.id}`}
           open={overlay === "skills"}
           onClosed={windowClosed("skills")}
           onClose={closeWindow}
@@ -1928,6 +2001,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={`friends:${herzie.id}`}
           open={overlay === "friends"}
           onClosed={windowClosed("friends")}
           onClose={closeWindow}
@@ -1962,6 +2036,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={`quests:${herzie.id}`}
           open={overlay === "quests"}
           onClosed={windowClosed("quests")}
           onClose={closeWindow}
@@ -1976,6 +2051,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={`leaderboard:${herzie.id}`}
           open={overlay === "leaderboard"}
           onClosed={windowClosed("leaderboard")}
           onClose={closeWindow}
@@ -1994,6 +2070,7 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={`trade:${herzie.id}`}
           open={overlay === "trade"}
           onClosed={windowClosed("trade")}
           onClose={closeWindow}
@@ -2019,6 +2096,50 @@ function App() {
               // Back to the window the trade started from (Social, say), or
               // to the screen underneath.
               setOverlay(tradeReturnViewRef.current);
+            }}
+          />
+        </OverlayWindow>
+      )}
+
+      {herzie && (
+        <OverlayWindow
+          open={overlay === "herzies"}
+          onClosed={windowClosed("herzies")}
+          onClose={closeWindow}
+          title="Select herzie"
+          centered
+          inTown={townWorld}
+          noStage
+          className="overflow-y-auto"
+        >
+          <SelectHerzieView
+            active={windowShown("herzies")}
+            herzieId={herzie.id}
+            // Opening it goes Home (setView); out where there's no Home to
+            // go to, it opens where you are.
+            blocked={
+              tradeActive
+                ? "Finish or leave your trade first."
+                : base !== "home"
+                  ? "You can't swap herzies out here. Head back to Town first."
+                  : null
+            }
+            swapping={hatch.swap}
+            onSwap={async (ask) => {
+              // The hole opens at Home, and this window shuts with every
+              // other (a hatching has Home to itself): the swap's seen.
+              if (!(await swapOut())) return;
+              try {
+                await ask();
+              } catch (e) {
+                // The hole gives the herzie back, and the window says why.
+                failSwap();
+                setOverlay("herzies");
+                throw e;
+              }
+            }}
+            onHatch={() => {
+              if (switchView("home")) hatchAnother();
             }}
           />
         </OverlayWindow>
@@ -2109,7 +2230,7 @@ function App() {
         </PromptOverlay>
       )}
 
-      {herzie && showIncomingTradeOverlay && pendingIncoming && (
+      {herzie && popups && showIncomingTradeOverlay && pendingIncoming && (
         <IncomingTradeOverlay
           request={pendingIncoming}
           busy={incomingTradeDeclineBusy ? "ignore" : null}
@@ -2118,7 +2239,7 @@ function App() {
         />
       )}
 
-      {herzie && showIncomingFriendOverlay && pendingFriend && (
+      {herzie && popups && showIncomingFriendOverlay && pendingFriend && (
         <IncomingFriendOverlay
           request={pendingFriend}
           busy={friendOverlayBusy}
@@ -2129,6 +2250,7 @@ function App() {
       )}
 
       {herzie &&
+        popups &&
         !splashShowing &&
         !tutorialLocked &&
         availableUpdate &&
@@ -2165,7 +2287,7 @@ function App() {
         />
       )}
 
-      {herzie && classChoice && (
+      {herzie && popups && classChoice && (
         <ClassChoiceOverlay
           onChoose={async (c) => {
             await herzies.chooseClass(c);
@@ -2175,7 +2297,7 @@ function App() {
         />
       )}
 
-      {herzie && !splashShowing && whatsNewVersion && (
+      {herzie && popups && !splashShowing && whatsNewVersion && (
         <WhatsNewOverlay
           version={whatsNewVersion}
           highlights={
@@ -2208,12 +2330,12 @@ function App() {
       )}
 
       {/* Nobody yet: a name to give, and nothing else (town/hatch). */}
-      {hatching && <HatchForm />}
+      {hatchStage && <HatchForm />}
 
       {/* Short messages that matter now (lib/notices.ts). */}
-      <Notices />
+      {popups && <Notices />}
       {/* New titles, announced (TitleToast). */}
-      {herzie && (
+      {herzie && popups && (
         <TitleToasts
           newTitles={rawState.newTitles ?? []}
           onOpenTitles={() => {

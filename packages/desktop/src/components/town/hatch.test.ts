@@ -10,11 +10,14 @@ vi.mock("./sfx", () => ({
 }));
 
 import {
+  cancelHatch,
   closeHatchPreview,
   failHatch,
+  failSwap,
   feedHatch,
   getHatch,
   HATCH,
+  hatchAnother,
   hatchLandedAt,
   hatchPose,
   hatchRift,
@@ -22,6 +25,7 @@ import {
   previewHatch,
   resetHatch,
   stepHatch,
+  swapOut,
 } from "./hatch";
 import { RIFT } from "./vfx/Rifts";
 
@@ -43,7 +47,7 @@ beforeEach(() => {
 describe("a hatching", () => {
   it("keeps its hole working until the scene draws the herzie hatched, then drops it out", () => {
     feedHatch(null);
-    expect(getHatch()).toEqual({ phase: "naming", preview: false });
+    expect(getHatch()).toMatchObject({ phase: "naming", preview: false });
     expect(hatchPose(performance.now())?.scale).toBe(0);
     pressHatch();
     expect(getHatch().phase).toBe("hole");
@@ -116,7 +120,7 @@ describe("a hatching", () => {
   it("previews with the herzie that's there: no guide to wait for", () => {
     feedHatch("HERZ-5");
     previewHatch();
-    expect(getHatch()).toEqual({ phase: "naming", preview: true });
+    expect(getHatch()).toMatchObject({ phase: "naming", preview: true });
     closeHatchPreview();
     expect(getHatch().phase).toBe("none");
     previewHatch();
@@ -125,6 +129,111 @@ describe("a hatching", () => {
     expect(getHatch().phase).toBe("out");
     expect(tutorial.awaitGuide).not.toHaveBeenCalled();
     frames(HATCH.dropMs + HATCH.landMs + HATCH.standMs + 50, "HERZ-5");
-    expect(getHatch()).toEqual({ phase: "none", preview: false });
+    expect(getHatch()).toMatchObject({ phase: "none", preview: false });
+  });
+
+  it("hatches another herzie beside the one there, letting go only of the new one", () => {
+    feedHatch("HERZ-1");
+    hatchAnother();
+    expect(getHatch()).toEqual({
+      phase: "naming",
+      preview: false,
+      another: true,
+      swap: false,
+    });
+    // The one that's there steps out of sight while the name's given.
+    expect(hatchPose(performance.now())?.scale).toBe(0);
+    pressHatch();
+    // No guide: its player has had the tutorial.
+    expect(tutorial.awaitGuide).not.toHaveBeenCalled();
+    // The scene still draws the herzie that was there. It isn't the one
+    // hatching: not let go, however long the server takes.
+    frames(WORK + HATCH.giveUpMs + 2_000, "HERZ-1");
+    expect(getHatch().phase).toBe("hole");
+    feedHatch("HERZ-2");
+    frames(RIFT.settleMs + 100, "HERZ-2");
+    expect(getHatch().phase).toBe("out");
+    frames(HATCH.dropMs + HATCH.landMs + HATCH.standMs + 50, "HERZ-2");
+    expect(getHatch()).toEqual({
+      phase: "none",
+      preview: false,
+      another: false,
+      swap: false,
+    });
+    expect(tutorial.awaitGuide).not.toHaveBeenCalled();
+  });
+
+  it("swaps the herzie there for another: up into the hole, which lets go of the other one only", async () => {
+    feedHatch("HERZ-1");
+    const drawnIn = swapOut();
+    expect(getHatch()).toMatchObject({ phase: "in", swap: true });
+    // Itself until the hole's open over it, then on its way up.
+    expect(hatchPose(performance.now())).toMatchObject({ scale: 1, fall: 0 });
+    frames(RIFT.openMs + HATCH.pullMs / 2, "HERZ-1");
+    const rising = hatchPose(performance.now());
+    expect(rising?.scale).toBeLessThan(1);
+    expect(rising?.fall).toBeGreaterThan(0);
+    // No swap asked of the server until it's out of sight.
+    frames(HATCH.pullMs / 2 + 32, "HERZ-1");
+    await expect(drawnIn).resolves.toBe(true);
+    expect(getHatch().phase).toBe("hole");
+    expect(hatchPose(performance.now())?.scale).toBe(0);
+    // The server's slow: the one that went in isn't let back out.
+    frames(HATCH.swapMs + HATCH.giveUpMs + 2_000, "HERZ-1");
+    expect(getHatch().phase).toBe("hole");
+    feedHatch("HERZ-2");
+    frames(RIFT.settleMs + 100, "HERZ-2");
+    expect(getHatch().phase).toBe("out");
+    // Home's UI is up round it: over as soon as it's landed.
+    frames(HATCH.dropMs + HATCH.landMs + 50, "HERZ-2");
+    expect(getHatch()).toMatchObject({ phase: "none", swap: false });
+    expect(tutorial.awaitGuide).not.toHaveBeenCalled();
+  });
+
+  it("lets the herzie back out of the hole when the swap's refused", async () => {
+    feedHatch("HERZ-1");
+    const drawnIn = swapOut();
+    frames(RIFT.openMs + HATCH.pullMs + 32, "HERZ-1");
+    await drawnIn;
+    failSwap();
+    expect(getHatch()).toMatchObject({ phase: "out", swap: true });
+    frames(HATCH.dropMs + HATCH.landMs + 50, "HERZ-1");
+    expect(hatchPose(performance.now())).toBeNull();
+    expect(getHatch().phase).toBe("none");
+  });
+
+  it("swaps nothing while a herzie's hatching, and calls a swap off at logout", async () => {
+    feedHatch("HERZ-1");
+    hatchAnother();
+    await expect(swapOut()).resolves.toBe(false);
+    expect(getHatch()).toMatchObject({ phase: "naming", swap: false });
+    cancelHatch();
+    const drawnIn = swapOut();
+    feedHatch(undefined);
+    // Never in the hole: the server isn't asked.
+    await expect(drawnIn).resolves.toBe(false);
+    expect(getHatch().phase).toBe("none");
+  });
+
+  it("asks another herzie's name again when the server won't have it, and can be called off", () => {
+    feedHatch("HERZ-1");
+    hatchAnother();
+    pressHatch();
+    failHatch();
+    expect(getHatch()).toMatchObject({ phase: "naming", another: true });
+    cancelHatch();
+    // The herzie that was there is back as it was.
+    expect(getHatch()).toMatchObject({ phase: "none", another: false });
+    expect(hatchPose(performance.now())).toBeNull();
+  });
+
+  it("can't call off a first herzie's hatching: there's nobody to go back to", () => {
+    feedHatch(null);
+    cancelHatch();
+    expect(getHatch().phase).toBe("naming");
+    // Nor start another's with nobody there.
+    resetHatch();
+    hatchAnother();
+    expect(getHatch().phase).toBe("none");
   });
 });

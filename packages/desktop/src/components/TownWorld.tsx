@@ -212,7 +212,7 @@ export function TownWorld({
   const guided =
     tutorial.step !== null ||
     tutorial.arriving ||
-    (hatch.phase !== "none" && !hatch.preview);
+    (hatch.phase !== "none" && !hatch.preview && !hatch.another);
   const attuning = useAttuning();
   // The Town tab is mounted (hidden) for the app's whole life, so wait for
   // it to be opened before loading the 3D world and starting a WebGL
@@ -412,7 +412,7 @@ export function TownWorld({
         home && "town-home",
       )}
     >
-      {net.status === "outdated" ? (
+      {net.status === "outdated" && hatch.phase === "none" ? (
         <div className="pointer-events-none absolute top-[calc(var(--hud-top,0px)+0.75rem)] right-3 z-30 rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white/70">
           Update Herzies to see other players
         </div>
@@ -444,6 +444,7 @@ export function TownWorld({
                   {profile.classLabel && ` · ${profile.classLabel}`}
                 </div>
                 <PlayerBars
+                  herzie={profile.friendCode}
                   level={profile.level}
                   progress={profile.progress}
                   xp={profile.xp}

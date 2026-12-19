@@ -1,6 +1,6 @@
 import { BANK_EXPANSION, getItem, isEmoteId } from "@herzies/shared";
 import { NextResponse } from "next/server";
-import { authenticateRequest, isAuthError } from "@/lib/auth";
+import { authenticateAccount, isAuthError } from "@/lib/auth";
 import { getStripe } from "@/lib/stripe";
 
 /**
@@ -29,7 +29,7 @@ import { getStripe } from "@/lib/stripe";
  * costs a Stripe API request.
  */
 export async function GET(request: Request) {
-  const auth = await authenticateRequest(request);
+  const auth = await authenticateAccount(request);
   if (isAuthError(auth)) return auth;
 
   // No Stripe configured: an empty premium list, not an error. The store's

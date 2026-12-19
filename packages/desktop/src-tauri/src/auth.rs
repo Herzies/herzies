@@ -306,7 +306,7 @@ async fn finish_login(app: &AppHandle, body: &str) -> Result<(), LoginError> {
             s.herzie.clone()
         };
         if let Some(herzie) = herzie_clone {
-            if let Ok(registered) = api::api_register_herzie(&client, &herzie).await {
+            if let Ok(registered) = api::api_register_herzie(&client, &herzie, false).await {
                 storage::save_herzie(&registered);
                 let mut s = state.lock().unwrap();
                 s.herzie = Some(registered);

@@ -39,7 +39,7 @@ describe("POST /api/friends/add (send friend request)", () => {
   });
 
   it("returns 400 when adding yourself", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(createMockAdmin() as never);
 
     const res = await POST(
@@ -51,7 +51,7 @@ describe("POST /api/friends/add (send friend request)", () => {
   });
 
   it("returns 403 when myCode does not match caller's herzie", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         herzies: { data: { friend_code: "HERZ-REAL", friend_codes: [] } },
@@ -65,7 +65,7 @@ describe("POST /api/friends/add (send friend request)", () => {
   });
 
   it("returns 409 when already friends", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         herzies: {
@@ -81,7 +81,7 @@ describe("POST /api/friends/add (send friend request)", () => {
   });
 
   it("creates a pending request without making them friends yet", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     const admin = createMockAdmin({
       herzies: {
         data: { friend_code: "HERZ-ME", friend_codes: [], user_id: "user-2" },

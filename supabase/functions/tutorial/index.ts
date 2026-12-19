@@ -21,13 +21,17 @@ import {
   tutorialStep,
 } from "../_shared/shared/game-server.ts";
 import { isTutorialAction } from "../_shared/shared/game-rules.ts";
+import {
+  activePlayer,
+  authenticateAccount,
+  isAuthError,
+} from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-// Mathias's own user id: see debug-spawn-drop.
+// Mathias's own account id: see debug-spawn-drop.
 const OWNER_USER_ID = "920a6cf8-3f1c-4274-b549-39d976ee6ee0";
 /** A local stack: the CLI serves the functions over plain http (kong). */
 const LOCAL_STACK = !SUPABASE_URL.startsWith("https://");
@@ -40,23 +44,8 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Method not allowed" }, 405);
   }
 
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return jsonResponse(
-      { error: "Missing or invalid Authorization header" },
-      401,
-    );
-  }
-  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const {
-    data: { user },
-    error: authError,
-  } = await authClient.auth.getUser(authHeader.slice(7));
-  if (authError || !user) {
-    return jsonResponse({ error: "Invalid or expired token" }, 401);
-  }
+  const auth = await authenticateAccount(request);
+  if (isAuthError(auth)) return auth;
 
   let action: unknown;
   try {
@@ -67,7 +56,11 @@ Deno.serve(async (request) => {
   if (!isTutorialAction(action)) {
     return jsonResponse({ error: "Unknown action" }, 400);
   }
-  if (action === "restart" && !LOCAL_STACK && user.id !== OWNER_USER_ID) {
+  if (
+    action === "restart" &&
+    !LOCAL_STACK &&
+    auth.accountId !== OWNER_USER_ID
+  ) {
     return jsonResponse({ error: "Not available for this account" }, 403);
   }
 
@@ -75,8 +68,10 @@ Deno.serve(async (request) => {
     const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+    const userId = await activePlayer(admin, auth.accountId);
+    if (!userId) return jsonResponse({ error: "Herzie not found" }, 404);
     const enabled = await crystalEnabled(admin);
-    const result = await tutorialStep(admin, user.id, action, {
+    const result = await tutorialStep(admin, userId, action, {
       crystalEnabled: enabled,
     });
     if (!result) return jsonResponse({ error: "Herzie not found" }, 404);

@@ -60,10 +60,10 @@ import {
   type LootDrop,
   verifyVitalsRequest,
 } from "../_shared/shared/town-net.ts";
+import { authenticateRequest, isAuthError } from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const TOWN_TICKET_SECRET = Deno.env.get("TOWN_TICKET_SECRET");
 
@@ -828,23 +828,9 @@ function duelOf(msg: {
 }
 
 async function handlePlayer(request: Request, body: string): Promise<Response> {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return jsonResponse(
-      { error: "Missing or invalid Authorization header" },
-      401,
-    );
-  }
-  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const {
-    data: { user },
-    error: authError,
-  } = await authClient.auth.getUser(authHeader.slice(7));
-  if (authError || !user) {
-    return jsonResponse({ error: "Invalid or expired token" }, 401);
-  }
+  const auth = await authenticateRequest(request);
+  if (isAuthError(auth)) return auth;
+  const { userId } = auth;
   let msg: { action?: string };
   try {
     msg = JSON.parse(body || "{}");
@@ -854,7 +840,7 @@ async function handlePlayer(request: Request, body: string): Promise<Response> {
   const db = admin();
   if (msg.action === "respawn") {
     try {
-      const vitals = await rpc(db, "respawn_herzie", { p_user: user.id });
+      const vitals = await rpc(db, "respawn_herzie", { p_user: userId });
       if (!vitals) return jsonResponse({ error: "No herzie" }, 404);
       return jsonResponse({ vitals });
     } catch {
@@ -863,7 +849,7 @@ async function handlePlayer(request: Request, body: string): Promise<Response> {
   }
   if (msg.action === "vitals") {
     try {
-      const vitals = await rpc(db, "herzie_vitals", { p_user: user.id });
+      const vitals = await rpc(db, "herzie_vitals", { p_user: userId });
       if (!vitals) return jsonResponse({ error: "No herzie" }, 404);
       return jsonResponse({ vitals });
     } catch {

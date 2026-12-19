@@ -37,7 +37,7 @@ describe("POST /api/trade/create", () => {
   });
 
   it("returns 400 on missing targetFriendCode", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(createMockAdmin() as never);
 
     const res = await POST(fakeRequest({}));
@@ -45,7 +45,7 @@ describe("POST /api/trade/create", () => {
   });
 
   it("returns 409 when initiator already has an active trade", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         trades: { data: { id: "existing-trade" } },
@@ -57,7 +57,7 @@ describe("POST /api/trade/create", () => {
   });
 
   it("returns 404 when target friend code not found", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
 
     let tradeCallCount = 0;
     const admin = createMockAdmin();
@@ -82,7 +82,7 @@ describe("POST /api/trade/create", () => {
   });
 
   it("returns 400 when trading with yourself", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
 
     const admin = createMockAdmin();
     let tradeCallCount = 0;

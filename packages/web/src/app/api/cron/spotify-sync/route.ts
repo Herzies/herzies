@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { verifySecret } from "@/lib/admin-auth";
+import { activePlayer } from "@/lib/auth";
 import { noteQuestTrack, processSync } from "@/lib/game-server";
 import type { SpotifyConnection } from "@/lib/spotify";
 import { getRecentlyPlayed, getValidAccessToken } from "@/lib/spotify";
@@ -59,11 +60,17 @@ async function syncUser(
   admin: ReturnType<typeof createAdminClient>,
   connection: SpotifyConnection,
 ): Promise<"synced" | "skipped"> {
+  // A Spotify link is the account's (connection.user_id is the login). What it
+  // hears goes to the herzie the account is playing; with none, there is
+  // nobody to credit.
+  const playerId = await activePlayer(admin, connection.user_id);
+  if (!playerId) return "skipped";
+
   // Skip if CLI daemon is actively syncing (last sync within 2 minutes)
   const { data: herzie } = await admin
     .from("herzies")
     .select("last_synced_at")
-    .eq("user_id", connection.user_id)
+    .eq("user_id", playerId)
     .single();
 
   if (herzie?.last_synced_at) {
@@ -119,14 +126,14 @@ async function syncUser(
       }
 
       // Quests move first: "never heard them before" means no row yet.
-      await noteQuestTrack(admin, connection.user_id, {
+      await noteQuestTrack(admin, playerId, {
         title: track.trackName,
         artist: track.artistName,
       });
 
       // Log to listen_log for stats
       await admin.from("listen_log").insert({
-        user_id: connection.user_id,
+        user_id: playerId,
         track_name: track.trackName,
         artist_name: track.artistName,
         source: "spotify",
@@ -139,7 +146,7 @@ async function syncUser(
   if (totalMinutes > 0) {
     await processSync(
       admin,
-      connection.user_id,
+      playerId,
       null, // no now_playing
       totalMinutes,
       ["pop"], // v1: default genre (Spotify recently-played doesn't include genre)

@@ -1235,6 +1235,7 @@ export async function processSync(
     const found = await checkSecretTrackEvents(
       admin,
       userId,
+      row.account_id as string,
       nowPlaying.title,
       nowPlaying.artist,
       notifiedHunts,
@@ -1252,12 +1253,14 @@ export async function processSync(
     for (const hunt of activeHunts) {
       if (notifiedHunts.includes(hunt.id)) continue;
 
-      // Check if user already claimed this hunt (they'd get the item_granted notif instead)
+      // Check if this account already claimed this hunt (it got the
+      // item_granted notif instead, on whichever herzie found it; a claim is
+      // once per account, 00193)
       const { data: ownClaim } = await admin
         .from("event_claims")
         .select("id")
         .eq("event_id", hunt.id)
-        .eq("user_id", userId)
+        .eq("account_id", row.account_id as string)
         .maybeSingle();
 
       if (ownClaim) continue;
@@ -1337,10 +1340,15 @@ export async function processSync(
   // auto-collect, event reward grants) has already committed by this point, and
   // `updateData` never touches inventory_v2/equipped — so this reflects them,
   // and piggybacking on the update costs no extra round trip.
+  //
+  // Only while it's still the herzie being played: a sync that was under way
+  // when its account switched away must not write over a benched herzie
+  // (which earns nothing and plays nothing, 00192).
   const { data: syncedRow } = await admin
     .from("herzies")
     .update(updateData)
     .eq("user_id", userId)
+    .eq("active", true)
     .select("inventory_v2, equipped, item_upgrades, bank_expansions, emotes")
     .single();
 
@@ -1559,6 +1567,7 @@ export async function loadFriendRequests(
 async function checkSecretTrackEvents(
   admin: SupabaseClient,
   userId: string,
+  accountId: string,
   title: string,
   artist: string,
   notifiedHunts: string[],
@@ -1591,12 +1600,12 @@ async function checkSecretTrackEvents(
     const maxClaims = (config.maxClaims as number | undefined) ?? Infinity;
     if ((totalClaims ?? 0) >= maxClaims) continue;
 
-    // Check if this user already claimed
+    // Check if this account already claimed (once per account, 00193)
     const { data: existingClaim } = await admin
       .from("event_claims")
       .select("id")
       .eq("event_id", event.id)
-      .eq("user_id", userId)
+      .eq("account_id", accountId)
       .single();
 
     if (existingClaim) continue;

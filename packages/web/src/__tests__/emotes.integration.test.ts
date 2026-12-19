@@ -70,7 +70,7 @@ afterAll(async () => {
   await cleanupTestData();
 }, 15000);
 
-type Player = { userId: string; accessToken: string };
+type Player = { userId: string; accountId: string; accessToken: string };
 
 async function makePlayer(
   overrides: Record<string, unknown> = {},
@@ -104,7 +104,7 @@ async function fulfilLatest(p: Player) {
   const { data: order } = await getAdminClient()
     .from("store_orders")
     .select("stripe_checkout_session_id")
-    .eq("user_id", p.userId)
+    .eq("user_id", p.accountId)
     .order("created_at", { ascending: false })
     .limit(1)
     .single();
@@ -139,7 +139,7 @@ describe("emotes", () => {
       .select(
         "grant_emote_id, grant_item_id, grant_bank_expansions, currency_amount",
       )
-      .eq("user_id", p.userId);
+      .eq("user_id", p.accountId);
     expect(orders).toEqual([
       {
         grant_emote_id: "wave",
@@ -170,7 +170,7 @@ describe("emotes", () => {
     const { data: orders } = await getAdminClient()
       .from("store_orders")
       .select("stripe_checkout_session_id")
-      .eq("user_id", p.userId);
+      .eq("user_id", p.accountId);
     for (const o of orders ?? []) {
       await getAdminClient().rpc("fulfill_store_order", {
         p_session_id: o.stripe_checkout_session_id,

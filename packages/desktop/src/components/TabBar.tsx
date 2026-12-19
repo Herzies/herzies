@@ -18,14 +18,15 @@ export type View =
   | "quests"
   | "trade"
   | "store"
+  | "herzies"
   | "settings";
 
 /** The windows the Menu button's tray opens, each with its shortcut. */
 type MenuItem = {
   id: View;
   label: string;
-  /** Shown as "[key]" to the label's left. */
-  key: string;
+  /** Shown as "[key]" to the label's left. None: the item has no shortcut. */
+  key?: string;
   colour?: "yellow";
 };
 
@@ -105,6 +106,7 @@ export function TabBar({
     { id: "quests", label: "Quests", key: "u" },
     { id: "leaderboard", label: "Leaderboard", key: "l" },
     { id: "store", label: "Premium", key: "p", colour: "yellow" },
+    { id: "herzies", label: "Select herzie" },
     { id: "settings", label: "Settings", key: "⌘," },
   ];
 
@@ -217,7 +219,7 @@ export function TabBar({
                 )}
               >
                 <span className="w-7 shrink-0 text-[10px] text-text-dim">
-                  [{item.key}]
+                  {item.key && `[${item.key}]`}
                 </span>
                 <span
                   {...(item.id === "deck" || item.id === "bag"

@@ -74,7 +74,7 @@ afterAll(async () => {
   await cleanupTestData();
 }, 15000);
 
-type Player = { userId: string; accessToken: string };
+type Player = { userId: string; accountId: string; accessToken: string };
 
 async function makePlayer(
   inventory: Record<string, number> = { cd: 1 },
@@ -117,7 +117,7 @@ async function buyExpansion(p: Player) {
   const { data: order } = await getAdminClient()
     .from("store_orders")
     .select("stripe_checkout_session_id")
-    .eq("user_id", p.userId)
+    .eq("user_id", p.accountId)
     .order("created_at", { ascending: false })
     .limit(1)
     .single();
@@ -175,7 +175,7 @@ describe("checkout", () => {
     const { data: orders } = await getAdminClient()
       .from("store_orders")
       .select("grant_bank_expansions, grant_item_id, currency_amount, status")
-      .eq("user_id", p.userId);
+      .eq("user_id", p.accountId);
     expect(orders).toEqual([
       {
         grant_bank_expansions: 1,
@@ -199,7 +199,7 @@ describe("checkout", () => {
     const { data: orders } = await getAdminClient()
       .from("store_orders")
       .select("id")
-      .eq("user_id", p.userId);
+      .eq("user_id", p.accountId);
     expect(orders).toEqual([]);
   });
 
@@ -244,7 +244,7 @@ describe("fulfilment", () => {
     const p = await makePlayer();
     const admin = getAdminClient();
     await admin.from("store_orders").insert({
-      user_id: p.userId,
+      user_id: p.accountId,
       product_id: "coins-x",
       stripe_checkout_session_id: `cs_coins_${p.userId}`,
       currency_amount: 500,
@@ -267,7 +267,7 @@ describe("fulfilment", () => {
     const { error } = await getAdminClient()
       .from("store_orders")
       .insert({
-        user_id: p.userId,
+        user_id: p.accountId,
         product_id: "x",
         stripe_checkout_session_id: `cs_both_${p.userId}`,
         currency_amount: 0,

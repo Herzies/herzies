@@ -119,13 +119,15 @@ export function townNet(): TownConnection {
       notify(
         why === "down"
           ? "You need some rest first."
-          : why === "locked"
-            ? "You left this fight for good: the cave is closed to you until it's over."
-            : tower
-              ? "The Tower is closed right now."
-              : why === "full"
-                ? "The lair is full right now. Try again in a moment."
-                : "The lair is sealed right now.",
+          : why === "sibling"
+            ? "Another of your herzies is in this fight already."
+            : why === "locked"
+              ? "You left this fight for good: the cave is closed to you until it's over."
+              : tower
+                ? "The Tower is closed right now."
+                : why === "full"
+                  ? "The lair is full right now. Try again in a moment."
+                  : "The lair is sealed right now.",
       );
       goToMap("home");
     },
@@ -181,6 +183,12 @@ export function townNet(): TownConnection {
   const clock = net.clock;
   setDrawDelaySource(() => (clock.synced ? clock.delay : MOB_DELAY_MS));
   return net;
+}
+
+/** Another herzie is the one being played (main.tsx): the room has the last
+ * one, on its ticket. Nothing to do before the first connection. */
+export function townHerzieChanged(): void {
+  net?.changeHerzie();
 }
 
 let users = 0;

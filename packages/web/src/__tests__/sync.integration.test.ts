@@ -38,7 +38,10 @@ async function backdateSyncClocks(userId: string, msAgo: number) {
 
 beforeAll(async () => {
   setLocalEnv();
-  user = await createTestUser();
+  // This user's herzie is registered through the route below, as an
+  // account's first: its player id is the login's own.
+  const created = await createTestUser();
+  user = { userId: created.accountId, accessToken: created.accessToken };
 }, 10000);
 
 afterAll(async () => {

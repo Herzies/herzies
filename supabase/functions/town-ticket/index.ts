@@ -3,7 +3,7 @@
  *
  * The Town server (a Cloudflare Durable Object, `packages/town-server`) has
  * no database access. It trusts whatever this function signs: the caller's
- * user id, herzie name and look, valid for ten minutes. The desktop app
+ * player id, herzie name and look, valid for ten minutes. The desktop app
  * fetches one before connecting and again to renew it or to show a new
  * outfit. Clients can't read `herzies` themselves, so the look has to come
  * from here (service role) — which also means nobody can walk around in
@@ -31,10 +31,14 @@ import {
   type ClassRole,
   isHerzieClass,
 } from "../_shared/shared/classes.ts";
+import {
+  accountIsGm,
+  authenticateRequest,
+  isAuthError,
+} from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const TOWN_TICKET_SECRET = Deno.env.get("TOWN_TICKET_SECRET");
 /** Where the Town server lives, so it can move without an app release. */
@@ -58,31 +62,17 @@ Deno.serve(async (request) => {
   }
 
   const map = new URL(request.url).searchParams.get("map");
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return jsonResponse(
-      { error: "Missing or invalid Authorization header" },
-      401,
-    );
-  }
-  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const {
-    data: { user },
-    error: authError,
-  } = await authClient.auth.getUser(authHeader.slice(7));
-  if (authError || !user) {
-    return jsonResponse({ error: "Invalid or expired token" }, 401);
-  }
+  const auth = await authenticateRequest(request);
+  if (isAuthError(auth)) return auth;
+  const { userId } = auth;
 
   const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
   const { data: herzie, error } = await admin
     .from("herzies")
-    .select("name, friend_code, stage, equipped, level, hp, hp_at, down, class, stat_stamina, stat_sonic, stat_euphony, stat_timing, emotes, gm, title")
-    .eq("user_id", user.id)
+    .select("name, friend_code, stage, equipped, level, hp, hp_at, down, class, stat_stamina, stat_sonic, stat_euphony, stat_timing, emotes, title, accounts(gm)")
+    .eq("user_id", userId)
     .maybeSingle();
   if (error) {
     return jsonResponse({ error: "Failed to load herzie" }, 500);
@@ -110,7 +100,7 @@ Deno.serve(async (request) => {
     now,
   );
   const { data: unitRows } = await admin.rpc("item_units_json", {
-    p_user_id: user.id,
+    p_user_id: userId,
   });
   // Items, stat points and the level's own, as the sync bills them.
   const stats = withStatPoints(
@@ -133,7 +123,7 @@ Deno.serve(async (request) => {
     const { data: skillRows } = await admin
       .from("herzie_skills")
       .select("skill_id, level")
-      .eq("user_id", user.id);
+      .eq("user_id", userId);
     // In the class's own order, the starter first: older apps keep only
     // the first skill a ticket names.
     const order: readonly string[] = isHerzieClass(herzie.class)
@@ -175,14 +165,29 @@ Deno.serve(async (request) => {
     // roster, and the boss grows to fit). A downed herzie only comes back
     // to a fight it's on the roster of, to wait for a Bard. The room
     // itself turns away one who left the fight for good.
-    if (vitals.down && !claim.locked?.roster.includes(user.id)) {
+    if (vitals.down && !claim.locked?.roster.includes(userId)) {
       return jsonResponse({ error: "Knocked out", reason: "down" }, 403);
+    }
+    // One herzie per account in a fight (00193): its loot is per roster
+    // member, not per herzie a player can bring.
+    const { data: siblingIn } = await admin.rpc("boss_sibling_joined", {
+      p_event: claim.event,
+      p_user: userId,
+    });
+    if (siblingIn) {
+      return jsonResponse(
+        {
+          error: "Another of your herzies is in this fight",
+          reason: "sibling",
+        },
+        403,
+      );
     }
     boss = claim;
   }
 
   // The Tower: only while a Tower event is on, and only on your feet. Each
-  // herzie has a room of their own there, named by their user id. The
+  // herzie has a room of their own there, named by their player id. The
   // claim (00161's open_tower_json) starts you one past the floor your
   // climb has reached, with its boons and its number.
   let tower: TownTicketPayload["tower"];
@@ -191,7 +196,7 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "Knocked out", reason: "down" }, 403);
     }
     const { data: open } = await admin.rpc("open_tower_json", {
-      p_user: user.id,
+      p_user: userId,
     });
     if (!open) {
       return jsonResponse(
@@ -215,7 +220,7 @@ Deno.serve(async (request) => {
   const exp = Math.floor(now / 1000) + TOWN_TICKET_TTL_S;
   const ticket = await signTownTicket(
     {
-      uid: user.id,
+      uid: userId,
       name: herzie.name,
       look: { seed: herzie.friend_code, stage: herzie.stage, equipped },
       exp,
@@ -240,7 +245,7 @@ Deno.serve(async (request) => {
         ? { em: herzie.emotes as string[] }
         : {}),
       // A game master (00133): other players see a "GM" mark on its name.
-      ...(herzie.gm ? { gm: true as const } : {}),
+      ...(accountIsGm(herzie.accounts) ? { gm: true as const } : {}),
       // The title it wears (00152), shown under its name in Town.
       ...(herzie.title ? { ti: herzie.title as string } : {}),
     },
@@ -252,7 +257,7 @@ Deno.serve(async (request) => {
     exp,
     vitals,
     champions: await championsOf(admin),
-    ...(tower ? { instance: user.id } : {}),
+    ...(tower ? { instance: userId } : {}),
   });
 });
 

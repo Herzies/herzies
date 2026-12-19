@@ -56,7 +56,8 @@ export async function GET(request: Request) {
       .in(
         "user_id",
         winners.map((w) => w.user_id),
-      );
+      )
+      .is("deleted_at", null);
 
     if (herziesError || !herzies) {
       return NextResponse.json({ entries: [] });
@@ -122,7 +123,8 @@ export async function GET(request: Request) {
     const { data: herzies, error: herziesError } = await admin
       .from("herzies")
       .select("user_id, name, level, stage, total_minutes_listened")
-      .in("user_id", [...best.keys()]);
+      .in("user_id", [...best.keys()])
+      .is("deleted_at", null);
     if (herziesError || !herzies) {
       return NextResponse.json({ entries: [] });
     }
@@ -171,7 +173,8 @@ export async function GET(request: Request) {
       .in(
         "user_id",
         rows.map((r) => r.user_id),
-      );
+      )
+      .is("deleted_at", null);
     if (herziesError || !herzies) {
       return NextResponse.json({ entries: [] });
     }
@@ -197,7 +200,8 @@ export async function GET(request: Request) {
 
   let query = admin
     .from("herzies")
-    .select("name, level, stage, total_minutes_listened, xp");
+    .select("name, level, stage, total_minutes_listened, xp")
+    .is("deleted_at", null);
   if (userIds) query = query.in("user_id", userIds);
   const { data, error } = await query
     .order("xp", { ascending: false })
@@ -235,7 +239,8 @@ async function friendUserIds(
   const { data: friends } = await admin
     .from("herzies")
     .select("user_id")
-    .in("friend_code", codes);
+    .in("friend_code", codes)
+    .is("deleted_at", null);
   return [userId, ...(friends ?? []).map((f) => f.user_id as string)];
 }
 

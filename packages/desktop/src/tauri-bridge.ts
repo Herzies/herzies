@@ -9,6 +9,7 @@ import type {
   GameEvent,
   Herzie,
   HerzieClass,
+  HerzieList,
   HerzieProfile,
   HerzieSkill,
   Inventory,
@@ -306,7 +307,28 @@ export const herzies = {
   logout: () => invoke<void>("logout"),
   /** The email of who's logged in; null with nobody logged in. */
   getAccountEmail: () => invoke<string | null>("get_account_email"),
-  registerHerzie: (name: string) => invoke<void>("register_herzie", { name }),
+  /** Hatches a herzie and plays it. `another`: beside the ones the account
+   * has, into a free slot. Rejects with what to tell the player. */
+  registerHerzie: (name: string, another = false) =>
+    invoke<void>("register_herzie", { name, another }),
+  /** The account's herzies and the slots it has opened. */
+  listHerzies: () => invoke<HerzieList>("list_herzies"),
+  /** Plays another of the account's herzies (its `Herzie.id`), on every
+   * device. The app's state brings it. Rejects with what to tell the
+   * player (it's on the Wilds). */
+  switchHerzie: (id: string) => invoke<void>("switch_herzie", { id }),
+  /** Deletes one of the account's herzies that isn't being played;
+   * `confirmName` is its name as the player typed it. Resolves with the
+   * account's herzies as they are now; rejects with what to tell the
+   * player. */
+  deleteHerzie: (id: string, confirmName: string) =>
+    invoke<HerzieList>("delete_herzie", { id, confirmName }),
+  /** Brings a deleted herzie back into a free slot. Resolves and rejects as
+   * deleteHerzie. */
+  restoreHerzie: (id: string) => invoke<HerzieList>("restore_herzie", { id }),
+  /** Gives up the account for good, every herzie with it, and logs out.
+   * Rejects with what to tell the player. */
+  deleteAccount: () => invoke<void>("delete_account"),
 
   /** `name` labels the activity line; the code is the fallback. */
   friendAdd: (code: string, name?: string) =>

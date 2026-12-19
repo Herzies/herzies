@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { authenticateRequest, isAuthError } from "@/lib/auth";
+import { authenticateAccount, isAuthError } from "@/lib/auth";
 import { LISTING_COLUMNS, toListing } from "@/lib/market";
 import { createAdminClient } from "@/lib/supabase-admin";
 
@@ -13,7 +13,7 @@ const MAX_ITEM_IDS = 100;
  * client); `?offset=` pages.
  */
 export async function GET(request: Request) {
-  const auth = await authenticateRequest(request);
+  const auth = await authenticateAccount(request);
   if (isAuthError(auth)) return auth;
 
   const params = new URL(request.url).searchParams;
