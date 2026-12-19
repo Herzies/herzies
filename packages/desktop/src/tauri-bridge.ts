@@ -419,6 +419,18 @@ export const herzies = {
       targetUnitId,
       protectionItemId,
     }),
+  /** Combines Power Dice in the Void: `DICE_COMBINE_COUNT` of `diceItemId`
+   * for one of the next up, `times` over. Throws with the server's error
+   * message (not enough of them, nothing to make of that die, bag full). */
+  combineDice: (diceItemId: string, times: number) =>
+    invoke<{
+      ok: boolean;
+      item: string;
+      made: number;
+      inventory: Inventory;
+      itemUpgrades: Record<string, number>;
+      units: ItemUnit[];
+    }>("combine_dice", { diceItemId, times }),
   /** Crafts a Wilds instrument from a `WILDS_RECIPES` recipe: consumes a base
    * instrument (keeping its upgrade level) plus crafting bits. Throws with the
    * server's error message (unknown recipe, not enough bits, bag full, …). */
@@ -431,17 +443,6 @@ export const herzies = {
       itemUpgrades: Record<string, number>;
       units: ItemUnit[];
     }>("craft_wilds_instrument", { recipe }),
-  /** Tunes one instrument copy (worn or not) up a level with crafting bits.
-   * Throws with the server's error message (not tunable, already at +6, not
-   * enough bits). */
-  tuneInstrument: (unitId: string) =>
-    invoke<{
-      ok: boolean;
-      newLevel: number;
-      inventory: Inventory;
-      itemUpgrades: Record<string, number>;
-      units: ItemUnit[];
-    }>("tune_instrument", { unitId }),
   /** Buys from a live merchant (Good ol' George, for coins) or treat_trader
    * (Nandor the Treatless, for treats). Throws with the server's message
    * (sold out, limit reached, not enough currency, …). `newCurrency` is

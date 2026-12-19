@@ -10,6 +10,7 @@ import {
   TOUCH_GRASS_KEY,
   TOWER_GUARD_KEY,
   touchGrassName,
+  VOID_KEY,
 } from "@herzies/shared";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
@@ -172,6 +173,7 @@ const RESIDENTS = [
   LIL_PRINCE_KEY,
   TOWER_GUARD_KEY,
   TOUCH_GRASS_KEY,
+  VOID_KEY,
 ];
 
 const noop = () => {};

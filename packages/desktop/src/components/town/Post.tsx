@@ -18,6 +18,7 @@ import { DistortionBuffer, SonicDistortionEffect } from "./vfx/distortion";
 import { HomeFadeEffect } from "./vfx/homeFade";
 import { LookEffect } from "./vfx/look";
 import { RainOverlayEffect } from "./vfx/rainOverlay";
+import { voidInScene } from "./vfx/theVoid";
 import { WEATHER_ON } from "./weather";
 
 /** How many frames the world's drawn, unseen, to warm it (see Post). */
@@ -55,7 +56,8 @@ type AOPass = NonNullable<
  *   resolution. Kept to a small, world-sized radius, and fading with
  *   distance so the haze stays the sky's colour.
  * - Distortion (`distort`): sound waves and portals bending the light
- *   behind them (see vfx/distortion.ts).
+ *   behind them (see vfx/distortion.ts), and the Void bending the light
+ *   of everything round it, its own light drawn over that (vfx/theVoid.ts).
  * - Home's fade: the world going see-through on the way Home (see
  *   homeMode, vfx/homeFade.ts). Settled at Home there's no world to draw
  *   at all: the composer stands down, and HomeLayer draws what's left.
@@ -129,6 +131,13 @@ export function Post({
       townLook.z = 0;
     };
   }, []);
+  // The Void is this pass's to draw while it's here (see TheVoid).
+  useEffect(() => {
+    voidInScene.drawn = distort;
+    return () => {
+      voidInScene.drawn = false;
+    };
+  }, [distort]);
   // Before the composer draws (it draws at priority 1).
   useFrame((_, delta) => {
     const w = warm.current;
@@ -200,6 +209,7 @@ export function Post({
     }
     if (distort) {
       effect.active = buffer.render(gl, camera);
+      effect.setVoid(camera);
       effect.warp = warpAmount();
       effect.warpDoor = warp.door;
     }

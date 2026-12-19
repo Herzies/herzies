@@ -1,3 +1,4 @@
+import { DICE_COMBINE_MAX_TIMES } from "@herzies/shared";
 import { z } from "zod";
 
 // --- Shared helpers ---
@@ -121,14 +122,16 @@ export const upgradeItemSchema = z.union([
   }),
 ]);
 
-/** The Crafting Station: craft a Wilds instrument (a WILDS_RECIPES id). */
-export const wildsCraftSchema = z.object({
-  recipe: z.string().min(1).max(100),
+/** The Void: combine Power Dice into the next one up, `times` over (one
+ * if it doesn't say). */
+export const combineDiceSchema = z.object({
+  diceItemId: z.string().min(1).max(100),
+  times: z.number().int().min(1).max(DICE_COMBINE_MAX_TIMES).optional(),
 });
 
-/** The Crafting Station: tune one copy of an instrument up a level. */
-export const wildsTuneSchema = z.object({
-  unitId,
+/** The Void: craft a Wilds instrument (a WILDS_RECIPES id). */
+export const wildsCraftSchema = z.object({
+  recipe: z.string().min(1).max(100),
 });
 
 export const createTradeSchema = z.object({

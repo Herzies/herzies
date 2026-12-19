@@ -44,9 +44,12 @@
 // 20 s (`&every=` seconds between departures from each dock, default
 // 120); `&dock=1` starts you at the end of the home Sky Dock's pier.
 // `?map=wilds&loot=1` puts a cache and two dropped cards in front of you
-// (`&lootItem=` the locked one; `&cacheAt=`, `&hold=rival`: see below); E
-// at the Crafting Station (or `&craftingOpen=1`) opens its window, with a
-// made-up bag of bits and `&class=`'s instruments. `?map=wilds&zone=1`
+// (`&lootItem=` the locked one; `&cacheAt=`, `&hold=rival`: see below).
+// E beside the Void, east of the plaza (or `?voidOpen=1`), opens its
+// window, with a made-up bag of dice, bits and `&class=`'s instruments
+// and nobody to ask: it answers itself after `&voidLag=` ms (250), and
+// refuses everything with `&voidFail=1` (`?x=20&z=7` starts you beside
+// it). `?map=wilds&zone=1`
 // joins a made-up free-for-all (nobody else in it), for the HUD's lines
 // under the now-playing box: safe camp or PvP zone, and the cache's hold.
 // `?map=tower&chest=1` stands a cleared Warden's floor (10) with its chest
@@ -62,6 +65,7 @@ import {
   type CrystalState,
   crystalCapacity,
   crystalUpgradeCost,
+  diceCombineOf,
   getItem,
   getItemIcon,
   type HerzieClass,
@@ -69,10 +73,14 @@ import {
   ITEMS,
   type ItemUnit,
   isHerzieClass,
+  recipeFor,
   SH,
   signTownTicket,
   totalXpForLevel,
   touchGrassName,
+  VOID_KEY,
+  VOID_NAME,
+  VOID_PROMPT,
   WILDS_DEPART_DEFAULT_S,
   WILDS_LEG_MS,
 } from "@herzies/shared";
@@ -84,7 +92,6 @@ import {
 import type { RootState } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CraftingPanel } from "./components/CraftingPanel";
 import { CrystalPanel } from "./components/CrystalPanel";
 import { HuntCrystalPanel } from "./components/HuntCrystalPanel";
 import { Notices } from "./components/Notices";
@@ -139,9 +146,9 @@ import {
 import { dayOfYear, groundOn } from "./components/town/Seasons";
 import { CastBar, SkillHud } from "./components/town/SkillHud";
 import TownCanvas from "./components/town/TownCanvas";
+import { VOID } from "./components/town/vfx/theVoid";
 import { setVitals } from "./components/town/vitals";
 import { weatherOverride } from "./components/town/weather";
-import { CRAFTING_KEY } from "./components/town/wilds/craftingSpot";
 import { HUNT_CRYSTAL_KEY } from "./components/town/wilds/huntCrystalSpot";
 import {
   handleWildsLootMessage,
@@ -150,6 +157,9 @@ import {
 } from "./components/town/wilds/loot";
 import { handleWildsMessage } from "./components/town/wilds/store";
 import { CacheHud, WildsHud } from "./components/town/wilds/WildsHud";
+import { View } from "./components/View";
+import { VisitorPanel } from "./components/VisitorPanel";
+import { type VoidApi, VoidPanel } from "./components/VoidPanel";
 import { HerzieStageContext, overlayHerzieStage } from "./lib/overlayStage";
 import { herzies } from "./tauri-bridge";
 
@@ -283,8 +293,14 @@ const card = (type: string, title: string): EventCard => ({
   at: null,
   // The residents open; the rest are scenery.
   openKey:
-    type === "boboku" || type === "medea" || type === "market" ? type : null,
+    type === "boboku" ||
+    type === "medea" ||
+    type === "market" ||
+    type === VOID_KEY
+      ? type
+      : null,
   eventId: `sandbox-${type}`,
+  prompt: type === VOID_KEY ? VOID_PROMPT : undefined,
 });
 
 const spots: TownSpot[] = [
@@ -301,6 +317,7 @@ const spots: TownSpot[] = [
   ["lil_prince", "The Lil Prince"],
   // Grass, or Snow on a winter's day (the one it opened on: ?day=).
   ["touch_grass", touchGrassName(groundOn(sandboxSeason()))],
+  [VOID_KEY, VOID_NAME],
 ]
   // Only those the map has a spot for (the boss lives in its cave now).
   .filter(([type]) => SPOTS[type])
@@ -611,8 +628,9 @@ if (params.get("cave") === "open") {
   setCave({ kind: "soon", startsAt: Date.now() + 7_500_000 });
 }
 const net = params.get("net") === "local" ? localNet() : null;
-// For poking at from the console and browser tests.
-Object.assign(window, { townNet: net, townSave, townLive, fleet });
+// For poking at from the console and browser tests (`VOID`: the Void's
+// knobs, to tune it as it's looked at).
+Object.assign(window, { townNet: net, townSave, townLive, fleet, VOID });
 
 // --- The Wilds' loot ---------------------------------------------------------------
 // `?map=wilds&loot=1`: a cache a little way ahead (`&cacheAt=` units, 4 by
@@ -1167,42 +1185,108 @@ function ClassPicker({
   );
 }
 
+/** The Void's window's made-up bag: dice to combine, bits, and the class's
+ * instruments to craft from. */
+function voidBag(herzieClass: HerzieClass | null): ItemUnit[] {
+  return [
+    ...(
+      [
+        ["power-dice-1", 11],
+        ["power-dice-2", 2],
+        ["tonewood", 40],
+        ["sky-string", 24],
+        ["storm-hide", 9],
+      ] as const
+    ).flatMap(([itemId, n]) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `sandbox-${itemId}-${i}`,
+        itemId,
+        upgradeLevel: 0,
+        equippedSlot: null,
+      })),
+    ),
+    ...(herzieClass ? CLASS_DEFS[herzieClass].equipment : []).map(
+      (itemId, i) => ({
+        id: `sandbox-instrument-${i}`,
+        itemId,
+        upgradeLevel: 2 + i * 4,
+        equippedSlot: null,
+      }),
+    ),
+  ];
+}
+
+/** `units` less `cost` (how many of each item), from the bag. */
+function spent(units: ItemUnit[], cost: Partial<Record<string, number>>) {
+  const left = { ...cost };
+  return units.filter((u) => {
+    const n = left[u.itemId] ?? 0;
+    if (n <= 0 || u.equippedSlot !== null) return true;
+    left[u.itemId] = n - 1;
+    return false;
+  });
+}
+
 function Sandbox() {
   const [look, setLook] = useState(player);
   const [herzieClass, setHerzieClass] = useState(cls);
-  // `?craftingOpen=1`: the Crafting Station's window, with a bag of bits
-  // and the class's instruments.
-  const craftingUnits = useMemo<ItemUnit[]>(
-    () => [
-      ...(
-        [
-          ["tonewood", 14],
-          ["sky-string", 7],
-          ["storm-hide", 2],
-          ["resonite", 1],
-        ] as const
-      ).flatMap(([itemId, n]) =>
-        Array.from({ length: n }, (_, i) => ({
-          id: `sandbox-${itemId}-${i}`,
-          itemId,
-          upgradeLevel: 0,
-          equippedSlot: null,
-        })),
-      ),
-      ...(herzieClass ? CLASS_DEFS[herzieClass].equipment : []).map(
-        (itemId, i) => ({
-          id: `sandbox-instrument-${i}`,
-          itemId,
-          upgradeLevel: 2 + i * 4,
-          equippedSlot: null,
-        }),
-      ),
-    ],
-    [herzieClass],
-  );
+  // The Void's window (`?voidOpen=1`): a made-up bag, and the sandbox
+  // standing in for the server, a moment after it's asked.
+  const [voidUnits, setVoidUnits] = useState(() => voidBag(cls));
+  const voidApi = useMemo<VoidApi>(() => {
+    let made = 0;
+    const unit = (itemId: string, upgradeLevel = 0): ItemUnit => ({
+      id: `sandbox-made-${made++}`,
+      itemId,
+      upgradeLevel,
+      equippedSlot: null,
+    });
+    /** Answers with `result` and the bag `change` leaves, after a lag. */
+    const answer = <T,>(change: (units: ItemUnit[]) => ItemUnit[], result: T) =>
+      new Promise<T>((resolve, reject) => {
+        setTimeout(
+          () => {
+            if (params.get("voidFail") === "1") {
+              reject(new Error("The sandbox says no"));
+              return;
+            }
+            setVoidUnits(change);
+            resolve(result);
+          },
+          Number(params.get("voidLag") ?? 250),
+        );
+      });
+    return {
+      combineDice: (diceItemId, times) => {
+        const c = diceCombineOf(diceItemId);
+        if (!c) return Promise.reject(new Error("Not a die"));
+        return answer(
+          (units) => [
+            ...spent(units, { [c.from]: c.count * times }),
+            ...Array.from({ length: times }, () => unit(c.into)),
+          ],
+          null,
+        );
+      },
+      craft: (recipe) => {
+        const r = recipeFor(recipe);
+        if (!r) return Promise.reject(new Error("Not a recipe"));
+        return answer((units) => {
+          const base = units.find(
+            (u) => u.itemId === r.base && u.equippedSlot === null,
+          );
+          return [
+            ...spent(units, { ...r.bits, [r.base]: 1 }),
+            unit(r.id, base?.upgradeLevel),
+          ];
+        }, null);
+      },
+    };
+  }, []);
   const pickClass = (next: HerzieClass | null) => {
     setLook(applyClass(next, look));
     setHerzieClass(next);
+    setVoidUnits(voidBag(next));
     const url = new URL(location.href);
     if (next) url.searchParams.set("class", next);
     else url.searchParams.delete("class");
@@ -1213,9 +1297,7 @@ function Sandbox() {
     params.get("crystalOpen") === "1",
   );
   const [huntOpen, setHuntOpen] = useState(params.get("huntOpen") === "1");
-  const [craftingOpen, setCraftingOpen] = useState(
-    params.get("craftingOpen") === "1",
-  );
+  const [voidOpen, setVoidOpen] = useState(params.get("voidOpen") === "1");
   useEffect(() => {
     let n = 0;
     Object.assign(window, {
@@ -1290,7 +1372,7 @@ function Sandbox() {
         onOpen={(key) => {
           console.log("[town-sandbox] open", key);
           if (key === CRYSTAL_KEY) setCrystalOpen(true);
-          if (key === CRAFTING_KEY) setCraftingOpen(true);
+          if (key === VOID_KEY) setVoidOpen(true);
           if (key === HUNT_CRYSTAL_KEY) setHuntOpen(true);
         }}
         onNearChange={(s) => console.log("[town-sandbox] near", s?.key ?? null)}
@@ -1316,20 +1398,19 @@ function Sandbox() {
           </button>
         </div>
       ) : null}
-      {craftingOpen ? (
-        <div className="absolute top-12 right-3 z-40 flex max-h-[calc(100%-4rem)] w-[320px] flex-col rounded-xl border border-white/15 p-3">
-          <div className="pointer-events-none absolute inset-0 rounded-xl bg-black/70 backdrop-blur-md" />
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            <CraftingPanel units={craftingUnits} herzieClass={herzieClass} />
-          </div>
-          <button
-            type="button"
-            className="btn relative mt-2"
-            onClick={() => setCraftingOpen(false)}
-          >
-            Close
-          </button>
-        </div>
+      {voidOpen ? (
+        // The app's own window for it (EventsView): the visitor panel in
+        // the middle, its x or Esc to leave.
+        <VisitorPanel closeButton onClose={() => setVoidOpen(false)}>
+          <View childrenClassName="flex min-h-0 flex-col">
+            <VoidPanel
+              units={voidUnits}
+              herzieClass={herzieClass}
+              paused={false}
+              api={voidApi}
+            />
+          </View>
+        </VisitorPanel>
       ) : null}
       {huntOpen ? (
         <div className="absolute top-12 right-3 z-40 flex w-[300px] flex-col rounded-xl border border-white/15 p-3">
