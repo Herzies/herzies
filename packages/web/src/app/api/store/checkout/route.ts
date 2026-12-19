@@ -157,7 +157,8 @@ export async function POST(request: Request) {
     const sessionId = `test_${crypto.randomUUID()}`;
 
     const { error: insertError } = await admin.from("store_orders").insert({
-      user_id: auth.userId,
+      user_id: auth.accountId,
+      player_id: auth.userId,
       product_id: productId,
       stripe_checkout_session_id: sessionId,
       // currency_amount is NOT NULL; an item, expansion or emote credits no coins.
@@ -207,8 +208,8 @@ export async function POST(request: Request) {
     line_items: [{ price: priceId, quantity: 1 }],
     success_url: `${webUrl}/store/success?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${webUrl}/store/cancel`,
-    client_reference_id: auth.userId,
-    metadata: { userId: auth.userId, productId },
+    client_reference_id: auth.accountId,
+    metadata: { userId: auth.accountId, productId },
   });
 
   if (!session.url) {
@@ -218,8 +219,10 @@ export async function POST(request: Request) {
     );
   }
 
+  // The order is the account's; the purchase goes to the herzie being played.
   const { error: insertError } = await admin.from("store_orders").insert({
-    user_id: auth.userId,
+    user_id: auth.accountId,
+    player_id: auth.userId,
     product_id: productId,
     stripe_checkout_session_id: session.id,
     currency_amount: premium ? 0 : (product?.currency_amount ?? 0),

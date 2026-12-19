@@ -328,4 +328,64 @@ describe("processSync on the Wilds", () => {
     expect(there.taken).toEqual(["w", "n"]);
     expect(there.left).toEqual([]);
   });
+
+  it("hands each listening drop's level in beside it", async () => {
+    // 0 is the bottom of the +1 band (rollDropUpgradeLevel), and no bit.
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { admin, calls } = fakeAdmin(
+      context({ drop_rolls_done: 0, wilds_until: ago() }),
+      { roll_pending_drops: { data: 0 } },
+      { items: [{ id: "lute", rarity: "common" }] },
+    );
+    await processSync(admin, "u1", null, 0, []);
+    const args = calls.find((c) => c.fn === "roll_pending_drops")?.args;
+    const ids = args?.p_item_ids as string[];
+    expect(ids).toContain("lute");
+    expect(args?.p_upgrade_levels).toEqual(
+      ids.map((id) => (id === "lute" ? 1 : 0)),
+    );
+  });
+
+  it("lists a drop's level, and a spirit picks it up at that level", async () => {
+    const landed = new Date(Date.now() - 60_000).toISOString();
+    const ground = [
+      { id: "a", item_id: "lute", dropped_at: landed, upgrade_level: 3 },
+      { id: "b", item_id: "lute", dropped_at: landed, upgrade_level: 0 },
+    ];
+    const listed = await processSync(
+      fakeAdmin(context({}, { pending_drops: ground })).admin,
+      "u1",
+      null,
+      0,
+      [],
+    );
+    expect(listed.pendingDrops).toEqual([
+      { id: "a", itemId: "lute", droppedAt: landed, upgradeLevel: 3 },
+      { id: "b", itemId: "lute", droppedAt: landed },
+    ]);
+
+    const swept = await processSync(
+      fakeAdmin(
+        context(
+          { equipped: { spirit: "spirit-orb" } },
+          { pending_drops: ground },
+        ),
+        { collect_pending_drop: { data: "lute" } },
+        { items: [{ id: "lute", stackable: false }] },
+      ).admin,
+      "u1",
+      null,
+      0,
+      [],
+    );
+    expect(swept.units?.map((u) => [u.id, u.itemId, u.upgradeLevel])).toEqual([
+      ["a", "lute", 3],
+      ["b", "lute", 0],
+    ]);
+    expect(
+      swept.notifications
+        .filter((n) => n.type === "item_granted")
+        .map((n) => n.message),
+    ).toEqual(['Picked up "Lute +3"', 'Picked up "Lute"']);
+  });
 });

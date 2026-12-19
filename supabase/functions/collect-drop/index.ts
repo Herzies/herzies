@@ -12,6 +12,7 @@
  * it would vanish from view. See `hasRoomFor` in ../_shared/shared/game-rules.ts.
  */
 import { createClient } from "@supabase/supabase-js";
+import { authenticateRequest, isAuthError } from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import {
   type BankItemLookup,
@@ -21,7 +22,6 @@ import {
 } from "../_shared/shared/game-rules.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 Deno.serve(async (request) => {
@@ -33,26 +33,9 @@ Deno.serve(async (request) => {
   }
 
   // --- Authenticate the caller's access token ---
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return jsonResponse(
-      { error: "Missing or invalid Authorization header" },
-      401,
-    );
-  }
-  const token = authHeader.slice(7);
-
-  const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const {
-    data: { user },
-    error: authError,
-  } = await authClient.auth.getUser(token);
-
-  if (authError || !user) {
-    return jsonResponse({ error: "Invalid or expired token" }, 401);
-  }
+  const auth = await authenticateRequest(request);
+  if (isAuthError(auth)) return auth;
+  const { userId } = auth;
 
   let dropId: string;
   try {
@@ -78,14 +61,14 @@ Deno.serve(async (request) => {
     const [{ data: dropRow }, { data: herzieRow }] = await Promise.all([
       admin
         .from("pending_drops")
-        .select("item_id")
+        .select("item_id, upgrade_level")
         .eq("id", dropId)
-        .eq("user_id", user.id)
+        .eq("user_id", userId)
         .maybeSingle(),
       admin
         .from("herzies")
         .select("inventory_v2, equipped, bank_expansions")
-        .eq("user_id", user.id)
+        .eq("user_id", userId)
         .maybeSingle(),
     ]);
 
@@ -125,7 +108,7 @@ Deno.serve(async (request) => {
     }
 
     const { data: itemId, error } = await admin.rpc("collect_pending_drop", {
-      p_user_id: user.id,
+      p_user_id: userId,
       p_drop_id: dropId,
     });
 
@@ -150,7 +133,10 @@ Deno.serve(async (request) => {
       name = (itemRow?.name as string | undefined) ?? (itemId as string);
     }
 
-    return jsonResponse({ collected: { itemId, name } });
+    // The copy is minted at the level the drop came at (00189). Read from
+    // the row looked up before the claim: the claim deleted it.
+    const upgradeLevel = Number(dropRow?.upgrade_level) || 0;
+    return jsonResponse({ collected: { itemId, name, upgradeLevel } });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Internal server error";

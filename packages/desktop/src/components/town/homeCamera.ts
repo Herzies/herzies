@@ -72,6 +72,42 @@ export function homePose(
   return out;
 }
 
+/** The middle Home's camera is framed on (see frameMiddle). */
+export type FramedMiddle = {
+  /** Its height over the feet; null: nothing's been framed yet. */
+  height: number | null;
+  /** On its way to another herzie's middle, after a hole. */
+  settling: boolean;
+};
+
+/**
+ * How high over the feet the middle Home's camera stands by is, this
+ * frame: the herzie's own (`model`), at once — except under a hatching's
+ * hole (town/hatch), `held`. The camera stands level with that middle, and
+ * the picture is panned to keep the feet where they are; anything high over
+ * them moves in the picture when the camera does, about 7px for each unit
+ * the middle moves. And under a hole the herzie is changed for another, of
+ * another height, while it's out of sight, which moved the hole. So while a
+ * hole's there the middle stays the one it was, and once it has closed it
+ * goes to the new herzie's `k` of the way a frame.
+ */
+export function frameMiddle(
+  m: FramedMiddle,
+  model: number,
+  held: boolean,
+  k: number,
+): number {
+  if (m.height === null) m.height = model;
+  if (held) m.settling = true;
+  else if (m.settling && Math.abs(model - m.height) > 1e-3)
+    m.height += (model - m.height) * k;
+  else {
+    m.height = model;
+    m.settling = false;
+  }
+  return m.height;
+}
+
 /** Home's camera azimuth for a herzie facing `heading`: in front of it,
  * the herzie turned a little aside, as Home always showed it (HerzieView
  * turns the herzie -DEFAULT_Y_ANGLE from a camera on +z). */

@@ -130,15 +130,6 @@ import { SonicVFX } from "./vfx/SonicVFX";
 import { StunVFX } from "./vfx/StunVFX";
 import { TuneVFX } from "./vfx/TuneVFX";
 import { mapId, World } from "./World";
-import {
-  CraftingStation,
-  CraftingStationColliders,
-} from "./wilds/CraftingStation";
-import {
-  CRAFTING_KEY,
-  craftingNear,
-  craftingStationsOf,
-} from "./wilds/craftingSpot";
 import { HuntCrystalColliders, HuntCrystals } from "./wilds/HuntCrystal";
 import {
   HUNT_CRYSTAL_KEY,
@@ -172,9 +163,9 @@ export type TownCanvasProps = {
   /** Who's close enough to talk to (null: nobody), when that changes. */
   onNearChange: (spot: TownSpot | null) => void;
   /** What E would do at a bench or board right now — sit on one nearby,
-   * stand up off it, read the bulletin board, the Crystal, the Crafting
-   * Station, the Hunt Crystal on the Wilds or another herzie's menu — when
-   * that changes (null: nothing). */
+   * stand up off it, read the bulletin board, the Crystal, the Hunt
+   * Crystal on the Wilds or another herzie's menu — when that changes
+   * (null: nothing). */
   onBenchChange?: (prompt: BenchPrompt | null) => void;
   /** The island a portal nearby leads to (E steps in), when that changes
    * (null: none near). */
@@ -228,7 +219,6 @@ export type BenchPrompt =
   | "read"
   | "attune"
   | "upgrade"
-  | "crafting"
   | "hunt"
   | "chest"
   | { pickup: string; name: string }
@@ -355,9 +345,7 @@ export default function TownCanvas(props: TownCanvasProps) {
             />
           ))}
           {view.id === "wilds" && <SafeCamp map={view} />}
-          {/* Crafting Stations and Hunt Crystals, wherever they're
-              painted. */}
-          <CraftingStation map={view} />
+          {/* Hunt Crystals, wherever they're painted. */}
           <HuntCrystals map={view} />
           <Physics
             // A new island (or a ship's deck): a new physics world, with
@@ -432,12 +420,7 @@ export default function TownCanvas(props: TownCanvasProps) {
             <LootDrops />
             {/* The Wilds' dropped cards and caches. */}
             {map.id === "wilds" && <WildsLoot map={map} />}
-            {!map.ship && (
-              <>
-                <CraftingStationColliders map={map} />
-                <HuntCrystalColliders map={map} />
-              </>
-            )}
+            {!map.ship && <HuntCrystalColliders map={map} />}
             {/* What drops while you listen, around you (see HomeDrops). */}
             {props.homeDrops && !map.combat && !map.ship && (
               <HomeDrops map={map} />
@@ -546,9 +529,6 @@ function Systems({
   const crystals = useMemo(() => (map ? crystalsOf(map) : []), [map]);
   /** The Crystal E would attune to, if any. */
   const crystal = useRef<CrystalSpot | null>(null);
-  const stations = useMemo(() => (map ? craftingStationsOf(map) : []), [map]);
-  /** At a Crafting Station. */
-  const crafting = useRef(false);
   const huntCrystals = useMemo(() => (map ? huntCrystalsOf(map) : []), [map]);
   /** By a Hunt Crystal (to talk to it). */
   const hunt = useRef(false);
@@ -618,10 +598,7 @@ function Systems({
       if (crystalHasSomething()) startAttune();
       else if (!isAttuning()) onOpen(CRYSTAL_KEY);
     } else if (board.current) onOpen(BULLETIN_KEY);
-    else if (crafting.current) {
-      leaveCombat();
-      onOpen(CRAFTING_KEY);
-    } else if (hunt.current) {
+    else if (hunt.current) {
       leaveCombat();
       onOpen(HUNT_CRYSTAL_KEY);
     } else if (seat.current) townLive.seat = seat.current;
@@ -784,20 +761,12 @@ function Systems({
       !closest && !portal.current && !townLive.seat && !crystal.current
         ? boardNear(boards, townSave.x, townSave.z)
         : null;
-    crafting.current =
-      !closest &&
-      !portal.current &&
-      !townLive.seat &&
-      !crystal.current &&
-      !board.current &&
-      craftingNear(stations, townSave.x, townSave.z);
     hunt.current =
       !closest &&
       !portal.current &&
       !townLive.seat &&
       !crystal.current &&
       !board.current &&
-      !crafting.current &&
       huntCrystalNear(huntCrystals, townSave.x, townSave.z);
     if (
       !closest &&
@@ -805,7 +774,6 @@ function Systems({
       !townLive.seat &&
       !crystal.current &&
       !board.current &&
-      !crafting.current &&
       !hunt.current &&
       benches.length > 0
     ) {
@@ -833,7 +801,6 @@ function Systems({
       !pickup.current &&
       !crystal.current &&
       !board.current &&
-      !crafting.current &&
       !hunt.current &&
       !seat.current
     ) {
@@ -871,15 +838,13 @@ function Systems({
                   : "upgrade"
               : board.current
                 ? "read"
-                : crafting.current
-                  ? "crafting"
-                  : hunt.current
-                    ? "hunt"
-                    : seat.current
-                      ? "sit"
-                      : other !== null
-                        ? "herzie"
-                        : null;
+                : hunt.current
+                  ? "hunt"
+                  : seat.current
+                    ? "sit"
+                    : other !== null
+                      ? "herzie"
+                      : null;
     const was = prompt.current;
     const same =
       next === "pickup"

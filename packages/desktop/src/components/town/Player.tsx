@@ -50,7 +50,7 @@ import {
 } from "./HeadBubble";
 import { keepAtHome } from "./HomeLayer";
 import { HomeShadow } from "./HomeShadow";
-import { HATCH, hatchPose, hatchShadow } from "./hatch";
+import { HATCH, hatchPose, hatchShadow, useHatch } from "./hatch";
 import { homeMode, useHomeMode } from "./homeMode";
 import type { TownInput } from "./input";
 import { groundY, type TownMap } from "./map";
@@ -813,8 +813,11 @@ export function Player({
   const { home } = useHomeMode();
   const labelled = !aimed && !home;
   const [tagRef, tagHeight] = useTagHeight();
-  const spirit = guide ? herzie.companionNode : null;
-  const said = guide && !spirit ? guide : bubble;
+  // Nobody's there while one hatches (town/hatch): not yet, or stepped out
+  // of sight for another's hatching. Nothing's said from where it stood.
+  const unborn = useHatch().phase !== "none";
+  const spirit = guide && !unborn ? herzie.companionNode : null;
+  const said = unborn ? undefined : guide && !spirit ? guide : bubble;
   // The spirit floats where it likes, out to the picture's side: what it
   // says stays in it.
   const guideHeld = useBubbleInView(spirit, GUIDE_BUBBLE_AT);

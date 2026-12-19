@@ -102,7 +102,7 @@ export type TownConnectionOptions = {
   onMessage?: (m: ServerMessage) => void;
   /** The server won't have us in this room: the cave is sealed, or we're
    * knocked out. */
-  onRefused?: (why: "sealed" | "down" | "full" | "locked") => void;
+  onRefused?: (why: "sealed" | "down" | "full" | "locked" | "sibling") => void;
   /** The room shut behind us (the fight ended). */
   onRoomClosed?: () => void;
   /** Where the player's herzie is now. */
@@ -232,6 +232,15 @@ export class TownConnection {
     if (this.status !== "outdated") this.setStatus("idle");
   }
 
+  /** Another herzie is the one being played: out as the last one and, if we
+   * were in, back in as the new one, on a ticket of its own. */
+  changeHerzie() {
+    const wanted = this.wanted;
+    this.stop();
+    this.ticket = null;
+    if (wanted) this.start();
+  }
+
   /** Last words to the room we're leaving, while they can still go. */
   private leaving() {
     if (this.status === "online") this.opts.onLeaving?.();
@@ -269,8 +278,8 @@ export class TownConnection {
       ticket = await this.freshTicket();
     } catch (e) {
       if (!this.wanted) return;
-      const refusal = (["locked", "sealed", "down"] as const).find((r) =>
-        String(e).includes(r),
+      const refusal = (["locked", "sealed", "down", "sibling"] as const).find(
+        (r) => String(e).includes(r),
       );
       if (refusal) {
         this.setStatus("offline");

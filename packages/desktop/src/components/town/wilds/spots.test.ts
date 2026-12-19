@@ -2,7 +2,6 @@ import { MADAS_KEY } from "@herzies/shared";
 import { inWildsSafeCamp } from "@herzies/shared/wilds";
 import { outOfCamp, WILDS_CACHE_SPOTS } from "@herzies/shared/wilds-loot";
 import { describe, expect, it } from "vitest";
-import { berthOf } from "../airship/berth";
 import {
   buildingsOf,
   cellAt,
@@ -12,7 +11,6 @@ import {
   worldRadius,
 } from "../map";
 import { TOWN_MAPS_LOCAL } from "../maps";
-import { CRAFTING_STATION, craftingStationsOf } from "./craftingSpot";
 import { HUNT_CRYSTAL, huntCrystalsOf } from "./huntCrystalSpot";
 
 const wilds = TOWN_MAPS_LOCAL.get("wilds") as TownMap;
@@ -55,27 +53,13 @@ describe("the Wilds' loot spots", () => {
     }
   });
 
-  it("puts the Crafting Station on open ground in the camp, off the pier", () => {
-    const stations = craftingStationsOf(wilds);
-    expect(stations).toHaveLength(1);
-    const { x, z } = stations[0];
-    expect(openGround(wilds, x, z, CRAFTING_STATION)).toEqual([]);
-    expect(inWildsSafeCamp(x, z)).toBe(true);
-    // Not in the way of whoever walks up from the ship.
-    const b = berthOf(wilds);
-    expect(b).not.toBeNull();
-    if (b) expect(Math.abs(z - b.pierStart.z)).toBeGreaterThan(3);
-  });
-
-  it("stands Madas on open ground in the camp, clear of the station", () => {
+  it("stands Madas on open ground in the camp", () => {
     const at = wilds.spots[MADAS_KEY];
     expect(at).toBeDefined();
     if (!at) return;
     const [x, z] = at;
     expect(openGround(wilds, x, z)).toEqual([]);
     expect(inWildsSafeCamp(x, z)).toBe(true);
-    for (const s of craftingStationsOf(wilds))
-      expect(Math.hypot(s.x - x, s.z - z)).toBeGreaterThan(3);
   });
 
   it("stands one Hunt Crystal on open ground in the camp", () => {

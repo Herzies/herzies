@@ -35,6 +35,7 @@ export function OverlayWindow({
   half = false,
   side,
   wide = false,
+  centered = false,
   className,
   onClosed,
   noStage,
@@ -70,6 +71,10 @@ export function OverlayWindow({
    * than keep to the small window's height (the Herzie window's character
    * screen). */
   wide?: boolean;
+  /** In the middle of the app, in the small window and the big one alike:
+   * the small window's width at most, and as tall as its content (the
+   * Select herzie window, which isn't beside anything). */
+  centered?: boolean;
   className?: string;
   /** Has no herzies in it: leaves the overlay stage where it is, so a
    * window open beside it (the Herzie window, with Stats in the big window)
@@ -135,7 +140,7 @@ export function OverlayWindow({
   // Home's half-height window is a fixed size, not as tall as its content.
   const right = narrow && side === "right";
   const rightWide = right && wide;
-  const fit = fitProp && !(half && onHome && !narrow);
+  const fit = centered || (fitProp && !(half && onHome && !narrow));
 
   const closed = phase === "closed" && !open;
   const closing = phase === "closing";
@@ -157,35 +162,39 @@ export function OverlayWindow({
         // does), or 10px under the boss's card when that's lower.
         "[--win-top:max(calc(var(--boss-card-bottom,0px)+10px),calc(var(--title-bar-height,0px)+12px))]",
         narrow ? "inset-x-3" : "inset-x-2.5",
-        rightWide
-          ? // The tall one on the right: from the same top, down to the
-            // right column's floor at most (clear of the skills).
-            "top-[var(--win-top)] h-[calc(100vh-var(--win-top)-56px)]"
-          : right
-            ? // In the big window, on the right: from the top (under the
-              // boss's card, if there is one), as tall as it is in the small
-              // window (10px from its top, 36px from its bottom), and never
-              // down past the skills.
-              "top-[var(--win-top)] h-[calc(var(--small-window-height)-var(--title-bar-height,0px)-48px)] max-h-[calc(100vh-var(--win-top)-56px)]"
-            : narrow
-              ? // In the Town's big window: the small window's size, top left,
-                // 8px under the player card and in line with it.
-                "top-[calc(var(--player-card-bottom,32px)+8px)] h-[calc(var(--small-window-height)-var(--player-card-bottom,32px)-14px)] max-h-[calc(100vh-var(--player-card-bottom,32px)-20px)]"
-              : onHome && half
-                ? // On Home, the deck and the bag: the bottom half, down to
-                  // just over the nav's row (main.tsx).
-                  "top-[calc(50%+1px)] bottom-[36px]"
-                : onHome && !fit
-                  ? // On Home, the rest: from the top (under the top bar,
-                    // over the player card) to just over the nav's row.
-                    "top-[var(--win-top)] bottom-[36px]"
-                  : fit
-                    ? // From the window's top (12px down, over the player card),
-                      // as tall as it needs, down to the nav's row at most.
+        centered
+          ? // As far from the bottom as from the top (clear of the nav's
+            // row, too): its middle is the app's.
+            "top-[max(var(--win-top),36px)] bottom-[max(var(--win-top),36px)] flex items-center justify-center"
+          : rightWide
+            ? // The tall one on the right: from the same top, down to the
+              // right column's floor at most (clear of the skills).
+              "top-[var(--win-top)] h-[calc(100vh-var(--win-top)-56px)]"
+            : right
+              ? // In the big window, on the right: from the top (under the
+                // boss's card, if there is one), as tall as it is in the small
+                // window (10px from its top, 36px from its bottom), and never
+                // down past the skills.
+                "top-[var(--win-top)] h-[calc(var(--small-window-height)-var(--title-bar-height,0px)-48px)] max-h-[calc(100vh-var(--win-top)-56px)]"
+              : narrow
+                ? // In the Town's big window: the small window's size, top left,
+                  // 8px under the player card and in line with it.
+                  "top-[calc(var(--player-card-bottom,32px)+8px)] h-[calc(var(--small-window-height)-var(--player-card-bottom,32px)-14px)] max-h-[calc(100vh-var(--player-card-bottom,32px)-20px)]"
+                : onHome && half
+                  ? // On Home, the deck and the bag: the bottom half, down to
+                    // just over the nav's row (main.tsx).
+                    "top-[calc(50%+1px)] bottom-[36px]"
+                  : onHome && !fit
+                    ? // On Home, the rest: from the top (under the top bar,
+                      // over the player card) to just over the nav's row.
                       "top-[var(--win-top)] bottom-[36px]"
-                    : // In the Town: the whole height, as on Home (the Herzie
-                      // window is `fit`, as tall as it needs).
-                      "top-[var(--win-top)] bottom-[36px]",
+                    : fit
+                      ? // From the window's top (12px down, over the player card),
+                        // as tall as it needs, down to the nav's row at most.
+                        "top-[var(--win-top)] bottom-[36px]"
+                      : // In the Town: the whole height, as on Home (the Herzie
+                        // window is `fit`, as tall as it needs).
+                        "top-[var(--win-top)] bottom-[36px]",
         closed && "hidden",
       )}
       data-tauri-drag-region="false"
@@ -198,8 +207,11 @@ export function OverlayWindow({
         data-window-safe
         aria-label={title}
         className={cn(
-          "pointer-events-auto absolute inset-0 overflow-hidden rounded-2xl border border-white/12 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.7)]",
-          narrow && (right ? "left-auto w-[356px]" : "right-auto w-[356px]"),
+          "pointer-events-auto overflow-hidden rounded-2xl border border-white/12 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.7)]",
+          centered ? "relative w-full max-w-[356px]" : "absolute inset-0",
+          !centered &&
+            narrow &&
+            (right ? "left-auto w-[356px]" : "right-auto w-[356px]"),
           // A column, so the content shrinks (and scrolls) if it can't fit.
           // Hangs from the top.
           fit && "flex max-h-full flex-col",

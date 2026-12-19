@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.0-beta.84",
+    "highlights": [
+      "more herzies! hatch a second at level 10 and a third when their levels add up to 20, and swap between them from the menu",
+      "the Void: a black hole in town that crafts and combines power dice",
+      "drops can come already upgraded, and instruments drop now",
+      "search in your bag and on plutus's sell tab",
+      "item drops follow your level (shoes are level 25 now)",
+      "grass moved into town and wants you to touch grass",
+      "bugs, minor UI changes++"
+    ]
+  },
+  {
     "version": "0.1.0-beta.83",
     "highlights": [
       "tutorial for newbies 🙂",

@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   const recipe = recipeFor(body.recipe);
   if (!recipe) {
     return NextResponse.json(
-      { error: "The Crafting Station can't make that" },
+      { error: "The Void doesn't know how to make that" },
       { status: 400 },
     );
   }
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
   if (!result?.ok || !result.state || !result.unitId) {
     const reasons: Record<string, string> = {
       "not-found": "Herzie not found",
-      "unknown-recipe": "The Crafting Station can't make that",
+      "unknown-recipe": "The Void doesn't know how to make that",
       "no-base": `You need a ${base} in your bag`,
       worn: `Take your ${base} off first`,
       held: `Your ${base} is in your other loadout`,

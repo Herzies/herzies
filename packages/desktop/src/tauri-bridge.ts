@@ -9,6 +9,7 @@ import type {
   GameEvent,
   Herzie,
   HerzieClass,
+  HerzieList,
   HerzieProfile,
   HerzieSkill,
   Inventory,
@@ -306,7 +307,28 @@ export const herzies = {
   logout: () => invoke<void>("logout"),
   /** The email of who's logged in; null with nobody logged in. */
   getAccountEmail: () => invoke<string | null>("get_account_email"),
-  registerHerzie: (name: string) => invoke<void>("register_herzie", { name }),
+  /** Hatches a herzie and plays it. `another`: beside the ones the account
+   * has, into a free slot. Rejects with what to tell the player. */
+  registerHerzie: (name: string, another = false) =>
+    invoke<void>("register_herzie", { name, another }),
+  /** The account's herzies and the slots it has opened. */
+  listHerzies: () => invoke<HerzieList>("list_herzies"),
+  /** Plays another of the account's herzies (its `Herzie.id`), on every
+   * device. The app's state brings it. Rejects with what to tell the
+   * player (it's on the Wilds). */
+  switchHerzie: (id: string) => invoke<void>("switch_herzie", { id }),
+  /** Deletes one of the account's herzies that isn't being played;
+   * `confirmName` is its name as the player typed it. Resolves with the
+   * account's herzies as they are now; rejects with what to tell the
+   * player. */
+  deleteHerzie: (id: string, confirmName: string) =>
+    invoke<HerzieList>("delete_herzie", { id, confirmName }),
+  /** Brings a deleted herzie back into a free slot. Resolves and rejects as
+   * deleteHerzie. */
+  restoreHerzie: (id: string) => invoke<HerzieList>("restore_herzie", { id }),
+  /** Gives up the account for good, every herzie with it, and logs out.
+   * Rejects with what to tell the player. */
+  deleteAccount: () => invoke<void>("delete_account"),
 
   /** `name` labels the activity line; the code is the fallback. */
   friendAdd: (code: string, name?: string) =>
@@ -419,6 +441,18 @@ export const herzies = {
       targetUnitId,
       protectionItemId,
     }),
+  /** Combines Power Dice in the Void: `DICE_COMBINE_COUNT` of `diceItemId`
+   * for one of the next up, `times` over. Throws with the server's error
+   * message (not enough of them, nothing to make of that die, bag full). */
+  combineDice: (diceItemId: string, times: number) =>
+    invoke<{
+      ok: boolean;
+      item: string;
+      made: number;
+      inventory: Inventory;
+      itemUpgrades: Record<string, number>;
+      units: ItemUnit[];
+    }>("combine_dice", { diceItemId, times }),
   /** Crafts a Wilds instrument from a `WILDS_RECIPES` recipe: consumes a base
    * instrument (keeping its upgrade level) plus crafting bits. Throws with the
    * server's error message (unknown recipe, not enough bits, bag full, …). */
@@ -431,17 +465,6 @@ export const herzies = {
       itemUpgrades: Record<string, number>;
       units: ItemUnit[];
     }>("craft_wilds_instrument", { recipe }),
-  /** Tunes one instrument copy (worn or not) up a level with crafting bits.
-   * Throws with the server's error message (not tunable, already at +6, not
-   * enough bits). */
-  tuneInstrument: (unitId: string) =>
-    invoke<{
-      ok: boolean;
-      newLevel: number;
-      inventory: Inventory;
-      itemUpgrades: Record<string, number>;
-      units: ItemUnit[];
-    }>("tune_instrument", { unitId }),
   /** Buys from a live merchant (Good ol' George, for coins) or treat_trader
    * (Nandor the Treatless, for treats). Throws with the server's message
    * (sold out, limit reached, not enough currency, …). `newCurrency` is

@@ -37,7 +37,7 @@ describe("POST /api/trade/accept", () => {
   });
 
   it("returns 404 when trade not found", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         trades: { data: null },
@@ -49,7 +49,7 @@ describe("POST /api/trade/accept", () => {
   });
 
   it("returns 403 when user is not a participant", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-3" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-3" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         trades: {
@@ -68,7 +68,7 @@ describe("POST /api/trade/accept", () => {
   });
 
   it("returns 400 when trade is not both_locked", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         trades: {
@@ -89,7 +89,7 @@ describe("POST /api/trade/accept", () => {
   });
 
   it("returns completed: false when only one side accepted", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin({
         trades: {
@@ -116,7 +116,7 @@ describe("POST /api/trade/accept", () => {
   });
 
   it("executes trade and returns completed: true when both accepted", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin(
         {
@@ -145,7 +145,7 @@ describe("POST /api/trade/accept", () => {
   });
 
   it("returns 409 when execute_trade RPC fails", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     mockAdmin.mockReturnValue(
       createMockAdmin(
         {
@@ -169,7 +169,7 @@ describe("POST /api/trade/accept", () => {
   });
 
   it("returns 409 and does not execute when the trade changed since it was read", async () => {
-    mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-1" });
     const trade = {
       id: "trade-1",
       initiator_id: "user-1",

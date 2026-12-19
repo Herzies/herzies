@@ -82,9 +82,6 @@ export const OBJECTS = {
   // Where the sky ship ties up: a pier out to the rim, the ship moored
   // alongside past it (see airship/berth.ts). Faces out of the island.
   X: { name: "Sky dock", color: "#c58a4a" },
-  // A workbench that opens the crafting window (see wilds/craftingSpot.ts).
-  // Faces the middle of the island unless turned.
-  W: { name: "Crafting station", color: "#e0a458" },
   // The Wilds' meter for its next cache: listening fills it (see
   // wilds/HuntCrystal.tsx).
   G: { name: "Hunt crystal", color: "#ffc61a" },
@@ -323,6 +320,7 @@ export const SPOT_NAMES: Record<string, string> = {
   madas: "Madas",
   lil_prince: "The Lil Prince",
   touch_grass: "Grass",
+  void: "The Void",
 };
 
 /** The centre of a cell, in world (x, z). */

@@ -14,6 +14,7 @@ import {
 } from "@herzies/shared";
 import { useMemo } from "react";
 import { cn } from "../../lib/utils";
+import { type Portrait, PortraitSvg, portraitOf } from "./CreaturePortrait";
 
 // Hand-tweaked portraits, painted in the item editor (the control panel's Items page,
 // listed there under EXTRA_ICONS) and stored beside the item icons. A
@@ -29,25 +30,13 @@ const PAINTED: Record<string, { grid: string[]; palette: string[] }> = {
   wilds: rawItemIconGrids["visitor-wilds"],
 };
 
-// The old character-cell renderer's box: glyphs are 0.6 wide and
-// 1.35 tall per unit of font size, so a portrait built from its cells has to
-// keep that ratio or the creature comes out squashed.
-const CELL_W = 0.6;
-const CELL_H = 1.35;
-
-type Portrait = {
-  viewBox: string;
-  rects: { x: number; y: number; w: number; fill: string }[];
-};
-
 // A portrait is one render of a fixed creature, so it's worked out once per
 // look and shared by every row that shows it.
 const portraitCache = new Map<string, Portrait | null>();
 
-/** The visitor's actual 3D look, face-on and at rest, as crisp SVG: every
- * filled cell of the renderer's frame becomes a rect in that cell's colour,
- * cropped to the creature. The same creature the visitor's own screen
- * shows, just tiny. */
+/** The visitor's actual 3D look, face-on and at rest, as crisp SVG
+ * (CreaturePortrait). The same creature the visitor's own screen shows,
+ * just tiny. */
 function portraitFor(type: string, seed: string | undefined): Portrait | null {
   const key = `${type}:${seed ?? ""}`;
   const cached = portraitCache.get(key);
@@ -80,39 +69,7 @@ function portraitFor(type: string, seed: string | undefined): Portrait | null {
     }).cells;
   }
 
-  let portrait: Portrait | null = null;
-  if (cells) {
-    let x0 = Infinity;
-    let x1 = -Infinity;
-    let y0 = Infinity;
-    let y1 = -Infinity;
-    const rects: Portrait["rects"] = [];
-    cells.forEach((row, y) => {
-      let x = 0;
-      while (x < row.length) {
-        const fill = row[x].color;
-        if (row[x].ch === " ") {
-          x++;
-          continue;
-        }
-        const start = x;
-        while (x < row.length && row[x].ch !== " " && row[x].color === fill) {
-          x++;
-        }
-        rects.push({ x: start, y, w: x - start, fill });
-        x0 = Math.min(x0, start);
-        x1 = Math.max(x1, x - 1);
-        y0 = Math.min(y0, y);
-        y1 = Math.max(y1, y);
-      }
-    });
-    if (rects.length > 0) {
-      portrait = {
-        viewBox: `${x0 * CELL_W} ${y0 * CELL_H} ${(x1 - x0 + 1) * CELL_W} ${(y1 - y0 + 1) * CELL_H}`,
-        rects,
-      };
-    }
-  }
+  const portrait = cells ? portraitOf(cells) : null;
   portraitCache.set(key, portrait);
   return portrait;
 }
@@ -149,25 +106,5 @@ export function VisitorIcon({
     );
   }
   if (!portrait) return null;
-  return (
-    <svg
-      viewBox={portrait.viewBox}
-      shapeRendering="crispEdges"
-      aria-hidden="true"
-      className={cn(motion, className)}
-    >
-      {portrait.rects.map((r) => (
-        <rect
-          key={`${r.x}-${r.y}`}
-          x={r.x * CELL_W}
-          y={r.y * CELL_H}
-          // A hair of overlap so neighbouring runs never show a seam at
-          // fractional pixel sizes.
-          width={r.w * CELL_W + 0.02}
-          height={CELL_H + 0.02}
-          fill={r.fill}
-        />
-      ))}
-    </svg>
-  );
+  return <PortraitSvg portrait={portrait} className={cn(motion, className)} />;
 }

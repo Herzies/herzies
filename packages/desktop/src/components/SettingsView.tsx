@@ -11,6 +11,7 @@ import { herzies, useGhostMode } from "../tauri-bridge";
 import { Checkbox } from "./Checkbox";
 import { HotbarKeySettings } from "./HotbarKeySettings";
 import { TabButton } from "./TabButton";
+import { TypeToConfirmOverlay } from "./TypeToConfirmOverlay";
 import { debugDropLoot } from "./town/combat/fight";
 import { debugBossResults } from "./town/combat/results";
 import {
@@ -123,6 +124,7 @@ export function SettingsView({
   onSpawnDebugDrop: (diceOnly?: boolean) => void;
 }) {
   const [loggingIn, setLoggingIn] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   // Whose account it is: asked as someone logs in, forgotten as they log out.
   const [email, setEmail] = useState<string | null>(null);
   useEffect(() => {
@@ -220,6 +222,44 @@ export function SettingsView({
               >
                 Logout
               </button>
+              <div className="mt-5 border-t border-white/10 pt-3">
+                <div className="mb-1.5 text-ui-sm text-text-dim">
+                  Delete your account and every herzie on it, for good. To
+                  delete one herzie and keep the rest, use Select herzie in the
+                  menu.
+                </div>
+                <button
+                  type="button"
+                  className="btn border-[#555] text-text-dim hover:text-red"
+                  onClick={() => setDeletingAccount(true)}
+                >
+                  Delete account
+                </button>
+              </div>
+              {deletingAccount && (
+                <TypeToConfirmOverlay
+                  title="Delete your account?"
+                  titleId="delete-account-title"
+                  expected="DELETE"
+                  ask="Type DELETE to confirm:"
+                  confirmLabel="Delete account"
+                  busyLabel="Deleting..."
+                  onCancel={() => setDeletingAccount(false)}
+                  onConfirm={async () => {
+                    await herzies.deleteAccount();
+                    setDeletingAccount(false);
+                  }}
+                >
+                  <div>
+                    All your herzies are deleted at once, with everything they
+                    have, and so is your login{email && ` (${email})`}.
+                  </div>
+                  <div>
+                    This can't be undone: nothing is kept to restore, and what
+                    you bought in the store is lost.
+                  </div>
+                </TypeToConfirmOverlay>
+              )}
             </>
           ) : (
             <button

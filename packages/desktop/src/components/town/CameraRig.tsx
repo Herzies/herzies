@@ -10,9 +10,12 @@ import { combat, kickOffset, reducedMotion } from "./combat/state";
 import { getCrystal } from "./crystalState";
 import { duel, localOf, myDuel } from "./duel/store";
 import { behindToward, SWING_MS, swingAzimuth } from "./duel/swing";
+import { hatchRift } from "./hatch";
 import {
   azimuthWithOnLeft,
   blendPose,
+  type FramedMiddle,
+  frameMiddle,
   type HomePose,
   homeAzimuth,
   homePose,
@@ -20,6 +23,7 @@ import {
 import { type HomeFrame, homeMode } from "./homeMode";
 import { groundY, type TownMap } from "./map";
 import { townSave, useTownRuntime } from "./runtime";
+import { riftEndsAt } from "./vfx/Rifts";
 
 const { ACTION } = CameraControlsImpl;
 
@@ -130,6 +134,9 @@ export function CameraRig({ map }: { map?: TownMap }) {
     azimuth: 0,
     /** Home's framing, eased toward what the app asks for. */
     frame: null as HomeFrame | null,
+    /** The middle it's framed on: the herzie's, held under a hatching's
+     * hole (frameMiddle). */
+    middle: { height: null, settling: false } as FramedMiddle,
     /** At Home (or on the way) last frame. */
     on: false,
     /** The lens it had before Home changed it. */
@@ -390,6 +397,11 @@ export function CameraRig({ map }: { map?: TownMap }) {
     const cam = camera as THREE.PerspectiveCamera;
     if (!h.touched) h.fov = cam.fov;
     if (b <= 0 || !herzie || !body) {
+      // Away from Home, whoever's there next is framed afresh.
+      if (b <= 0) {
+        h.middle.height = null;
+        h.middle.settling = false;
+      }
       if (h.touched) {
         h.touched = false;
         cam.fov = h.fov;
@@ -405,15 +417,26 @@ export function CameraRig({ map }: { map?: TownMap }) {
     }
     // Home's framing, eased toward the app's (see HOME_FRAME_EASE).
     const want = homeMode.frame ?? FALLBACK_FRAME(size.height);
+    const k = 1 - (1 - HOME_FRAME_EASE) ** (delta * 60);
     if (!h.frame || b < 1e-3) h.frame = { ...want };
     else {
-      const k = 1 - (1 - HOME_FRAME_EASE) ** (delta * 60);
       h.frame.feetY += (want.feetY - h.frame.feetY) * k;
       h.frame.viewHeight = want.viewHeight;
       h.frame.zoom += (want.zoom - h.frame.zoom) * k;
     }
     body.getWorldPosition(h.feet);
-    h.center.copy(h.feet).setY(h.feet.y + herzie.centerHeight);
+    const hole = hatchRift();
+    h.center
+      .copy(h.feet)
+      .setY(
+        h.feet.y +
+          frameMiddle(
+            h.middle,
+            herzie.centerHeight,
+            hole !== null && performance.now() < riftEndsAt(hole),
+            k,
+          ),
+      );
     const drift =
       Math.sin((time.current / HOME_DRIFT.period) * Math.PI * 2) *
       HOME_DRIFT.angle *

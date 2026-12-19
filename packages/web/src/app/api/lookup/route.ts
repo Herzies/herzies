@@ -62,6 +62,7 @@ export async function GET(request: Request) {
         "user_id, name, friend_code, stage, level, currency, appearance, equipped, item_upgrades, now_playing, last_synced_at, share_listening, stat_stamina, stat_sonic, stat_euphony, stat_timing, title",
       )
       .eq("friend_code", singleCode.toUpperCase().trim())
+      .is("deleted_at", null)
       .single();
 
     if (error || !data) {
@@ -112,7 +113,8 @@ export async function GET(request: Request) {
     .select(
       "user_id, name, friend_code, stage, level, currency, appearance, equipped, item_upgrades, now_playing, last_synced_at, share_listening, stat_stamina, stat_sonic, stat_euphony, stat_timing, title",
     )
-    .in("friend_code", codes);
+    .in("friend_code", codes)
+    .is("deleted_at", null);
 
   if (error || !data) {
     return NextResponse.json({ herzies: [] });

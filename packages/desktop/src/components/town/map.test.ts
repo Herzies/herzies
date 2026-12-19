@@ -299,6 +299,32 @@ describe("the Crystal", () => {
   });
 });
 
+describe("the Void", () => {
+  const map = parseMap(homeMap);
+  const [x, z] = map.spots.void;
+
+  it("hangs over open ground, with room to walk round it", () => {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        expect(standable(map, x + dx, z + dz), `${dx}, ${dz}`).toBe(true);
+      }
+    }
+  });
+
+  // E opens whoever's nearest in talking distance: were anyone to stand
+  // (or, Pip, wander) inside the Void's, half of its lawn would open them.
+  it("has its lawn to itself", () => {
+    const far = ([px, pz]: readonly number[]) => Math.hypot(px - x, pz - z);
+    expect(far(map.spawn.at)).toBeGreaterThan(TALK_RANGE);
+    for (const [kind, at] of Object.entries(map.spots)) {
+      if (kind === "void") continue;
+      const roams = ROAMERS[kind]?.radius ?? 0;
+      expect(far(at), kind).toBeGreaterThan(TALK_RANGE + roams);
+    }
+    for (const at of map.spare) expect(far(at)).toBeGreaterThan(TALK_RANGE);
+  });
+});
+
 describe("the Lil Prince", () => {
   const map = parseMap(homeMap);
   const [x, z] = map.spots.lil_prince;
