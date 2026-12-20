@@ -5,15 +5,13 @@ import {
   isHerzieClass,
   MAX_HERZIES,
   normalizeEquipped,
-  RESTORE_DAYS,
   SECOND_SLOT_LEVEL,
   THIRD_SLOT_LEVELS,
 } from "@herzies/shared";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/utils";
 import { herzies } from "../tauri-bridge";
 import { HerziePortrait } from "./icons/CreaturePortrait";
-import { TypeToConfirmOverlay } from "./TypeToConfirmOverlay";
 
 const SLOT = "flex h-[88px] items-center gap-3 rounded-lg border px-3 text-ui";
 
@@ -27,13 +25,21 @@ const PORTRAIT_UNIT = PORTRAIT_HEIGHT / 48;
 /** Room for the widest: a herzie with its arms out, about 27 units. */
 const PORTRAIT_WIDTH = 44;
 
-/** One of the account's herzies: who it is, and the way to select it. */
+/** One of the account's herzies: who it is. The whole card selects it
+ * (`onSelect`); the selected one says so instead. */
 function HerzieSlot({
   herzie,
-  children,
+  selected,
+  selecting,
+  disabled,
+  onSelect,
 }: {
   herzie: HerzieSummary;
-  children: ReactNode;
+  selected: boolean;
+  /** Being selected now. */
+  selecting: boolean;
+  disabled: boolean;
+  onSelect: () => void;
 }) {
   const equipped = useMemo(
     () => normalizeEquipped(herzie.equipped),
@@ -42,13 +48,23 @@ function HerzieSlot({
   const classLabel = isHerzieClass(herzie.class)
     ? CLASS_DEFS[herzie.class].name
     : null;
+  const Tag = selected ? "div" : "button";
   return (
-    <div
+    <Tag
+      {...(selected
+        ? {}
+        : {
+            type: "button" as const,
+            disabled,
+            onClick: onSelect,
+            title: `Play as ${herzie.name}`,
+          })}
       className={cn(
         SLOT,
-        herzie.active
+        "w-full text-left",
+        selected
           ? "border-cyan/40 bg-black/45"
-          : "border-white/12 bg-black/30",
+          : "cursor-pointer border-white/12 bg-black/30 transition-colors enabled:hover:border-white/25 enabled:hover:bg-black/45 disabled:cursor-default",
       )}
     >
       <div
@@ -67,7 +83,7 @@ function HerzieSlot({
         <div
           className={cn(
             "truncate font-bold",
-            herzie.active ? "text-cyan" : "text-text",
+            selected ? "text-cyan" : "text-text",
           )}
         >
           {herzie.name}
@@ -77,8 +93,19 @@ function HerzieSlot({
           {classLabel && ` · ${classLabel}`}
         </div>
       </div>
-      {children}
-    </div>
+      {selected ? (
+        <span className="text-[10px] font-bold text-cyan">Selected</span>
+      ) : (
+        <span
+          className={cn(
+            "text-[10px] font-bold",
+            disabled && !selecting ? "text-text-dim" : "text-green",
+          )}
+        >
+          {selecting ? "Selecting..." : "Select"}
+        </span>
+      )}
+    </Tag>
   );
 }
 
@@ -92,15 +119,14 @@ function goneIn(purgeAt: string, now: number): string {
 
 /**
  * The account's herzies, up to three: the selected one (the one being
- * played), the others to select instead or delete, a free slot to hatch
- * another into, the slots still to open with what opens them, and the
- * deleted herzies that can still be restored.
+ * played), the others to select instead, a free slot to hatch another
+ * into, the slots still to open with what opens them, and the deleted
+ * herzies that can still be restored (they're deleted in Settings).
  *
  * Selecting another herzie is asked of the server (it's the same on every
  * device) once the one that's there has gone into its hole (`onSwap`); the
- * app's state brings the other one, and the hole lets it out. Deleting and
- * restoring leave the selected herzie as it is, so they work from
- * anywhere.
+ * app's state brings the other one, and the hole lets it out. Restoring
+ * leaves the selected herzie as it is, so it works from anywhere.
  */
 export function SelectHerzieView({
   active,
@@ -128,24 +154,27 @@ export function SelectHerzieView({
   const [list, setList] = useState<HerzieList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selecting, setSelecting] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<HerzieSummary | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
+  /** The herzie the list was last fetched as. */
+  const fetchedAs = useRef(herzieId);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fetched again for a newly selected herzie, whose id isn't read here
   useEffect(() => {
     // Shut, what went wrong last time is forgotten. Not on opening: a swap
     // that failed opens it again to say so.
-    if (!active) {
-      setError(null);
-      return;
-    }
+    if (!active) setError(null);
+    // Fetched on opening, and for a newly selected herzie even shut: the
+    // window opens on the herzies as they are, not as they were.
+    if (!active && fetchedAs.current === herzieId) return;
     let live = true;
     herzies.listHerzies().then(
       (next) => {
-        if (live) setList(next);
+        if (!live) return;
+        fetchedAs.current = herzieId;
+        setList(next);
       },
       (e) => {
-        if (live)
+        // Shut, it's tried again on opening.
+        if (live && active)
           setError(typeof e === "string" ? e : "Couldn't load your herzies.");
       },
     );
@@ -197,30 +226,16 @@ export function SelectHerzieView({
   return (
     <div className="flex flex-col gap-2">
       {list.herzies.map((herzie) => (
-        <HerzieSlot key={herzie.id} herzie={herzie}>
-          {herzie.active ? (
-            <span className="text-[10px] font-bold text-cyan">Selected</span>
-          ) : (
-            <div className="flex flex-col items-end gap-1.5">
-              <button
-                type="button"
-                className="btn px-3 text-green disabled:text-text-dim disabled:opacity-60"
-                disabled={busy || blocked !== null}
-                onClick={() => select(herzie.id)}
-              >
-                {selecting === herzie.id ? "Selecting..." : "Select"}
-              </button>
-              <button
-                type="button"
-                className="text-[10px] text-text-dim underline hover:text-red disabled:opacity-60"
-                disabled={busy}
-                onClick={() => setDeleting(herzie)}
-              >
-                Delete
-              </button>
-            </div>
-          )}
-        </HerzieSlot>
+        // The one being played now, even before a list fetched as the last
+        // one has been fetched again.
+        <HerzieSlot
+          key={herzie.id}
+          herzie={herzie}
+          selected={herzie.id === herzieId}
+          selecting={selecting === herzie.id}
+          disabled={busy || blocked !== null}
+          onSelect={() => select(herzie.id)}
+        />
       ))}
 
       {empty.map((slot) =>
@@ -286,31 +301,6 @@ export function SelectHerzieView({
             </div>
           ))}
         </div>
-      )}
-
-      {deleting && (
-        <TypeToConfirmOverlay
-          title={`Delete ${deleting.name}?`}
-          titleId="delete-herzie-title"
-          expected={deleting.name}
-          ask="Type its name to delete it:"
-          confirmLabel="Delete"
-          busyLabel="Deleting..."
-          onCancel={() => setDeleting(null)}
-          onConfirm={async () => {
-            setList(await herzies.deleteHerzie(deleting.id, deleting.name));
-            setDeleting(null);
-          }}
-        >
-          <div>
-            You can restore it from here for {RESTORE_DAYS} days. After that
-            it's gone for good, with its items, friends and progress.
-          </div>
-          <div>
-            What you bought for it in the store moves to your selected herzie
-            then.
-          </div>
-        </TypeToConfirmOverlay>
       )}
 
       {(error ?? blocked) && (

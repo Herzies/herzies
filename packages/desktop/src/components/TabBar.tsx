@@ -91,7 +91,8 @@ export function TabBar({
   fullscreen?: { on: boolean; onToggle: () => void } | null;
 }) {
   const menuButton = useRef<HTMLButtonElement>(null);
-  const windowOpen = view !== "home" && view !== "events";
+  /** A window from the menu is open (Herzies has its own button). */
+  const windowOpen = view !== "home" && view !== "events" && view !== "herzies";
 
   const onHome = base === "home";
   const items: MenuItem[] = [
@@ -106,7 +107,6 @@ export function TabBar({
     { id: "quests", label: "Quests", key: "u" },
     { id: "leaderboard", label: "Leaderboard", key: "l" },
     { id: "store", label: "Premium", key: "p", colour: "yellow" },
-    { id: "herzies", label: "Select herzie" },
     { id: "settings", label: "Settings", key: "⌘," },
   ];
 
@@ -172,6 +172,14 @@ export function TabBar({
             </span>
           )}
         </span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setView("herzies")}
+        title="Herzies — select another of your herzies, or hatch one"
+        className={tabButton(view === "herzies")}
+      >
+        Herzies
       </button>
       <button
         ref={menuButton}

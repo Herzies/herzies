@@ -377,6 +377,11 @@ function App() {
   const hatch = useHatch();
   const hatching = hatch.phase !== "none";
   const hatchStage = hatching && !hatch.swap;
+  /** The Select herzie window's up, or the herzie selected in it is on its
+   * way through the hole (town/hatch: the swap's over once it's landed):
+   * they have Home to themselves, round the herzie. The rest of the UI
+   * fades out until then. */
+  const choosingHerzie = overlay === "herzies" || (hatching && hatch.swap);
   useEffect(() => {
     homeMode.setLocked(
       overlay !== null || hatching || (tutorialLocked && !tutorialWorld),
@@ -1687,7 +1692,9 @@ function App() {
             homeInWorld && "pointer-events-none",
             // Laid out all the same (Home's stage is measured from it).
             hatchStage && "invisible opacity-0",
+            choosingHerzie && "opacity-0",
           )}
+          inert={choosingHerzie}
         >
           <HomeView
             state={state}
@@ -1711,7 +1718,9 @@ function App() {
           "relative -mx-3 transition-opacity duration-500",
           townWorld && "h-0",
           hatchStage && "invisible opacity-0",
+          choosingHerzie && "opacity-0",
         )}
+        inert={choosingHerzie}
       >
         <div
           ref={observeDock}
@@ -1766,8 +1775,9 @@ function App() {
             "pointer-events-none fixed bottom-3 z-65 flex transition-opacity duration-300",
             // The big window: the nav at the bottom right, together.
             bigWindow ? "right-3" : "inset-x-3",
-            (endScreen || hatchStage) && "opacity-0",
+            (endScreen || hatchStage || choosingHerzie) && "opacity-0",
           )}
+          inert={choosingHerzie}
         >
           <div
             data-window-safe
@@ -1775,7 +1785,10 @@ function App() {
             // between them leaves the Town clickable.
             className={cn(
               "w-full",
-              !endScreen && !hatchStage && "[&_button]:pointer-events-auto",
+              !endScreen &&
+                !hatchStage &&
+                !choosingHerzie &&
+                "[&_button]:pointer-events-auto",
             )}
           >
             {/* Just hatched: nothing to press until its guide's there. */}

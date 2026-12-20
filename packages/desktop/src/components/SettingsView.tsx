@@ -1,4 +1,11 @@
-import { CLASS_DEFS, CLASS_IDS, type HerzieClass } from "@herzies/shared";
+import {
+  CLASS_DEFS,
+  CLASS_IDS,
+  type HerzieClass,
+  type HerzieList,
+  type HerzieSummary,
+  RESTORE_DAYS,
+} from "@herzies/shared";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { useEffect, useState } from "react";
 import { notify } from "../lib/notices";
@@ -63,6 +70,82 @@ type SettingsTab = (typeof TABS)[number];
 const tabs: readonly SettingsTab[] = import.meta.env.DEV
   ? TABS
   : TABS.filter((t) => t !== "Debug");
+
+/**
+ * Account > the account's other herzies, to delete one and keep the rest.
+ * Not the selected one (the one being played): select another first. Each
+ * can be restored from the Herzies window for a while (RESTORE_DAYS).
+ * Nothing's shown with no other herzie to delete.
+ */
+function DeleteHerzies({ selectedId }: { selectedId: string }) {
+  const [list, setList] = useState<HerzieList | null>(null);
+  const [deleting, setDeleting] = useState<HerzieSummary | null>(null);
+  // Fetched again for a newly selected herzie: who's "other" has changed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refetched for a newly selected herzie, whose id isn't read here
+  useEffect(() => {
+    let live = true;
+    herzies.listHerzies().then(
+      (next) => {
+        if (live) setList(next);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [selectedId]);
+  const others = list?.herzies.filter((h) => h.id !== selectedId) ?? [];
+  if (others.length === 0) return null;
+  return (
+    <div className="mt-5 border-t border-white/10 pt-3">
+      <div className="mb-1.5 text-ui-sm text-text-dim">
+        Delete one of your other herzies and keep the rest. To delete the
+        selected one, select another first.
+      </div>
+      <div className="flex flex-col gap-1.5">
+        {others.map((h) => (
+          <div key={h.id} className="flex items-center gap-3 text-ui">
+            <div className="min-w-0 flex-1 truncate">
+              {h.name}
+              <span className="text-text-dim"> · Level {h.level}</span>
+            </div>
+            <button
+              type="button"
+              className="btn border-[#555] text-text-dim hover:text-red"
+              onClick={() => setDeleting(h)}
+            >
+              Delete
+            </button>
+          </div>
+        ))}
+      </div>
+      {deleting && (
+        <TypeToConfirmOverlay
+          title={`Delete ${deleting.name}?`}
+          titleId="delete-herzie-title"
+          expected={deleting.name}
+          ask="Type its name to delete it:"
+          confirmLabel="Delete"
+          busyLabel="Deleting..."
+          onCancel={() => setDeleting(null)}
+          onConfirm={async () => {
+            setList(await herzies.deleteHerzie(deleting.id, deleting.name));
+            setDeleting(null);
+          }}
+        >
+          <div>
+            You can restore it from the Herzies window for {RESTORE_DAYS} days.
+            After that it's gone for good, with its items, friends and progress.
+          </div>
+          <div>
+            What you bought for it in the store moves to your selected herzie
+            then.
+          </div>
+        </TypeToConfirmOverlay>
+      )}
+    </div>
+  );
+}
 
 type UpdateInstallStatus =
   | { kind: "idle" }
@@ -222,11 +305,10 @@ export function SettingsView({
               >
                 Logout
               </button>
+              {state.herzie && <DeleteHerzies selectedId={state.herzie.id} />}
               <div className="mt-5 border-t border-white/10 pt-3">
                 <div className="mb-1.5 text-ui-sm text-text-dim">
-                  Delete your account and every herzie on it, for good. To
-                  delete one herzie and keep the rest, use Select herzie in the
-                  menu.
+                  Delete your account and every herzie on it, for good.
                 </div>
                 <button
                   type="button"
