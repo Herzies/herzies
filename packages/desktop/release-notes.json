@@ -1,5 +1,9 @@
 [
   {
+    "version": "0.1.0-beta.85",
+    "highlights": ["bugs, ui changes ++"]
+  },
+  {
     "version": "0.1.0-beta.84",
     "highlights": [
       "more herzies! hatch a second at level 10 and a third when their levels add up to 20, and swap between them from the menu",
