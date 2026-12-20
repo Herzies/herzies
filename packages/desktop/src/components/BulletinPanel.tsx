@@ -130,8 +130,8 @@ const ROW =
   "flex w-full items-center gap-2 border-b border-white/15 px-1 py-1.5 text-left last:border-b-0";
 
 /** One pinned note: who or what, its kind, and when. On now it's in the
- * visitor's own colours, idling; still to come it's grey and still, as
- * the Town shows a visitor who's away. */
+ * visitor's own colours; still to come it's grey, as the Town shows a
+ * visitor who's away. */
 function Note({
   event,
   now,

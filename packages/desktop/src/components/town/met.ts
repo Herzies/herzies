@@ -5,6 +5,7 @@ import {
   NAKATA_KEY,
   PIP_KEY,
   SKIPPER_KEY,
+  TOUCH_GRASS_KEY,
   TOWER_GUARD_KEY,
 } from "@herzies/shared";
 import { useSyncExternalStore } from "react";
@@ -20,7 +21,7 @@ const STORAGE_KEY = "herzies.town.met";
 /** Who lives in Town rather than visiting: they never arrive, so never wear
  * a "!". Plutus (MARKET_KEY) lives there too but isn't listed: he's new, so
  * he wears the newcomer's "!" once, and after that only his own (something
- * to collect, card.notice). */
+ * to collect, card.notice). Grass (or Snow) is always there too. */
 export const RESIDENTS: ReadonlySet<string> = new Set([
   BOBOKU_KEY,
   LIL_PRINCE_KEY,
@@ -28,6 +29,7 @@ export const RESIDENTS: ReadonlySet<string> = new Set([
   NAKATA_KEY,
   PIP_KEY,
   SKIPPER_KEY,
+  TOUCH_GRASS_KEY,
   TOWER_GUARD_KEY,
 ]);
 /** Enough for every visit in a long while; the oldest are forgotten. */
