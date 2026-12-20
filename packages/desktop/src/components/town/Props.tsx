@@ -13,7 +13,12 @@ import { ambient, banded, inSeason, seasonNow, swayInWind } from "./ambient";
 
 import { BenchColliders, Benches } from "./Benches";
 import { BoardColliders, Boards } from "./Boards";
-import { BuildingColliders, Buildings, lanternMaterial } from "./Buildings";
+import {
+  BuildingColliders,
+  Buildings,
+  LANTERN_Y,
+  lanternMaterial,
+} from "./Buildings";
 import {
   ChristmasTreeColliders,
   ChristmasTrees,
@@ -25,12 +30,7 @@ import { barrelGeometry, potsGeometry } from "./clutter";
 import { Dummies, DummyColliders } from "./combat/Dummies";
 import { homeMode } from "./homeMode";
 import { trunkMaterial } from "./Islands";
-import {
-  LANTERN_Y,
-  lampPostGeometry,
-  lanternGlassGeometry,
-  NightLights,
-} from "./Lamps";
+import { lampPostGeometry, lanternGlassGeometry, NightLights } from "./Lamps";
 import {
   cellAt,
   elevation,

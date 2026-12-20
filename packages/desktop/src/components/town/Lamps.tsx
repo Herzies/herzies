@@ -6,6 +6,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { ambient, seasonNow } from "./ambient";
 import {
   GLASS_OUT,
+  LANTERN_Y,
   lampFlicker,
   windowLightsOf,
   windowLit,
@@ -23,9 +24,6 @@ import {
 
 // Old-school lamp posts — an iron pole, a lantern on top — and the light
 // the town gives off at night: from the lamps, and from lit windows.
-
-/** Where the lantern's light comes from, on a lamp post of scale 1. */
-export const LANTERN_Y = 3.3;
 
 /** An iron lamp post: a flared foot, a slim pole with a collar, and a
  * lantern frame — four corner posts under a pyramid cap. */

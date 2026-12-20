@@ -5,11 +5,22 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ambient, inSeason, seeThrough } from "./ambient";
 import { useCastsShadows } from "./castsShadows";
+import {
+  CLUB_CROWN_BACK,
+  CLUB_EXTRA_DEPTH,
+  CLUB_SKIRT,
+  clubHillHeight,
+} from "./clubHill";
 import type { Bulb } from "./fairyLights";
 import {
   type Building,
   type BuildingRect,
   buildingsOf,
+  groundBlend,
+  groundY,
+  objectAt,
+  objectJitter,
+  TERRAIN,
   type TownMap,
   turned,
 } from "./map";
@@ -557,6 +568,24 @@ export function windowLightsOf(map: TownMap): WindowLight[] {
   return buildingsOf(map).flatMap((b) => {
     if (b.kind === "cave") return [];
     if (b.kind === "tower") return towerWindowLights(b);
+    if (b.kind === "club") {
+      return clubWindows(b).map((w) => {
+        const [x, z] = turned(b, w.x, w.z);
+        const yaw = w.yaw + b.turn;
+        const out: [number, number] = [Math.sin(yaw), Math.cos(yaw)];
+        // The glass stands CLUB_GLASS_OUT off the wall; a window light
+        // is placed GLASS_OUT short of its glass (see glowsOf).
+        const back = CLUB_GLASS_OUT - GLASS_OUT;
+        return {
+          at: [x + out[0] * back, b.y + w.y, z + out[1] * back] as [
+            number,
+            number,
+            number,
+          ],
+          out,
+        };
+      });
+    }
     const isPart = partOf(b);
     const door = doorAt(b);
     return b.rects.flatMap((r) =>
@@ -1091,20 +1120,460 @@ function auctionGeometry(b: Building) {
   return { body, glow };
 }
 
+/**
+ * The club: a hobbit hole, built the way a hill with a door in it is:
+ * one round hill, cut straight across at the front (the door's side) into
+ * a wall of dark boards, and the round door and windows set into that
+ * wall. The wall's top edge IS the hill's profile there, so door and hill
+ * are one form. The windows are pink and cyan, lit at night as if a party's
+ * going on inside; fairy lights run along the wall's top.
+ *
+ * Built in the door's own frame (`lat` along the wall, `dep` back from it,
+ * out of the door being +z) and placed with the door, so every way a club
+ * faces is the same shape.
+ */
+const CLUB_GLASS_OUT = 0.12;
+/** The wall stands this far out from the hill's plane, in front of the
+ * grass's steep face, so the grass never cuts through it. */
+const CLUB_WALL_OUT = 0.2;
+/** The portholes either side of the door: how high, and how big (see
+ * clubWindowOffset for how far out). */
+const CLUB_WINDOW_Y = 1.35;
+const CLUB_WINDOW_R = 0.27;
+/** The party windows' glass, and the string lights' bulbs. */
+const CLUB_BULBS = ["#ff3fb0", "#38d6ff", "#ffe14a", "#8dff6a", "#b06aff"];
+const CLUB_WOOD = "#6a4a30";
+const CLUB_TIMBER = "#3a2616";
+const CLUB_STONE = "#8a7c68";
+const CLUB_STONE_DARK = "#a99b86";
+const CLUB_LEAF = "#2f6a35";
+const LIT = new THREE.Color("#ffd98a");
+
+/** How far from the door's middle the club's windows sit: halfway between
+ * the door's ring of stones and where the wall runs out at the windows'
+ * height (the hill's own edge there), so they're centred in what's left. */
+function clubWindowOffset(len: number, depth: number): number {
+  const ringEdge = DOOR_RADIUS + 0.45;
+  const top = CLUB_WINDOW_Y + CLUB_WINDOW_R + 0.1;
+  let edge = ringEdge;
+  for (let lat = ringEdge; lat <= len / 2; lat += 0.02) {
+    if (clubHillHeight(len, depth, lat, 0) < top) break;
+    edge = lat;
+  }
+  return (ringEdge + edge) / 2;
+}
+
+/** The club's two windows, either side of its door: where on the wall
+ * (x, z, yaw as for every wall thing), how high, and their glass colour. */
+function clubWindows(b: Building) {
+  const door = doorAt(b);
+  if (!door || !b.door) return [];
+  const r = b.rects[b.door.rect];
+  const side = b.door.side;
+  const [len, depth] = side === "n" || side === "s" ? [r.w, r.h] : [r.h, r.w];
+  const offset = clubWindowOffset(len, depth);
+  const sx = Math.cos(door.yaw);
+  const sz = -Math.sin(door.yaw);
+  const [ox, oz] = [
+    Math.sin(door.yaw) * CLUB_WALL_OUT,
+    Math.cos(door.yaw) * CLUB_WALL_OUT,
+  ];
+  return [{ k: -1 }, { k: 1 }].map(({ k }) => ({
+    x: door.x + sx * offset * k + ox,
+    z: door.z + sz * offset * k + oz,
+    yaw: door.yaw,
+    y: CLUB_WINDOW_Y,
+  }));
+}
+
+/** Tint a glow geometry's glass: its colour is the vertex colour times
+ * the lit-window colour, so the vertex colour is the wanted one divided
+ * by it. */
+function glassTint(g: THREE.BufferGeometry, colour: string) {
+  const want = new THREE.Color(colour);
+  const n = g.attributes.position.count;
+  g.setAttribute(
+    "color",
+    new THREE.Float32BufferAttribute(
+      Array.from(
+        { length: n * 3 },
+        (_, i) => [want.r / LIT.r, want.g / LIT.g, want.b / LIT.b][i % 3],
+      ),
+      3,
+    ),
+  );
+  return g;
+}
+
+/** The lamp post nearest the club's door (within reach of a string of
+ * lights), where it stands in the world and how big it is. */
+function nearestLamp(map: TownMap, b: Building) {
+  const door = doorAt(b);
+  if (!door) return null;
+  const [dx, dz] = turned(b, door.x, door.z);
+  let best: { x: number; y: number; z: number; scale: number } | null = null;
+  let bestD = 18;
+  for (let row = 0; row < map.size; row++) {
+    for (let col = 0; col < map.size; col++) {
+      if (objectAt(map, col, row) !== "L") continue;
+      const { x, z, scale } = objectJitter(map, col, row);
+      const d = Math.hypot(x - dx, z - dz);
+      if (d >= bestD) continue;
+      bestD = d;
+      best = { x, y: groundY(map, x, z), z, scale };
+    }
+  }
+  return best;
+}
+
+function clubGeometry(b: Building, map: TownMap) {
+  const body: THREE.BufferGeometry[] = [];
+  const glow: THREE.BufferGeometry[] = [];
+  const door = doorAt(b);
+  if (!door || !b.door) return { body, glow };
+  const r = b.rects[b.door.rect];
+  const side = b.door.side;
+  // The wall's length, and how deep the building goes back from it.
+  const len = side === "n" || side === "s" ? r.w : r.h;
+  const depth = side === "n" || side === "s" ? r.h : r.w;
+  const { x: dx, z: dz, yaw } = door;
+  // The door's frame in the world: out of the door, and along the wall.
+  const ox = Math.sin(yaw);
+  const oz = Math.cos(yaw);
+  const sx = Math.cos(yaw);
+  const sz = -Math.sin(yaw);
+  const place = (lat: number, dep: number): [number, number] => [
+    dx + sx * lat - ox * dep,
+    dz + sz * lat - oz * dep,
+  ];
+  const half = len / 2;
+  // The hill runs on past the cells' back wall.
+  const deep = depth + CLUB_EXTRA_DEPTH;
+  const crown = deep * CLUB_CROWN_BACK;
+  const back = deep - crown;
+  const apron = CLUB_SKIRT / ((half + back) / 2);
+  const hx = half * (1 + apron);
+  /** How wet the ground is at a spot of the hill's frame. */
+  const wetAt = (lat: number, dep: number) => {
+    const [x, z] = place(lat, dep);
+    const [wx, wz] = turned(b, x, z);
+    return groundBlend(map, wx, wz).wet;
+  };
+  const hillAt = (lat: number, dep: number) =>
+    clubHillHeight(len, depth, lat, dep, wetAt(lat, dep));
+  /** How far the ground is below the building's floor at a point (the
+   * floor is its highest ground): the hill follows the land. */
+  const below = (x: number, z: number): number => {
+    const [wx, wz] = turned(b, x, z);
+    return Math.min(0, groundY(map, wx, wz) - b.y);
+  };
+  /** The ground itself, above or below the floor. */
+  const groundAt = (lat: number, dep: number): number => {
+    const [x, z] = place(lat, dep);
+    const [wx, wz] = turned(b, x, z);
+    return groundY(map, wx, wz) - b.y;
+  };
+  const lift = (lat: number, dep: number, h: number) => {
+    const [x, z] = place(lat, dep);
+    return [x, below(x, z) + h, z] as const;
+  };
+
+  const rand = randomFor(b);
+
+  // The wall: stone from the ground up to the hill's edge across the
+  // building's front, so the hill and its door are joined with no gap, and
+  // it ends where the hill carries on round the corners.
+  const wall: number[] = [];
+  const cap: number[] = [];
+  const cuts = Math.round((2 * hx) / 0.2);
+  for (let k = 0; k < cuts; k++) {
+    const l0 = -hx + (k / cuts) * 2 * hx;
+    const l1 = -hx + ((k + 1) / cuts) * 2 * hx;
+    const h0 = hillAt(l0, 0);
+    const h1 = hillAt(l1, 0);
+    if (h0 <= 0.001 && h1 <= 0.001) continue;
+    const [ax, az] = place(l0, -CLUB_WALL_OUT);
+    const [bx, bz] = place(l1, -CLUB_WALL_OUT);
+    const a0 = [ax, below(ax, az) - 0.2, az];
+    const b0 = [bx, below(bx, bz) - 0.2, bz];
+    const a1 = [ax, below(ax, az) + h0 + 0.03, az];
+    const b1 = [bx, below(bx, bz) + h1 + 0.03, bz];
+    wall.push(...a0, ...b0, ...a1, ...b0, ...b1, ...a1);
+    // A skin of turf from the wall's top back over the hill's own surface,
+    // a hair above it and thinning to nothing, so the ground's coarse
+    // facets never poke through the edge as teeth.
+    const rows = 7;
+    for (let i = 0; i < rows; i++) {
+      const row = (d: number, t: number) => {
+        const lift2 = 0.04 + 0.1 * (1 - t);
+        const at = (l: number) => {
+          const [x, z] = place(l, d);
+          return [
+            x,
+            below(x, z) + hillAt(l, Math.max(d, 0)) + (h0 + h1 > 0 ? lift2 : 0),
+            z,
+          ];
+        };
+        return [at(l0), at(l1)];
+      };
+      const d0 = -CLUB_WALL_OUT + (i / rows) * 0.9;
+      const d1 = -CLUB_WALL_OUT + ((i + 1) / rows) * 0.9;
+      const [p0, p1] = row(d0, i / rows);
+      const [q0, q1] = row(d1, (i + 1) / rows);
+      cap.push(...p0, ...p1, ...q0, ...p1, ...q1, ...q0);
+    }
+  }
+  const capGeometry = new THREE.BufferGeometry();
+  capGeometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(cap, 3),
+  );
+  capGeometry.computeVertexNormals();
+  body.push(painted(capGeometry, TERRAIN["."].color));
+  const wallGeometry = new THREE.BufferGeometry();
+  wallGeometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(wall, 3),
+  );
+  wallGeometry.computeVertexNormals();
+  body.push(painted(wallGeometry, CLUB_WOOD, PLANKS));
+
+  // Flowers and stones over the crown, a brick chimney toward the back.
+  for (let i = 0; i < 18; i++) {
+    const lat = (rand() - 0.5) * len * 0.95;
+    const dep = 0.8 + rand() * (depth + CLUB_EXTRA_DEPTH - 1.2);
+    if (hillAt(lat, dep) < 0.6) continue;
+    const colour = ["#f27ab8", "#ffe14a", "#f4f1ea", "#b48aff", "#8f8a82"][
+      Math.floor(rand() * 5)
+    ];
+    const size = 0.09 + rand() * 0.1;
+    const [x, y, z] = lift(lat, dep, hillAt(lat, dep) + size * 0.2);
+    body.push(
+      painted(
+        new THREE.IcosahedronGeometry(size, 0).translate(x, y, z),
+        colour,
+      ),
+    );
+  }
+  {
+    const lat = len * 0.18;
+    const dep = crown + (depth + CLUB_EXTRA_DEPTH) * 0.18;
+    const [x, y, z] = lift(lat, dep, hillAt(lat, dep) - 0.3);
+    body.push(
+      painted(box(0.5, 1.4, 0.5, x, y + 0.7, z), CHIMNEY, BRICK),
+      // A rim round the top, and the flue's dark mouth inside it.
+      painted(box(0.62, 0.12, 0.14, x, y + 1.42, z - 0.24), "#6a3a2c"),
+      painted(box(0.62, 0.12, 0.14, x, y + 1.42, z + 0.24), "#6a3a2c"),
+      painted(box(0.14, 0.12, 0.34, x - 0.24, y + 1.42, z), "#6a3a2c"),
+      painted(box(0.14, 0.12, 0.34, x + 0.24, y + 1.42, z), "#6a3a2c"),
+      painted(box(0.34, 0.02, 0.34, x, y + 1.4, z), "#120d0a"),
+    );
+  }
+
+  const [wdx, wdz] = [dx + ox * CLUB_WALL_OUT, dz + oz * CLUB_WALL_OUT];
+  // The door and windows, set in the wall.
+  const put = (
+    g: THREE.BufferGeometry,
+    y: number,
+    out: number,
+    color: string,
+    surface: Surface = PLAIN,
+  ) => body.push(painted(onWall(g, wdx, y, wdz, yaw, out), color, surface));
+  // A ring of stones round the door: an arch of blocks, each a little
+  // proud of the wall, alternating shades.
+  const STONES = 18;
+  for (let k = 0; k < STONES; k++) {
+    const a = ((k + 0.5) / STONES) * Math.PI * 2;
+    const rr = DOOR_RADIUS + 0.3;
+    const blockGeom = new THREE.BoxGeometry(
+      0.46,
+      0.3 + (k % 2) * 0.06,
+      0.34,
+    ).rotateZ(a);
+    blockGeom.translate(Math.cos(a) * rr, DOOR_Y + Math.sin(a) * rr, 0);
+    body.push(
+      painted(
+        onWall(blockGeom, wdx, 0, wdz, yaw, 0.1),
+        k % 2 ? CLUB_STONE : CLUB_STONE_DARK,
+      ),
+    );
+  }
+  // The round dark-brown door in a timber ring, brass knob, a stone step.
+  put(
+    new THREE.TorusGeometry(DOOR_RADIUS + 0.06, 0.1, 6, 28),
+    DOOR_Y,
+    0.1,
+    CLUB_TIMBER,
+  );
+  put(disc(DOOR_RADIUS, 0.1), DOOR_Y, 0.06, "#5a3a24");
+  // Boards across the door.
+  for (const bx of [-0.75, -0.25, 0.25, 0.75]) {
+    const w = Math.sqrt(DOOR_RADIUS ** 2 - bx * bx) * 2 - 0.1;
+    body.push(
+      painted(
+        onWall(
+          new THREE.BoxGeometry(0.03, w, 0.04).translate(bx, 0, 0),
+          wdx,
+          DOOR_Y,
+          wdz,
+          yaw,
+          0.14,
+        ),
+        "#4a2e1c",
+      ),
+    );
+  }
+  put(
+    new THREE.BoxGeometry(0.1, 2 * DOOR_RADIUS - 0.2, 0.06).rotateZ(
+      Math.PI / 2,
+    ),
+    DOOR_Y,
+    0.16,
+    "#3e2616",
+  );
+  put(disc(0.13, 0.1), DOOR_Y, 0.2, "#e8c24a");
+  put(new THREE.BoxGeometry(2.6, 0.12, 0.8), 0.06, 0.4, STEP);
+  put(new THREE.BoxGeometry(2.1, 0.12, 0.5), 0.18, 0.28, STEP);
+  // Two round windows, glass lit in party colours, in stone rings, with
+  // glazing bars.
+  for (const w of clubWindows(b)) {
+    const on = (g: THREE.BufferGeometry, out: number) =>
+      onWall(g, w.x, w.y, w.z, w.yaw, out);
+    body.push(
+      painted(
+        on(new THREE.TorusGeometry(CLUB_WINDOW_R + 0.05, 0.08, 6, 16), 0.08),
+        CLUB_TIMBER,
+      ),
+      painted(on(disc(CLUB_WINDOW_R + 0.05, 0.08), 0.04), CLUB_TIMBER),
+      painted(
+        on(
+          new THREE.BoxGeometry(0.05, CLUB_WINDOW_R * 2, 0.04),
+          CLUB_GLASS_OUT + 0.05,
+        ),
+        CLUB_TIMBER,
+      ),
+      painted(
+        on(
+          new THREE.BoxGeometry(CLUB_WINDOW_R * 2, 0.05, 0.04),
+          CLUB_GLASS_OUT + 0.05,
+        ),
+        CLUB_TIMBER,
+      ),
+    );
+    glow.push(on(disc(CLUB_WINDOW_R, 0.04), CLUB_GLASS_OUT));
+  }
+
+  // Shrubs and flowers hugging the foot of the wall either side of the
+  // step, and a lantern on a post by each.
+  for (const k of [1]) {
+    for (let i = 0; i < 3; i++) {
+      const lat = k * (2.3 + i * 0.28);
+      const dep = -(0.5 + (i % 2) * 0.35);
+      if (Math.abs(lat) > half + 0.5) continue;
+      const [x, , z] = lift(lat, dep, 0);
+      const y = groundAt(lat, dep);
+      const size = 0.28 + ((i * 53) % 3) * 0.07;
+      body.push(
+        painted(
+          new THREE.IcosahedronGeometry(size, 0).translate(
+            x,
+            y + size * 0.6,
+            z,
+          ),
+          CLUB_LEAF,
+        ),
+        painted(
+          new THREE.IcosahedronGeometry(0.07, 0).translate(
+            x + 0.1,
+            y + size * 1.1,
+            z - 0.1,
+          ),
+          i % 2 ? "#f27ab8" : "#ffe14a",
+        ),
+      );
+    }
+  }
+
+  // Fairy lights hung from the nearest lamp post to the house, in swags,
+  // like party lights between posts.
+  const post = nearestLamp(map, b);
+  if (post) {
+    const [px, pz] = turned({ turn: -b.turn, pivot: b.pivot }, post.x, post.z);
+    const from = new THREE.Vector3(
+      px,
+      post.y - b.y + (LANTERN_Y - 0.4) * post.scale,
+      pz,
+    );
+    // Which side of the door the post is on.
+    const [dxl] = [(px - dx) * sx + (pz - dz) * sz];
+    const side = dxl < 0 ? -1 : 1;
+    let n = 0;
+    for (const lat of [side * 1.0, side * (half - 0.5)]) {
+      const [x, y, z] = lift(lat, 0, hillAt(lat, 0) + 0.1);
+      const to = new THREE.Vector3(x, y, z);
+      const run = from.distanceTo(to);
+      const sag = Math.min(1.1, 0.12 * run + 0.3);
+      const steps = Math.max(4, Math.round(run / 0.45));
+      let last = from.clone();
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const at = from.clone().lerp(to, t);
+        at.y -= sag * 4 * t * (1 - t);
+        // A thin wire to the last bulb.
+        const seg = at.clone().sub(last);
+        const len = seg.length();
+        body.push(
+          painted(
+            new THREE.CylinderGeometry(0.012, 0.012, len, 4)
+              .applyQuaternion(
+                new THREE.Quaternion().setFromUnitVectors(
+                  new THREE.Vector3(0, 1, 0),
+                  seg.clone().normalize(),
+                ),
+              )
+              .translate(
+                (at.x + last.x) / 2,
+                (at.y + last.y) / 2,
+                (at.z + last.z) / 2,
+              ),
+            "#1c1612",
+          ),
+        );
+        last = at;
+        if (i < steps)
+          glow.push(
+            glassTint(
+              new THREE.SphereGeometry(0.1, 6, 4).translate(
+                at.x,
+                at.y - 0.08,
+                at.z,
+              ),
+              CLUB_BULBS[n++ % CLUB_BULBS.length],
+            ),
+          );
+      }
+    }
+  }
+  return { body, glow };
+}
+
 /** The stone a building stands on where the ground falls away under it. */
 const PLINTH = "#8a8278";
 
 /** Every part of a building, by kind, merged, raised to its floor — on a
  * plinth down to the lowest ground under it, if that's any lower. */
-function buildingGeometry(b: Building) {
-  const { body, glow } =
+function buildingGeometry(b: Building, map: TownMap) {
+  const made =
     b.kind === "shop"
       ? shopGeometry(b)
       : b.kind === "cave"
         ? caveGeometry(b)
         : b.kind === "auction"
           ? auctionGeometry(b)
-          : homeGeometry(b);
+          : b.kind === "club"
+            ? clubGeometry(b, map)
+            : homeGeometry(b);
+  const { body, glow } = made;
   for (const g of [...body, ...glow]) g.translate(0, b.y, 0);
   const drop = b.y - b.foot;
   if (drop > 0.02) {
@@ -1133,6 +1602,16 @@ function buildingGeometry(b: Building) {
     for (const g of [...body, ...glow]) {
       g.translate(-px, 0, -pz).rotateY(b.turn).translate(px, 0, pz);
     }
+  }
+  // Every glass has a colour (white, but the club's): merged glass must
+  // all have the same attributes.
+  for (const g of glow) {
+    if (g.attributes.color) continue;
+    const n = g.attributes.position.count;
+    g.setAttribute(
+      "color",
+      new THREE.Float32BufferAttribute(new Array(n * 3).fill(1), 3),
+    );
   }
   // Each window its own turn to light up at dusk (see windowPhase).
   const centre = new THREE.Vector3();
@@ -1166,6 +1645,11 @@ export function windowPhase(x: number, y: number, z: number): number {
   const s = Math.sin(q(x) * 12.9898 + q(y) * 78.233 + q(z) * 37.719);
   return Math.abs(s * 43758.5453) % 1;
 }
+
+/** Where the lantern's light comes from, on a lamp post of scale 1 (see
+ * Lamps). Here, not there: the club hangs its string lights from a post,
+ * and Lamps imports this file. */
+export const LANTERN_Y = 3.3;
 
 /** Where a window light's glass is, from its plan (see windowLightsOf):
  * just out from the wall, as framedWindow sets it. */
@@ -1359,7 +1843,10 @@ diffuseColor.rgb = mix( uDayWindow, diffuseColor.rgb * max( vLit, 1.0 ), min( vL
 /** Unlit, so the windows glow against the evening sky; the day cycle
  * turns them down by day (see DayLight), one by one. */
 export const windowMaterial = seeThrough(
-  glassLighting(new THREE.MeshBasicMaterial({ color: LIT_WINDOW }), false),
+  glassLighting(
+    new THREE.MeshBasicMaterial({ color: LIT_WINDOW, vertexColors: true }),
+    false,
+  ),
 );
 /** A lantern's glass: lit like the windows, flickering, but never
  * see-through — like the post it sits on, too slight to hide the player,
@@ -1380,7 +1867,7 @@ export function Buildings({ map }: { map: TownMap }) {
   const built = useMemo(() => {
     const parts = buildingsOf(map)
       .filter((b) => b.kind !== "tower")
-      .map(buildingGeometry);
+      .map((b) => buildingGeometry(b, map));
     if (parts.length === 0) return null;
     const glows = parts.flatMap((p) => (p.glow ? [p.glow] : []));
     return {
@@ -1430,8 +1917,40 @@ export function BuildingColliders({ map }: { map: TownMap }) {
         .map((b) => ({ b, at: towerPlace(b) })),
     [all],
   );
+  const backs = useMemo(
+    () =>
+      buildingsOf(map).flatMap((b) => {
+        const door = doorAt(b);
+        if (b.kind !== "club" || !door || !b.door) return [];
+        // The hill runs on behind the cells: solid there too.
+        const r = b.rects[b.door.rect];
+        const side = b.door.side;
+        const [len, depth] =
+          side === "n" || side === "s" ? [r.w, r.h] : [r.h, r.w];
+        const back = depth + CLUB_EXTRA_DEPTH / 2;
+        const [x, z] = turned(
+          b,
+          door.x - Math.sin(door.yaw) * back,
+          door.z - Math.cos(door.yaw) * back,
+        );
+        return [{ b, x, z, len, yaw: door.yaw + b.turn }];
+      }),
+    [map],
+  );
   return (
     <>
+      {backs.map((k) => (
+        <CuboidCollider
+          key={`back${k.x},${k.z}`}
+          args={[
+            k.len / 2,
+            (k.b.y + WALL - k.b.foot) / 2,
+            CLUB_EXTRA_DEPTH / 2,
+          ]}
+          position={[k.x, k.b.foot + (k.b.y + WALL - k.b.foot) / 2, k.z]}
+          rotation={[0, k.yaw, 0]}
+        />
+      ))}
       {rects.map((r) => {
         const e = bounds(r);
         // From the lowest ground under it to the top of its walls.

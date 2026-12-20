@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CRYSTAL_REACH } from "./Crystal";
 import {
   BRIDGE_CLEARANCE,
-  bridgeAxis,
+  bridgesOf,
   buildingsOf,
   cellAt,
   cellCenter,
@@ -11,19 +11,24 @@ import {
   inland,
   islandRadius,
   MAP_SIZE,
+  moveObjects,
   OFF,
+  onBridge,
   onIsland,
   parseMap,
   pruneFacing,
+  pruneTurns,
   SPOT_NAMES,
   serializeMap,
   type TownMap,
   waterRuns,
   withFacing,
+  withTurn,
   worldRadius,
 } from "./map";
 import { checkLinks, TOWN_MAPS_LOCAL } from "./maps";
 import homeMap from "./maps/home.json";
+import { onIce } from "./movement";
 import { ROAMERS, standable } from "./roam";
 import { TALK_RANGE } from "./runtime";
 
@@ -103,35 +108,85 @@ describe("town map", () => {
     expect(() => parseMap(short)).toThrow(/expected 86 rows/);
   });
 
-  it("merges open water into runs, leaving bridges open", () => {
+  it("merges open water into runs", () => {
     const map = emptyMap();
     for (let c = MID - 3; c < MID + 3; c++) paint(map, "terrain", c, MID, "~");
-    paint(map, "terrain", MID, MID, "=");
     paint(map, "terrain", MID, MID + 1, "~");
-    const B = BRIDGE_CLEARANCE;
     expect(waterRuns(map)).toEqual([
-      // West of the bridge, stood back from it…
-      { x0: -3, x1: -B, z0: 0, z1: 1 },
-      // …and east of it.
-      { x0: 1 + B, x1: 3, z0: 0, z1: 1 },
-      // South of it, stood back on its north side.
-      { x0: 0, x1: 1, z0: 1 + B, z1: 2 },
+      { x0: -3, x1: 3, z0: 0, z1: 1 },
+      { x0: 0, x1: 1, z0: 1, z1: 2 },
     ]);
   });
 
-  it("crosses a bridge across the water it spans", () => {
-    // A north–south stream, bridged east–west.
-    const map = emptyMap();
-    for (let r = MID - 3; r <= MID + 3; r++) paint(map, "terrain", MID, r, "~");
-    paint(map, "terrain", MID, MID, "=");
-    expect(bridgeAxis(map, MID, MID)).toBe("x");
+  describe("bridges", () => {
+    /** A stream running north–south, with a bridge of `w` x `h` cells. */
+    function bridged(w: number, h: number, degrees?: number) {
+      let map = emptyMap();
+      for (let r = MID - 6; r <= MID + 6; r++)
+        for (let c = MID - 6; c <= MID + 6; c++)
+          paint(map, "terrain", c, r, "~");
+      for (let r = 0; r < h; r++)
+        for (let c = 0; c < w; c++)
+          paint(map, "objects", MID + c, MID + r, "#");
+      if (degrees !== undefined) map = withTurn(map, MID, MID, degrees);
+      return map;
+    }
 
-    // An east–west stream, bridged north–south.
-    const other = emptyMap();
-    for (let c = MID - 3; c <= MID + 3; c++)
-      paint(other, "terrain", c, MID, "~");
-    paint(other, "terrain", MID, MID, "=");
-    expect(bridgeAxis(other, MID, MID)).toBe("z");
+    it("runs a deck along its longer side, round its middle", () => {
+      const [b] = bridgesOf(bridged(5, 2));
+      expect(b.along).toBe("x");
+      expect([b.length, b.width]).toEqual([5, 2]);
+      expect(b.pivot).toEqual([2.5, 1]);
+      expect(bridgesOf(bridged(2, 5))[0].along).toBe("z");
+    });
+
+    it("lets you onto the deck, and stands water back from its sides", () => {
+      const map = bridged(5, 1);
+      expect(onBridge(map, 2.5, 0.5)).toBe(true);
+      expect(onBridge(map, 2.5, 1.2)).toBe(false);
+      expect(onBridge(map, 2.5, 1.2, BRIDGE_CLEARANCE + 1)).toBe(true);
+      const open = (x: number, z: number) =>
+        waterRuns(map).some(
+          (w) => x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1,
+        );
+      expect(open(2.6, 0.5)).toBe(false);
+      expect(open(2.6, 1 + BRIDGE_CLEARANCE / 2)).toBe(false);
+      expect(open(2.6, 1 + BRIDGE_CLEARANCE + 0.1)).toBe(true);
+      expect(open(-3, 0.5)).toBe(true);
+    });
+
+    it("turns with its anchor, and the passage turns with it", () => {
+      const map = bridged(6, 1, 45);
+      const [b] = bridgesOf(map);
+      expect(b.turn).toBeCloseTo(Math.PI / 4);
+      const [cx, cz] = b.pivot;
+      // Along the deck's turned axis, there's a way across.
+      const d = 2.4 * Math.SQRT1_2;
+      const [ax, az] = [cx + d, cz - d];
+      expect(onBridge(map, ax, az)).toBe(true);
+      expect(onBridge(map, cx + 2.4, cz)).toBe(false);
+      const blocked = (x: number, z: number) =>
+        waterRuns(map).some(
+          (w) => x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1,
+        );
+      expect(blocked(ax, az)).toBe(false);
+      expect(blocked(cx + 2.4, cz)).toBe(true);
+      expect(pruneTurns(map).turns).toEqual({ [`${MID},${MID}`]: 45 });
+    });
+
+    it("can be painted over water, and moved over it", () => {
+      const map = bridged(3, 1);
+      expect(parseMap(JSON.parse(serializeMap(map))).objects).toEqual(
+        map.objects,
+      );
+      expect(moveObjects(map, MID, MID, 1, 0)).not.toBeNull();
+    });
+
+    it("isn't ice", () => {
+      const map = bridged(5, 1);
+      expect(onIce(map, 2.5, 0.5, 1)).toBe(false);
+      expect(onIce(map, 2.5, 3, 1)).toBe(true);
+    });
   });
 
   it("marks off-island cells with spaces", () => {

@@ -49,7 +49,6 @@ export const TERRAIN = {
   ".": { name: "Grass", color: "#2f5233" },
   g: { name: "Gravel", color: "#6b6155" },
   "~": { name: "Water", color: "#2e6a9a" },
-  "=": { name: "Bridge", color: "#8a6a48" },
 } as const;
 export type TerrainChar = keyof typeof TERRAIN;
 /** Off the island (fixed by its shape, not painted). */
@@ -88,6 +87,10 @@ export const OBJECTS = {
   // A big decorated tree for the middle of town, up only at Christmas
   // (see ChristmasTree.tsx): out of season, its cell is empty ground.
   Y: { name: "Christmas tree", color: "#1f6b45" },
+  // A hobbit hole in a hill (see clubHill.ts).
+  K: { name: "Club", color: "#5fae4a" },
+  // A footbridge: painted over water, as long as it should be.
+  "#": { name: "Bridge", color: "#8a6a48" },
 } as const;
 export type ObjectChar = keyof typeof OBJECTS;
 export const CHRISTMAS_TREE = "Y";
@@ -205,7 +208,9 @@ export function withTurn(
  * building away (or over its first cell) forgets its turn. */
 export function pruneTurns(map: TownMap): TownMap {
   if (!map.turns) return map;
-  const anchors = new Set(buildingsOf(map).map((b) => b.anchor.join(",")));
+  const anchors = new Set(
+    [...buildingsOf(map), ...bridgesOf(map)].map((b) => b.anchor.join(",")),
+  );
   const turns = Object.fromEntries(
     Object.entries(map.turns).filter(([k]) => anchors.has(k)),
   );
@@ -223,7 +228,7 @@ export function objectGroup(
 ): [number, number][] {
   const ch = objectAt(map, col, row);
   if (ch === "." || ch === OFF) return [];
-  if (!isBuildingChar(ch)) return [[col, row]];
+  if (!isBuildingChar(ch) && !isBridgeChar(ch)) return [[col, row]];
   const seen = new Set<string>();
   const out: [number, number][] = [];
   const stack: [number, number][] = [[col, row]];
@@ -261,7 +266,7 @@ export function moveObjects(
     const [nc, nr] = [c + dc, r + dr];
     if (
       !onIsland(map, nc, nr) ||
-      isSunk(map.terrain[nr][nc]) ||
+      (isSunk(map.terrain[nr][nc]) && chars[i] !== BRIDGE_CHAR) ||
       objects[nr][nc] !== "."
     ) {
       return null;
@@ -369,9 +374,9 @@ export function inland(g: Grid, col: number, row: number): boolean {
   );
 }
 
-/** Water or a bridge over it: the ground there is sunk. */
+/** Water: the ground there is sunk. */
 export function isSunk(t: string): boolean {
-  return t === "~" || t === "=";
+  return t === "~";
 }
 
 export function terrainAt(map: TownMap, col: number, row: number): string {
@@ -511,7 +516,11 @@ export function parseMap(json: unknown): TownMap {
         if (isSunk(t) && !inland(g, c, r)) {
           errors.push(`terrain (${c}, ${r}): water on the rim`);
         }
-        if (isSunk(t) && objectAt(map, c, r) !== ".") {
+        if (
+          isSunk(t) &&
+          objectAt(map, c, r) !== "." &&
+          objectAt(map, c, r) !== BRIDGE_CHAR
+        ) {
           errors.push(`objects (${c}, ${r}): standing in water`);
         }
       }
@@ -585,11 +594,13 @@ export function parseMap(json: unknown): TownMap {
       errors.push('turns: expected { "col,row": degrees }');
     } else {
       const anchors = new Set(
-        buildingsOf(m as TownMap).map((b) => b.anchor.join(",")),
+        [...buildingsOf(m as TownMap), ...bridgesOf(m as TownMap)].map((b) =>
+          b.anchor.join(","),
+        ),
       );
       for (const [k, d] of Object.entries(m.turns)) {
         if (!anchors.has(k)) {
-          errors.push(`turns.${k}: not the first cell of a building`);
+          errors.push(`turns.${k}: not the first cell of a building or bridge`);
         } else if (typeof d !== "number" || !(d > -180 && d <= 180)) {
           errors.push(`turns.${k}: expected degrees, −180 to 180`);
         }
@@ -708,73 +719,279 @@ export function petWalkable(
   return fn;
 }
 
-/** Whether a cell blocks walking: open water (a bridge doesn't). */
-export function isOpenWater(map: TownMap, col: number, row: number): boolean {
-  return terrainAt(map, col, row) === "~";
-}
-
-/** How far water's colliders stand back from a bridge beside them: a
- * herzie (1.1 across) has to fit across a 1-cell bridge. */
+/** How far water's colliders stand back from a bridge's sides: a herzie
+ * (1.1 across) has to fit across a 1-cell bridge. */
 export const BRIDGE_CLEARANCE = 0.3;
 
 /** A box of open water, for one collider: world extents on the ground. */
 export type WaterBox = { x0: number; x1: number; z0: number; z1: number };
 
-/** Open water, merged along each row into runs — a handful of box
- * colliders instead of one per cell — and stood back from bridges. */
+/** The footbridges' char. */
+export const BRIDGE_CHAR = "#";
+export const isBridgeChar = (ch: string): boolean => ch === BRIDGE_CHAR;
+
+/**
+ * A footbridge: a rectangle of cells painted over water, long one way. Its
+ * deck runs along the longer side (along x when it's square), turned about
+ * the rectangle's middle like a building (TownMap.turns, by its first
+ * cell).
+ */
+export type Bridge = {
+  /** The cells' rectangle, in the world (before it's turned). */
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  /** Which way the deck runs, before it's turned. */
+  along: "x" | "z";
+  /** Its length, and its width. */
+  length: number;
+  width: number;
+  /** How far it's turned off the grid (a yaw), and the point it turns about. */
+  turn: number;
+  pivot: [x: number, z: number];
+  /** The deck's height: the highest land under it. */
+  y: number;
+  /** Its first cell, top row first: what TownMap.turns keys it by. */
+  anchor: [col: number, row: number];
+  seed: number;
+};
+
+const bridgeCache = new WeakMap<TownMap, Bridge[]>();
+
+/** Every footbridge on the map: touching bridge cells are one, whose deck
+ * is their bounding rectangle. Cached per map. */
+export function bridgesOf(map: TownMap): Bridge[] {
+  const cached = bridgeCache.get(map);
+  if (cached) return cached;
+  const size = map.size;
+  const half = size / 2;
+  const seen = new Set<number>();
+  const out: Bridge[] = [];
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      if (objectAt(map, col, row) !== BRIDGE_CHAR || seen.has(row * size + col))
+        continue;
+      let [c0, c1, r0, r1] = [col, col, row, row];
+      const stack: [number, number][] = [[col, row]];
+      while (stack.length > 0) {
+        const [c, r] = stack.pop() as [number, number];
+        if (seen.has(r * size + c) || objectAt(map, c, r) !== BRIDGE_CHAR)
+          continue;
+        seen.add(r * size + c);
+        [c0, c1, r0, r1] = [
+          Math.min(c0, c),
+          Math.max(c1, c),
+          Math.min(r0, r),
+          Math.max(r1, r),
+        ];
+        stack.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]);
+      }
+      const [x0, x1, z0, z1] = [
+        c0 - half,
+        c1 + 1 - half,
+        r0 - half,
+        r1 + 1 - half,
+      ];
+      let y = Number.NEGATIVE_INFINITY;
+      for (const [x, z] of [
+        [x0, z0],
+        [x1, z0],
+        [x0, z1],
+        [x1, z1],
+      ])
+        y = Math.max(y, elevation(map, x, z));
+      const along = x1 - x0 >= z1 - z0 ? "x" : "z";
+      const deg = map.turns?.[`${col},${row}`];
+      out.push({
+        x0,
+        z0,
+        x1,
+        z1,
+        along,
+        length: along === "x" ? x1 - x0 : z1 - z0,
+        width: along === "x" ? z1 - z0 : x1 - x0,
+        turn: deg === undefined ? 0 : (deg * Math.PI) / 180,
+        pivot: [(x0 + x1) / 2, (z0 + z1) / 2],
+        y,
+        anchor: [col, row],
+        seed: row * size + col,
+      });
+    }
+  }
+  bridgeCache.set(map, out);
+  return out;
+}
+
+/** A world point in a bridge's own frame (as if it weren't turned). */
+function inBridgeFrame(b: Bridge, x: number, z: number): [number, number] {
+  return turned({ turn: -b.turn, pivot: b.pivot }, x, z);
+}
+
+/** Whether a point is over a bridge's deck, `side` beyond its long edges. */
+export function onBridge(
+  map: TownMap,
+  x: number,
+  z: number,
+  side = 0,
+): boolean {
+  for (const b of bridgesOf(map)) {
+    const [px, pz] = inBridgeFrame(b, x, z);
+    const [lat0, lat1] =
+      b.along === "x" ? [b.z0 - side, b.z1 + side] : [b.x0 - side, b.x1 + side];
+    const [len0, len1] = b.along === "x" ? [b.x0, b.x1] : [b.z0, b.z1];
+    const [len, lat] = b.along === "x" ? [px, pz] : [pz, px];
+    if (len >= len0 && len <= len1 && lat >= lat0 && lat <= lat1) return true;
+  }
+  return false;
+}
+
+/** Whether two convex polygons overlap by more than a sliver
+ * (separating axis). */
+function overlap(a: [number, number][], b: [number, number][]): boolean {
+  for (const poly of [a, b]) {
+    for (let i = 0; i < poly.length; i++) {
+      const [x0, z0] = poly[i];
+      const [x1, z1] = poly[(i + 1) % poly.length];
+      const [nx, nz] = [z0 - z1, x1 - x0];
+      const range = (p: [number, number][]) => {
+        const d = p.map(([x, z]) => x * nx + z * nz);
+        return [Math.min(...d), Math.max(...d)];
+      };
+      const [a0, a1] = range(a);
+      const [b0, b1] = range(b);
+      const depth = Math.min(a1, b1) - Math.max(a0, b0);
+      if (depth <= 0.001 * Math.hypot(nx, nz)) return false;
+    }
+  }
+  return true;
+}
+
+const coverageCache = new WeakMap<TownMap, Map<number, Set<number>>>();
+
+/** Every cell a bridge's deck, `side` beyond its long edges, crosses, as
+ * row * size + col. Cached per map. */
+function coveredCells(map: TownMap, side: number): Set<number> {
+  let bySide = coverageCache.get(map);
+  if (!bySide) {
+    bySide = new Map();
+    coverageCache.set(map, bySide);
+  }
+  const cached = bySide.get(side);
+  if (cached) return cached;
+  const half = map.size / 2;
+  const out = new Set<number>();
+  for (const b of bridgesOf(map)) {
+    const [sx, sz] = b.along === "x" ? [0, side] : [side, 0];
+    // The deck, in its own frame, turned into the world.
+    const deck = (
+      [
+        [b.x0 - sx, b.z0 - sz],
+        [b.x1 + sx, b.z0 - sz],
+        [b.x1 + sx, b.z1 + sz],
+        [b.x0 - sx, b.z1 + sz],
+      ] as [number, number][]
+    ).map(([x, z]) => turned(b, x, z));
+    const reach = Math.hypot(b.length, b.width) / 2 + side + 1;
+    const [c0, c1] = [b.pivot[0] - reach, b.pivot[0] + reach].map((v) =>
+      Math.floor(v + half),
+    );
+    const [r0, r1] = [b.pivot[1] - reach, b.pivot[1] + reach].map((v) =>
+      Math.floor(v + half),
+    );
+    for (let row = Math.max(0, r0); row <= Math.min(map.size - 1, r1); row++) {
+      for (
+        let col = Math.max(0, c0);
+        col <= Math.min(map.size - 1, c1);
+        col++
+      ) {
+        const [x, z] = [col - half, row - half];
+        const cell: [number, number][] = [
+          [x, z],
+          [x + 1, z],
+          [x + 1, z + 1],
+          [x, z + 1],
+        ];
+        if (overlap(deck, cell)) out.add(row * map.size + col);
+      }
+    }
+  }
+  bySide.set(side, out);
+  return out;
+}
+
+/** Whether a bridge's deck (and `side` beyond its edges) crosses a cell. */
+function bridgeTouches(
+  map: TownMap,
+  col: number,
+  row: number,
+  side: number,
+): boolean {
+  return coveredCells(map, side).has(row * map.size + col);
+}
+
+/** Whether a cell blocks walking: open water (under a bridge, there's a
+ * way across). */
+export function isOpenWater(map: TownMap, col: number, row: number): boolean {
+  return terrainAt(map, col, row) === "~" && !bridgeTouches(map, col, row, 0);
+}
+
+/** Water's colliders: a box per run of open water, merged along each row
+ * — a handful instead of one per cell. Round a bridge, the cells its deck
+ * crosses (and its sides' clearance) are split finer, and only the
+ * pieces beyond the deck's clearance block, so a turned deck gets a
+ * stair-stepped passage, not a gap the width of a cell. */
 export function waterRuns(map: TownMap): WaterBox[] {
-  const bridge = (c: number, r: number) => terrainAt(map, c, r) === "=";
+  const bridges = bridgesOf(map);
   const runs: WaterBox[] = [];
+  const SUB = 4;
+  const near = (c: number, r: number) =>
+    bridges.length > 0 &&
+    terrainAt(map, c, r) === "~" &&
+    bridgeTouches(map, c, r, BRIDGE_CLEARANCE);
   for (let row = 0; row < map.size; row++) {
     let start = -1;
-    let edges = "";
     const close = (end: number) => {
       const [x0, z0] = cellCenter(map, start, row).map((v) => v - 0.5);
-      const pull = (b: boolean) => (b ? BRIDGE_CLEARANCE : 0);
-      runs.push({
-        x0: x0 + pull(bridge(start - 1, row)),
-        x1: x0 + (end - start) - pull(bridge(end, row)),
-        z0: z0 + pull(bridge(start, row - 1)),
-        z1: z0 + 1 - pull(bridge(start, row + 1)),
-      });
+      runs.push({ x0, x1: x0 + (end - start), z0, z1: z0 + 1 });
       start = -1;
     };
     for (let col = 0; col <= map.size; col++) {
-      const wet = col < map.size && isOpenWater(map, col, row);
-      // A run is cut where a bridge starts or stops along its side.
-      const e = `${bridge(col, row - 1)}${bridge(col, row + 1)}`;
-      if (start >= 0 && (!wet || e !== edges)) close(col);
-      if (wet && start < 0) {
-        start = col;
-        edges = e;
+      const wet =
+        col < map.size && terrainAt(map, col, row) === "~" && !near(col, row);
+      if (start >= 0 && !wet) close(col);
+      if (wet && start < 0) start = col;
+      if (col < map.size && near(col, row)) {
+        const [x0, z0] = cellCenter(map, col, row).map((v) => v - 0.5);
+        // Each strip of the cell, merged along x where it blocks.
+        for (let j = 0; j < SUB; j++) {
+          const sz = z0 + j / SUB;
+          let from = -1;
+          for (let i = 0; i <= SUB; i++) {
+            const open =
+              i < SUB &&
+              !onBridge(
+                map,
+                x0 + (i + 0.5) / SUB,
+                sz + 0.5 / SUB,
+                BRIDGE_CLEARANCE,
+              );
+            if (open && from < 0) from = i;
+            if (!open && from >= 0) {
+              runs.push({
+                x0: x0 + from / SUB,
+                x1: x0 + i / SUB,
+                z0: sz,
+                z1: sz + 1 / SUB,
+              });
+              from = -1;
+            }
+          }
+        }
       }
     }
   }
   return runs;
-}
-
-/**
- * Which way a bridge cell is crossed: "x" (east–west) or "z"
- * (north–south). A bridge runs across the water — toward walkable ground or
- * more bridge, with water to either side of it.
- */
-export function bridgeAxis(map: TownMap, col: number, row: number): "x" | "z" {
-  const walk = (c: number, r: number) => {
-    const t = terrainAt(map, c, r);
-    return t !== OFF && t !== "~" ? 1 : 0;
-  };
-  const wet = (c: number, r: number) => (isOpenWater(map, c, r) ? 1 : 0);
-  const alongX =
-    walk(col - 1, row) +
-    walk(col + 1, row) +
-    wet(col, row - 1) +
-    wet(col, row + 1);
-  const alongZ =
-    walk(col, row - 1) +
-    walk(col, row + 1) +
-    wet(col - 1, row) +
-    wet(col + 1, row);
-  return alongX > alongZ ? "x" : "z";
 }
 
 /** A thing's place within its cell: nudged off-centre, sized and turned a
@@ -839,6 +1056,7 @@ export const BUILDING_KINDS = {
   C: "cave",
   A: "auction",
   I: "tower",
+  K: "club",
 } as const;
 export type BuildingKind = (typeof BUILDING_KINDS)[keyof typeof BUILDING_KINDS];
 export const isBuildingChar = (ch: string): ch is keyof typeof BUILDING_KINDS =>
@@ -895,7 +1113,11 @@ function turnOf(
 }
 
 /** A point of a building, turned as the building is. */
-export function turned(b: Building, x: number, z: number): [number, number] {
+export function turned(
+  b: Pick<Building, "turn" | "pivot">,
+  x: number,
+  z: number,
+): [number, number] {
   if (b.turn === 0) return [x, z];
   const [px, pz] = b.pivot;
   const [dx, dz] = [x - px, z - pz];

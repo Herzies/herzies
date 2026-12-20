@@ -14,6 +14,8 @@ import { showBossAlways } from "./components/town/combat/Boss";
 import { showCrystalAlways } from "./components/town/crystalState";
 import { localHours } from "./components/town/DayCycle";
 import {
+  BRIDGE_CHAR,
+  bridgesOf,
   buildingsOf,
   CHRISTMAS_TREE,
   cellCenter,
@@ -86,13 +88,15 @@ const HEIGHT_PAINTS: HeightPaint[] = [
 const SET_LEVEL = HEIGHT_PAINTS[2];
 const levelChar = (n: number) => String(Math.max(0, Math.min(MAX_LEVEL, n)));
 const PALETTE: Paint[] = [
-  ...(["g", ".", "~", "="] as const).map((ch) => ({
+  ...(["g", ".", "~"] as const).map((ch) => ({
     layer: "terrain" as const,
     ch,
     ...TERRAIN[ch],
   })),
   ...(
     [
+      // The footbridge: painted over water, as long as it should be.
+      "#",
       "T",
       "R",
       "S",
@@ -118,6 +122,8 @@ const PALETTE: Paint[] = [
       "X",
       "G",
       "Y",
+      // The club: a hobbit hole in a hill.
+      "K",
     ] as const
   ).map((ch) => ({
     layer: "objects" as const,
@@ -131,8 +137,8 @@ const PALETTE: Paint[] = [
  * (market stand), I (bulletin board, "info"), Y (training dummy), O
  * (portal), Q (Crystal), Z (barrel), / (pots), ; (the Tower), ' (the
  * Sky dock: it faces out of the island, the ship moored past its pier),
- * ` (a Hunt crystal) and shift-Y (a Christmas tree, "Yule": in the game
- * only at Christmas, here all year).
+ * ` (a Hunt crystal), shift-Y (a Christmas tree, "Yule": in the game
+ * only at Christmas, here all year) and shift-K (the club).
  * Clear of the 3D preview's keys (WASD, arrows, E) and the tools' (B, R,
  * F, M, P). */
 const KEYS = [
@@ -155,6 +161,7 @@ const KEYS = [
   "'",
   "`",
   "Y",
+  "K",
   "x",
 ];
 type Tool = "brush" | "rect" | "fill" | "move";
@@ -267,9 +274,11 @@ function paintCell(d: Draft, col: number, row: number, p: Paint): void {
   if (p.layer === "terrain") {
     if (isSunk(p.ch) && !inland(d, col, row)) return;
     d.terrain[row][col] = p.ch;
-    if (isSunk(p.ch)) d.objects[row][col] = ".";
+    if (isSunk(p.ch) && d.objects[row][col] !== BRIDGE_CHAR)
+      d.objects[row][col] = ".";
   } else {
-    if (p.ch !== "." && isSunk(d.terrain[row][col])) return;
+    if (p.ch !== "." && p.ch !== BRIDGE_CHAR && isSunk(d.terrain[row][col]))
+      return;
     d.objects[row][col] = p.ch;
   }
 }
@@ -384,11 +393,6 @@ function drawMap(
       if (t === OFF) continue;
       ctx.fillStyle = TERRAIN[t as keyof typeof TERRAIN]?.color ?? "#f0f";
       ctx.fillRect(c * zoom, r * zoom, zoom, zoom);
-      if (t === "=") {
-        // Plank lines, so a bridge reads as one.
-        ctx.fillStyle = "#00000040";
-        ctx.fillRect(c * zoom, r * zoom + zoom / 2, zoom, 1);
-      }
       const o = map.objects[r][c];
       if (o !== "." && o !== OFF) {
         ctx.fillStyle = OBJECTS[o as keyof typeof OBJECTS]?.color ?? "#f0f";
@@ -408,7 +412,8 @@ function drawMap(
           o === "$" ||
           o === "C" ||
           o === "A" ||
-          o === "I"
+          o === "I" ||
+          o === "K"
         ) {
           // Whole cells, so a patch reads as one building.
           ctx.rect(c * zoom, r * zoom, zoom, zoom);
@@ -489,7 +494,14 @@ function drawMap(
           ctx.arc(cx, cy, zoom * 0.25, 0, Math.PI * 2);
         } else ctx.arc(cx, cy, zoom * 0.26, 0, Math.PI * 2);
         ctx.fill();
-        if (o === "H" || o === "$" || o === "C" || o === "A" || o === "I") {
+        if (
+          o === "H" ||
+          o === "$" ||
+          o === "C" ||
+          o === "A" ||
+          o === "I" ||
+          o === "K"
+        ) {
           // A darker edge where the building meets open ground.
           ctx.fillStyle = {
             H: "#8a3b2e",
@@ -497,6 +509,7 @@ function drawMap(
             C: "#4e463c",
             A: "#8a7a5a",
             I: "#6a5a8a",
+            K: "#2f6a2a",
           }[o];
           const edge = Math.max(1, zoom * 0.15);
           if (map.objects[r - 1]?.[c] !== o)
@@ -635,6 +648,21 @@ function drawMap(
       ctx.closePath();
       ctx.stroke();
     }
+  }
+  for (const b of bridgesOf(map)) {
+    if (b.turn === 0) continue;
+    const corners = [
+      [b.x0, b.z0],
+      [b.x1, b.z0],
+      [b.x1, b.z1],
+      [b.x0, b.z1],
+    ].map(([x, z]) => turned(b, x, z));
+    ctx.beginPath();
+    for (const [x, z] of corners) {
+      ctx.lineTo((x + HALF) * zoom, (z + HALF) * zoom);
+    }
+    ctx.closePath();
+    ctx.stroke();
   }
   ctx.setLineDash([]);
 
@@ -1113,12 +1141,17 @@ function MapEditor() {
         )
           return;
         checkpoint();
-        if (isBuildingChar(objectAt(m, at[0], at[1]))) {
-          // A building turns a few degrees round its middle.
+        if (
+          isBuildingChar(objectAt(m, at[0], at[1])) ||
+          objectAt(m, at[0], at[1]) === BRIDGE_CHAR
+        ) {
+          // A building or a bridge turns a few degrees round its middle.
           const group = new Set(
             objectGroup(m, at[0], at[1]).map(([c, r]) => `${c},${r}`),
           );
-          const b = buildingsOf(m).find((b) => group.has(b.anchor.join(",")));
+          const b = [...buildingsOf(m), ...bridgesOf(m)].find((b) =>
+            group.has(b.anchor.join(",")),
+          );
           if (!b) return;
           const now = Math.round((b.turn * 180) / Math.PI);
           const next = now + (e.shiftKey ? 1 : -1) * BUILDING_TURN_STEP;
@@ -1220,7 +1253,10 @@ function MapEditor() {
               />
               {p.name}
               <span style={{ color: "#6b7090", marginLeft: 4 }}>
-                {KEYS[i].toUpperCase()}
+                {KEYS[i] === KEYS[i].toUpperCase() &&
+                KEYS[i] !== KEYS[i].toLowerCase()
+                  ? `⇧${KEYS[i]}`
+                  : KEYS[i].toUpperCase()}
               </span>
             </button>
           ))}

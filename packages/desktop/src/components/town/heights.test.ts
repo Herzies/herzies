@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  bridgesOf,
   buildingsOf,
-  cellCenter,
   elevation,
   emptyMap,
   groundY,
@@ -14,7 +14,6 @@ import {
   RIM_FADE,
   serializeMap,
   type TownMap,
-  terrainAt,
   withLevel,
 } from "./map";
 import { HOME_MAP } from "./runtime";
@@ -34,8 +33,9 @@ describe("elevation", () => {
     expect(serializeMap(flat)).not.toContain("heights");
     // Everywhere on a flat map is where it always was: y = 0 — on a
     // bridge too (home's, over the stream), not down in the bed under it.
-    const bridge = cellCenter(HOME_MAP, 27, 26);
-    expect(terrainAt(HOME_MAP, 27, 26)).toBe("=");
+    const [b] = bridgesOf(HOME_MAP);
+    expect(b).toBeDefined();
+    const bridge = b.pivot;
     for (const [x, z] of [[0, 0], [5.3, -7.1], [-12, 3], bridge]) {
       expect(groundY(HOME_MAP, x, z)).toBe(0);
       expect(elevation(flat, x, z)).toBe(0);

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { chimneysOf, windowLightsOf } from "./Buildings";
 import {
+  CLUB_EDGE_HEIGHT,
+  CLUB_EXTRA_DEPTH,
+  CLUB_MOUND_HEIGHT,
+  clubHillHeight,
+} from "./clubHill";
+import {
   AUCTION_MAX_TURN,
   buildingsOf,
   emptyMap,
@@ -195,5 +201,77 @@ describe("moving things", () => {
     const map = emptyMap();
     paint(map, "$", MID - 14, MID - 12);
     expect(moveObjects(map, MID - 14, MID - 12, -MAP_SIZE, 0)).toBeNull();
+  });
+});
+
+describe("the club", () => {
+  function paintClub(map: TownMap, col: number, row: number) {
+    for (let r = row; r < row + 5; r++) {
+      const line = map.objects[r];
+      map.objects[r] = `${line.slice(0, col)}KKKKKKK${line.slice(col + 7)}`;
+    }
+  }
+
+  it("is one club building, with its door on a side", () => {
+    const map = emptyMap();
+    paintClub(map, MID, MID);
+    const buildings = buildingsOf(map);
+    expect(buildings).toHaveLength(1);
+    expect(buildings[0].kind).toBe("club");
+    expect(buildings[0].door).not.toBeNull();
+  });
+
+  it("has two warm-lit windows either side of its door", () => {
+    const map = emptyMap();
+    paintClub(map, MID, MID);
+    const lights = windowLightsOf(map);
+    expect(lights).toHaveLength(2);
+    // Both look out the same way, one each side of the door.
+    expect(lights[0].out).toEqual(lights[1].out);
+    expect(lights[0].at).not.toEqual(lights[1].at);
+  });
+});
+
+describe("club hill", () => {
+  it("is bare ground in front of the wall, low at the cells' edge, round on top", () => {
+    expect(clubHillHeight(5, 9, 0, -1)).toBe(0);
+    const top = clubHillHeight(5, 9, 0, (9 + CLUB_EXTRA_DEPTH) * 0.28);
+    expect(top).toBeGreaterThan(CLUB_MOUND_HEIGHT - 0.01);
+    expect(
+      clubHillHeight(5, 9, 2.5, (9 + CLUB_EXTRA_DEPTH) * 0.28),
+    ).toBeCloseTo(CLUB_EDGE_HEIGHT, 0);
+    // Far past the apron: nothing.
+    expect(clubHillHeight(5, 9, 20, 4)).toBe(0);
+    expect(clubHillHeight(5, 9, 0, 40)).toBe(0);
+  });
+
+  it("slopes down all the way out, with no step at the cells' edge", () => {
+    let last = Number.POSITIVE_INFINITY;
+    let worst = 0;
+    for (let l = 0; l <= 7; l += 0.05) {
+      const h = clubHillHeight(5, 9, -l, 6);
+      expect(h).toBeLessThanOrEqual(last + 1e-9);
+      if (last !== Number.POSITIVE_INFINITY && l > 2.6)
+        worst = Math.max(worst, last - h);
+      last = h;
+    }
+    // Outside the cells it's a gentle apron: no more than a few cm per 5cm step.
+    expect(worst).toBeLessThan(0.1);
+  });
+
+  it("stops short of wet ground, so grass never hangs over a pond", () => {
+    const dry = clubHillHeight(5, 9, 0, 4, 0);
+    expect(dry).toBeGreaterThan(1);
+    expect(clubHillHeight(5, 9, 0, 4, 0.1)).toBe(0);
+    expect(clubHillHeight(5, 9, 0, 4, 0.05)).toBeLessThan(dry);
+  });
+
+  it("rises without jumps along the wall", () => {
+    let last = clubHillHeight(5, 9, -2.5, 0);
+    for (let l = -2.4; l <= 2.5; l += 0.1) {
+      const h = clubHillHeight(5, 9, l, 0);
+      expect(Math.abs(h - last)).toBeLessThan(0.8);
+      last = h;
+    }
   });
 });

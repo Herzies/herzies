@@ -184,10 +184,10 @@ describe("animation clocks", () => {
 });
 
 describe("on ice", () => {
-  it("is on the water when it's frozen, and not on land or bridges", () => {
+  it("is on the water when it's frozen, and not on land", () => {
     const map = emptyMap();
     const row = MAP_SIZE / 2;
-    map.terrain[row] = `${"~".repeat(MAP_SIZE / 2)}${"=".repeat(MAP_SIZE / 2)}`;
+    map.terrain[row] = `${"~".repeat(MAP_SIZE / 2)}${".".repeat(MAP_SIZE / 2)}`;
     expect(onIce(map, -3, 0.5, 1)).toBe(true);
     expect(onIce(map, -3, 0.5, 0.2)).toBe(false);
     expect(onIce(map, 3, 0.5, 1)).toBe(false);

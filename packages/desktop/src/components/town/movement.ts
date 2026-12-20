@@ -2,7 +2,7 @@ import { TOWN_SPRINT_SPEED } from "@herzies/shared";
 import { ICE_SPEED, turnToward, WALK_SPEED } from "@herzies/shared/gl";
 import { MathUtils } from "three";
 import type { TownInput } from "./input";
-import { cellAt, petWalkable, type TownMap, terrainAt } from "./map";
+import { cellAt, onBridge, petWalkable, type TownMap, terrainAt } from "./map";
 
 /** Speeding up and slowing down (per second, MathUtils.damp rates):
  * quick to start, quicker to stop, so it feels responsive but not
@@ -19,7 +19,11 @@ const ICE_GLIDE = 0.55;
 /** Whether a point is on ice: water, frozen over (`ice`, 0–1, past
  * half; see Seasons.ts). Bridges aren't. */
 export function onIce(map: TownMap, x: number, z: number, ice: number) {
-  return ice > 0.5 && terrainAt(map, ...cellAt(map, x, z)) === "~";
+  return (
+    ice > 0.5 &&
+    terrainAt(map, ...cellAt(map, x, z)) === "~" &&
+    !onBridge(map, x, z)
+  );
 }
 
 /** Where a pet on foot (the cat spirit) may walk on an island, and where

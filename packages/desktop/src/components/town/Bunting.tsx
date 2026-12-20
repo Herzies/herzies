@@ -2,14 +2,13 @@ import { mulberry32 } from "@herzies/shared";
 import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { ambient } from "./ambient";
-import { roofLightsOf } from "./Buildings";
+import { LANTERN_Y, roofLightsOf } from "./Buildings";
 import {
   bulbGeometry,
   FairyLights,
   ROPE_SWAY_GLSL,
   useChristmas,
 } from "./fairyLights";
-import { LANTERN_Y } from "./Lamps";
 import {
   CHRISTMAS_TREE,
   cellAt,
