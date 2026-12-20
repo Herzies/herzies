@@ -20,7 +20,7 @@ Decisions the user made (2026-12-17):
 - **A benched herzie's streak is frozen, not broken** (see One active herzie).
 - **Local only.** Branch `feat/multi-herzie`, worktree `.claude/worktrees/multi-herzie` in the `dev` checkout, Docker Supabase. Production is not touched (see Working locally).
 
-**Status:** phases 1 to 4 are built on `feat/multi-herzie` and run on the local stack only. Phase 1 is the identity split (migrations 00190 and 00191, the web and edge-function resolvers). Phase 2 is the server side of having several herzies (00192: slots, hatching, switching; 00193: what stays once per account). Phase 3 is the desktop app: the Select herzie screen, hatching another herzie, and following a switch. Phase 4 is deleting and restoring a herzie, the purge after seven days, and deleting the whole account from Settings (00194). The release (phase 5) is planned.
+**Status:** released on 2026-12-19 with desktop 0.1.0-beta.84: migrations 00190 to 00195 are on production, with the web and the edge functions that go with them. Phase 1 is the identity split (migrations 00190 and 00191, the web and edge-function resolvers). Phase 2 is the server side of having several herzies (00192: slots, hatching, switching; 00193: what stays once per account). Phase 3 is the desktop app: the Select herzie screen, hatching another herzie, and following a switch. Phase 4 is deleting and restoring a herzie, the purge after seven days, and deleting the whole account from Settings (00194). Phase 5 is the release.
 
 ## What we build on (found in code)
 - **"Player" is the auth user id everywhere.** `herzies.user_id` is unique (`supabase/migrations/00001_schema.sql:47`) and references `auth.users`. `herzies.id` exists and nothing uses it.
@@ -204,7 +204,7 @@ Leaderboards and friends stay per herzie; nothing on those screens changes.
 - Desktop: `delete_herzie`, `restore_herzie` and `delete_account` commands; Delete and the Deleted list on the Select herzie screen; Delete account in Settings; `TypeToConfirmOverlay`.
 - `herzie-deletion.integration.test.ts` covers the server side.
 
-**Phase 5: getting ready for production (separate decision, not part of this branch's local work)**
+**Phase 5: the release (done 2026-12-19)**
 - Orphan rows: counted read-only on production on 2026-12-19 (at 00179, 57 herzies, 62 logins). None: no row in any of the 13 tables, under any of the 15 repointed keys, has a `user_id` without a herzie. The five logins without a herzie own nothing in them, and every store order's login has a herzie. All 15 keys are on production under the names 00190 drops them by (`<table>_<column>_fkey`).
 - So there are no rows to decide about. Migration `00195_validate_herzie_keys.sql` validates the 14 keys still `NOT VALID` after 00194 (00193 points `hint_plays` back at the login). It only reads: a row without a herzie fails it and changes nothing.
 - The count is of that day. Count again just before 00190 (the same anti-join: each key's column against `herzies.user_id`).
@@ -221,7 +221,7 @@ Leaderboards and friends stay per herzie; nothing on those screens changes.
 - **Not run while this is in development:** the Supabase MCP tools (`apply_migration`, `execute_sql`, `deploy_edge_function`, branch tools; they are the production path, `README.md` "Releasing"), `supabase link`, `supabase db push`, `supabase functions deploy`, `wrangler deploy`, a push to `main`, a `desktop-v*` tag. The one exception so far is phase 5's orphan count: two `SELECT`s through `execute_sql`, and `list_migrations`.
 - No production dump. The backfill is tested on made-up data: reset to 00179 (`supabase db reset --local --version`, flag to be confirmed on CLI v2), create herzies with `scripts/local.sh herzie`, `kit` and `bot`, hand-make orphans by deleting a herzie row, then `supabase migration up --local` and check the result.
 
-## Deploy order (when the time comes)
+## Deploy order (as it went out on 2026-12-19)
 1. A dump of production, then the orphan count again.
 2. Migrations 00190, 00192, 00193 and 00194 (after `dev`'s 00182, 00188 and 00189). The web and edge functions deployed before them keep working against all four.
 3. The edge functions and the web. Not before step 2: they resolve the login through `active_player` (00190), and `sync` reads `event_claims.account_id` (00193).

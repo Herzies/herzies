@@ -332,6 +332,41 @@ describe("HerzieModel", () => {
       expect(spiritAt(h).distanceTo(start)).toBeLessThan(0.2);
     });
 
+    it("is drawn in to the herzie's middle, to go where it's taken", () => {
+      const h = new HerzieModel(SPIRIT);
+      h.update(1 / 60, 0);
+      const start = spiritAt(h);
+      const middle = () =>
+        h.root.localToWorld(new THREE.Vector3(0, h.centerHeight, 0));
+      // Scaled down and lifted away whole: halfway in, then all the way.
+      h.root.scale.setScalar(0.5);
+      h.root.position.y = 2;
+      h.update(1 / 60, 0);
+      h.gatherIn(0.5);
+      const half = spiritAt(h);
+      expect(half.distanceTo(middle())).toBeLessThan(
+        start.distanceTo(middle()),
+      );
+      h.gatherIn(1);
+      // (Its core bobs a little about its own middle.)
+      expect(spiritAt(h).distanceTo(middle())).toBeLessThan(0.05);
+      // Scaled to nothing, it has nowhere to be placed: there all the same.
+      h.root.scale.setScalar(0);
+      h.update(1 / 60, 0);
+      h.gatherIn(0.5);
+      expect(h.companionNode?.position.toArray()).toEqual([
+        0,
+        h.centerHeight,
+        0,
+      ]);
+      // Left alone again, it's back at the herzie's side.
+      h.root.scale.setScalar(1);
+      h.root.position.y = 0;
+      h.update(1 / 60, 0);
+      h.update(1 / 60, 0);
+      expect(spiritAt(h).distanceTo(start)).toBeLessThan(0.3);
+    });
+
     it("rides along unchanged where scenery is anchored", () => {
       const h = new HerzieModel(SPIRIT, { anchorScenery: 0 });
       h.update(0, 0);
@@ -1454,6 +1489,22 @@ describe("Poseidon's Gift (filled with water)", () => {
   const stand = (h: HerzieModel, seconds: number) => {
     for (let t = 0; t < seconds - 1e-9; t += 1 / 60) h.update(1 / 60, 0);
   };
+
+  it("still has a glass to draw once it's been scaled to nothing", () => {
+    const h = new HerzieModel(look);
+    stand(h, 0.5);
+    const before = shown(h);
+    // Out of sight, in a hatching's hole. A NaN at the head of its parts
+    // makes three throw on every frame the glass is drawn.
+    h.root.scale.setScalar(0);
+    stand(h, 0.5);
+    expect([...told(h).parts].every(Number.isFinite)).toBe(true);
+    expect(told(h).frame.elements.every(Number.isFinite)).toBe(true);
+    h.root.scale.setScalar(1);
+    stand(h, 0.5);
+    expect([...told(h).parts].every(Number.isFinite)).toBe(true);
+    expect(shown(h)).toBeCloseTo(before, 3);
+  });
 
   it("draws its whole body as one glass of water, its eyes solid", () => {
     const h = new HerzieModel(look);

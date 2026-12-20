@@ -282,8 +282,20 @@ export class SetShimmer {
     if (!root) return;
     this.root = root;
     root.updateWorldMatrix(true, false);
-    const unit = this.height * root.getWorldScale(scratchScale).y;
-    if (unit <= 0) return;
+    // Not getWorldScale: three reads a scale of 1 off a matrix scaled to
+    // nothing (it won't decompose a degenerate one).
+    const unit =
+      this.height * scratchScale.setFromMatrixScale(root.matrixWorld).y;
+    // Shrunk to nothing (gone while another herzie hatches): drawn in world
+    // coordinates, the shimmer goes too rather than hanging where it stood.
+    if (unit <= 0) {
+      if (this.points.visible) {
+        this.points.visible = false;
+        this.life.fill(0);
+      }
+      return;
+    }
+    this.points.visible = true;
     const at = scratchRoot.setFromMatrixPosition(root.matrixWorld);
 
     // The herzie's velocity in heights a second, smoothed a little.

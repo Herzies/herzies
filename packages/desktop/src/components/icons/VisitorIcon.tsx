@@ -74,8 +74,8 @@ function portraitFor(type: string, seed: string | undefined): Portrait | null {
   return portrait;
 }
 
-/** A visitor's portrait for their Town row: in colour and idling while
- * they're in town, grey and still while they're away (the row itself
+/** A visitor's portrait for their Town row: in colour while they're in
+ * town, grey while they're away (the row itself
  * already dims an away visitor, so no extra fade here). Renders nothing for a
  * visitor type without a look. */
 export function VisitorIcon({
@@ -95,16 +95,16 @@ export function VisitorIcon({
     () => (painted ? null : portraitFor(type, seed)),
     [painted, type, seed],
   );
-  const motion = inTown ? "animate-visitor-bob" : "grayscale";
+  const away = inTown ? undefined : "grayscale";
   if (painted) {
     return (
       <PixelIcon
         grid={painted.grid}
         palette={painted.palette}
-        className={cn(motion, className)}
+        className={cn(away, className)}
       />
     );
   }
   if (!portrait) return null;
-  return <PortraitSvg portrait={portrait} className={cn(motion, className)} />;
+  return <PortraitSvg portrait={portrait} className={cn(away, className)} />;
 }

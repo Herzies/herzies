@@ -33,9 +33,9 @@ import { RIFT, type Rift } from "./vfx/Rifts";
  * Selecting another of the account's herzies swaps them through the same
  * hole (swapOut, from the Select herzie screen): it opens over the one
  * that's there and draws it up, works until the server has made the swap,
- * and lets the other one drop out. No name's asked and Home's UI stays up
- * round it, but nothing opens until it's landed: a swap takes as long as
- * its hole does.
+ * and lets the other one drop out. No name's asked, and Home's UI, faded
+ * while the Select herzie screen's up, stays faded until it's landed: a
+ * swap takes as long as its hole does.
  *
  * A module store, like homeMode: the app says who's there and what's asked
  * (main.tsx, HatchForm); the scene draws from it every frame (HatchHole,
@@ -62,7 +62,7 @@ export type HatchState = {
    * swapped in for it. */
   another: boolean;
   /** Swapped in: one the account has already. No name to give, and Home's
-   * UI stays up. */
+   * UI comes back as soon as it's landed. */
   swap: boolean;
 };
 
@@ -364,7 +364,7 @@ function letGo(): void {
   phase = "out";
   sfxRiftEject(rift.tier);
   later(sfxRiftClose, rift.closeAt);
-  // Swapped in, Home's UI is up already: nothing to stand and wait for.
+  // Swapped in, Home's UI comes back once it's landed: no standing first.
   later(end, landedAt + HATCH.landMs + (swap ? 0 : HATCH.standMs));
   publish();
 }

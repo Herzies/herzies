@@ -191,8 +191,20 @@ export class ShoeSparkles {
     dt = Math.min(dt, 0.1);
     this.time += dt;
     this.root.updateWorldMatrix(true, true);
-    const unit = this.height * this.root.getWorldScale(scratchScale).y;
-    if (unit <= 0) return;
+    // Not getWorldScale: three reads a scale of 1 off a matrix scaled to
+    // nothing (it won't decompose a degenerate one).
+    const unit =
+      this.height * scratchScale.setFromMatrixScale(this.root.matrixWorld).y;
+    // Shrunk to nothing (gone while another herzie hatches): drawn in world
+    // coordinates, the sparkles go too rather than hanging where it stood.
+    if (unit <= 0) {
+      if (this.points.visible) {
+        this.points.visible = false;
+        this.life.fill(0);
+      }
+      return;
+    }
+    this.points.visible = true;
     const root = this.root.getWorldPosition(scratchRoot);
 
     // How far it went this frame, along the ground.
