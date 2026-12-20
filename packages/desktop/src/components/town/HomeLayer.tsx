@@ -110,78 +110,87 @@ export function HomeLayer() {
     const layers = camera.layers.mask;
     gl.getClearColor(clear);
     const clearAlpha = gl.getClearAlpha();
-
-    scene.background = null;
-    gl.autoClear = false;
-    gl.setRenderTarget(null);
-    if (full) {
-      gl.setClearColor(0x000000, 0);
-      gl.clear(true, true, true);
-    } else {
-      gl.clearDepth();
-    }
-    // Drawn straight to the screen, where three tone-maps and encodes
-    // itself: the materials mustn't as well (see depth.ts).
-    townLook.z = 0;
-    camera.layers.set(HOME_LAYER);
-    // Lit as Home: the world's light handed over to the studio's.
-    const k = homeMode.worldFade;
-    const ws = lights.current;
-    saved.intensity.length = saved.shadow.length = 0;
-    // The shadow maps aren't drawn again for this: while the world's still
-    // drawn they're its own (see above), and settled at Home every world
-    // light's shadow is faded to nothing here (the studio's cast none) —
-    // unless a caster has no map yet (the app opening on Home), which
-    // WebKit can't draw a lit material with (see Lamps' idleShadow).
-    let unmapped = false;
-    for (const l of ws) {
-      saved.intensity.push(l.intensity);
-      saved.shadow.push(l.shadow?.intensity ?? 0);
-      l.intensity *= 1 - k;
-      if (l.shadow) l.shadow.intensity *= 1 - k;
-      if (l.castShadow && !l.shadow?.map) unmapped = true;
-    }
-    if (!full || !unmapped) gl.shadowMap.autoUpdate = false;
-    // The studio's sun, turned with Home's camera (Home's view had its
-    // camera on +z).
-    const turn = homeMode.azimuth ?? 0;
-    const src = studioLighting.uSun.value;
-    saved.studioSun.set(
-      src.x * Math.cos(turn) + src.z * Math.sin(turn),
-      src.y,
-      -src.x * Math.sin(turn) + src.z * Math.cos(turn),
-    );
-    studio.hemi.intensity = 1.6 * k;
-    studio.sun.intensity = 1.4 * k;
-    studio.sun.target.position.set(townSave.x, 0, townSave.z);
-    studio.sun.position
-      .copy(saved.studioSun)
-      .multiplyScalar(10)
-      .add(studio.sun.target.position);
-    studio.sun.target.updateMatrixWorld();
     // The herzies' own light (their bands are lit by these, not three's).
     saved.sun.copy(ambient.uSun.value);
     saved.light.copy(ambient.uLight.value);
     saved.lamp.copy(ambient.uLampColor.value);
-    ambient.uSun.value.lerp(saved.studioSun, k).normalize();
-    ambient.uLight.value.lerp(WHITE, k);
-    ambient.uLampColor.value.lerp(BLACK, k);
-    gl.render(scene, camera);
+    const ws = lights.current;
+    saved.intensity.length = saved.shadow.length = 0;
 
-    ambient.uSun.value.copy(saved.sun);
-    ambient.uLight.value.copy(saved.light);
-    ambient.uLampColor.value.copy(saved.lamp);
-    studio.hemi.intensity = studio.sun.intensity = 0;
-    ws.forEach((l, i) => {
-      l.intensity = saved.intensity[i];
-      if (l.shadow) l.shadow.intensity = saved.shadow[i];
-    });
-    camera.layers.mask = layers;
-    townLook.z = look;
-    gl.shadowMap.autoUpdate = shadows;
-    gl.autoClear = autoClear;
-    gl.setClearColor(clear, clearAlpha);
-    scene.background = background;
+    // Everything below is the world's own state, borrowed for this one
+    // drawing: it's handed back whatever happens. A throw left in Home's
+    // state (the camera seeing only Home's layer, no sky, the lights
+    // dimmed) would leave the world drawn that way from then on.
+    try {
+      scene.background = null;
+      gl.autoClear = false;
+      gl.setRenderTarget(null);
+      if (full) {
+        gl.setClearColor(0x000000, 0);
+        gl.clear(true, true, true);
+      } else {
+        gl.clearDepth();
+      }
+      // Drawn straight to the screen, where three tone-maps and encodes
+      // itself: the materials mustn't as well (see depth.ts).
+      townLook.z = 0;
+      camera.layers.set(HOME_LAYER);
+      // Lit as Home: the world's light handed over to the studio's.
+      const k = homeMode.worldFade;
+      // The shadow maps aren't drawn again for this: while the world's
+      // still drawn they're its own (see above), and settled at Home every
+      // world light's shadow is faded to nothing here (the studio's cast
+      // none) — unless a caster has no map yet (the app opening on Home),
+      // which WebKit can't draw a lit material with (see Lamps'
+      // idleShadow).
+      let unmapped = false;
+      for (const l of ws) {
+        saved.intensity.push(l.intensity);
+        saved.shadow.push(l.shadow?.intensity ?? 0);
+        l.intensity *= 1 - k;
+        if (l.shadow) l.shadow.intensity *= 1 - k;
+        if (l.castShadow && !l.shadow?.map) unmapped = true;
+      }
+      if (!full || !unmapped) gl.shadowMap.autoUpdate = false;
+      // The studio's sun, turned with Home's camera (Home's view had its
+      // camera on +z).
+      const turn = homeMode.azimuth ?? 0;
+      const src = studioLighting.uSun.value;
+      saved.studioSun.set(
+        src.x * Math.cos(turn) + src.z * Math.sin(turn),
+        src.y,
+        -src.x * Math.sin(turn) + src.z * Math.cos(turn),
+      );
+      studio.hemi.intensity = 1.6 * k;
+      studio.sun.intensity = 1.4 * k;
+      studio.sun.target.position.set(townSave.x, 0, townSave.z);
+      studio.sun.position
+        .copy(saved.studioSun)
+        .multiplyScalar(10)
+        .add(studio.sun.target.position);
+      studio.sun.target.updateMatrixWorld();
+      ambient.uSun.value.lerp(saved.studioSun, k).normalize();
+      ambient.uLight.value.lerp(WHITE, k);
+      ambient.uLampColor.value.lerp(BLACK, k);
+      gl.render(scene, camera);
+    } finally {
+      ambient.uSun.value.copy(saved.sun);
+      ambient.uLight.value.copy(saved.light);
+      ambient.uLampColor.value.copy(saved.lamp);
+      studio.hemi.intensity = studio.sun.intensity = 0;
+      // Only those dimmed (all of them, unless it threw part way).
+      for (let i = 0; i < saved.intensity.length; i++) {
+        const l = ws[i];
+        l.intensity = saved.intensity[i];
+        if (l.shadow) l.shadow.intensity = saved.shadow[i];
+      }
+      camera.layers.mask = layers;
+      townLook.z = look;
+      gl.shadowMap.autoUpdate = shadows;
+      gl.autoClear = autoClear;
+      gl.setClearColor(clear, clearAlpha);
+      scene.background = background;
+    }
   }, 2);
 
   return null;

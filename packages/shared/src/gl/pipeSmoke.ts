@@ -94,6 +94,8 @@ export class PipeSmoke {
   /** Which way the breeze takes the smoke, along the ground (unit). */
   private readonly breezeX: number;
   private readonly breezeZ: number;
+  /** How far it was drawn in last (see gather). */
+  private gathered = 0;
 
   constructor(
     private readonly emitters: SmokeEmitters,
@@ -233,6 +235,36 @@ export class PipeSmoke {
     this.uOpacity.value = from.uOpacity.value;
   }
 
+  /**
+   * Draws the smoke in the air in to `to` (world space): `amount` 0 leaves
+   * it be, 1 has it all there, gone to nothing on the way. It lives in the
+   * world, so a herzie taken away whole (into a hatching's hole) would
+   * leave it hanging where it stood: with this it's sucked in after it.
+   * For after update(), on each frame it applies; only a rising `amount`
+   * pulls (smoke blown on the way back out is left to drift).
+   */
+  gather(to: THREE.Vector3, amount: number): void {
+    const last = this.gathered;
+    this.gathered = amount;
+    if (amount <= last) return;
+    // The smoke keeps its place from frame to frame, so the pull adds up:
+    // of what was left to go last frame, how much goes this one.
+    const k = amount >= 1 ? 1 : (amount - last) / (1 - last);
+    const small = 1 - amount;
+    for (let i = 1; i < MAX; i++) {
+      if (this.life[i] <= 0) continue;
+      const j = i * 3;
+      this.pos[j] += (to.x - this.pos[j]) * k;
+      this.pos[j + 1] += (to.y - this.pos[j + 1]) * k;
+      this.pos[j + 2] += (to.z - this.pos[j + 2]) * k;
+      // (step sets the size afresh each frame: this doesn't add up.)
+      this.aSize[i] *= small;
+    }
+    const g = this.geometry.attributes;
+    g.position.needsUpdate = true;
+    g.aSize.needsUpdate = true;
+  }
+
   /** Steps the smoke. Call after the herzie is posed for this frame. `dt`
    * 0 (a paused view) falls back to a wall clock: the pipe goes on. */
   update(dt: number): void {
@@ -244,8 +276,22 @@ export class PipeSmoke {
     dt = Math.min(dt, 0.1);
     this.time += dt;
     this.root.updateWorldMatrix(true, true);
-    const unit = this.height * this.root.getWorldScale(scratchScale).y;
-    if (unit <= 0) return;
+    // Not getWorldScale: three reads a scale of 1 off a matrix scaled to
+    // nothing (it won't decompose a degenerate one).
+    const unit =
+      this.height * scratchScale.setFromMatrixScale(this.root.matrixWorld).y;
+    // Shrunk to nothing (gone while another herzie hatches): the smoke's
+    // in world coordinates, so the herzie's scale doesn't take it along.
+    // It goes too, rather than hanging where the herzie stood.
+    if (unit <= 0) {
+      if (this.points.visible) {
+        this.points.visible = false;
+        this.life.fill(0, 1);
+        this.drawing = -1;
+      }
+      return;
+    }
+    this.points.visible = true;
     const bowl = this.emitters.bowl.getWorldPosition(scratchBowl);
 
     // A draw on the pipe: the ember glows up, eased in, then it's let go

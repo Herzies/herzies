@@ -2763,6 +2763,34 @@ export class HerzieModel {
     return this.root.worldToLocal(v);
   }
 
+  /**
+   * Draws what it has out in the world in to its own middle: its companion
+   * (a spirit, or one on foot) and its pipe's smoke. 0 leaves them where
+   * they are, 1 has them right there. They're placed in the world, so a
+   * host that scales the herzie away whole (a hatching's hole) would leave
+   * them shrinking, or hanging, where they were: with this they go the
+   * same way. For after update(), on each frame it applies.
+   */
+  gatherIn(amount: number): void {
+    if (this.smoke) {
+      this.root.updateWorldMatrix(true, false);
+      this.smoke.gather(
+        this.root.localToWorld(scratch.set(0, this.centerHeight, 0)),
+        amount,
+      );
+    }
+    if (amount <= 0) return;
+    const node =
+      this.follower?.group ??
+      (this.walker && !this.walker.pinned ? this.walker.model.group : null);
+    if (!node) return;
+    const at = node.position;
+    // Nowhere (the root was scaled to nothing when it was placed): there.
+    if (amount >= 1 || !Number.isFinite(at.x + at.y + at.z))
+      at.set(0, this.centerHeight, 0);
+    else at.lerp(scratch.set(0, this.centerHeight, 0), amount);
+  }
+
   /** Whether it has a floating companion of its own (a spirit) to send. */
   get hasCompanion(): boolean {
     return (
@@ -3042,6 +3070,15 @@ export class HerzieModel {
     this.creature.updateWorldMatrix(true, false);
     const world = this.creature.matrixWorld;
     const e = world.elements;
+    // Scaled to nothing (out of sight, in a hatching's hole): it has no
+    // axes to lay its water along, and they'd come out NaN. Three takes a
+    // Float32Array that starts with one for an array of vectors and throws,
+    // on every frame it's asked to draw. Its water's left as it was (and
+    // which way it faced is forgotten: back, it hasn't turned).
+    if (world.determinant() === 0) {
+      water.facing = Number.NaN;
+      return;
+    }
 
     // The middle of its water: its parts', by their size. Followed in its
     // frame's space, so a ship's deck carries it along without throwing it.

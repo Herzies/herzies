@@ -195,12 +195,19 @@ fn get_account_email() -> Option<String> {
 /// `herzie` is the one being played from here on: one just hatched, one
 /// switched to, or one the server says the account switched to somewhere
 /// else. What was held for the herzie before goes, and the new one's is
-/// fetched.
-fn enter_herzie(app: &AppHandle, herzie: Herzie) {
+/// fetched. `gear` is its bag and what it wears, fetched once the server
+/// plays it: arriving with it, the herzie's never shown bare, its gear
+/// popping on a moment later (the hole it hatches from holds on to it till
+/// it's here). None (it couldn't be had): fetched after.
+fn enter_herzie(app: &AppHandle, herzie: Herzie, gear: Option<ItemSnapshot>) {
     storage::save_herzie(&herzie);
     let state = app.state::<SharedState>();
     let mut s = state.lock().unwrap();
     s.enter_herzie(herzie);
+    let dressed = gear.is_some();
+    if let Some(snapshot) = gear {
+        apply_inventory(&mut s, snapshot, None);
+    }
     let app_state = s.to_app_state(env!("CARGO_PKG_VERSION"));
     drop(s);
     let _ = app.emit("state-update", &app_state);
@@ -210,7 +217,7 @@ fn enter_herzie(app: &AppHandle, herzie: Herzie) {
         // A sync at once, not at the loop's next turn: it carries the
         // Crystal, which says whether a new herzie's in the tutorial.
         let _ = sync_tick(&app_clone, &client).await;
-        refresh_app_cache(&app_clone, &client, true).await;
+        refresh_app_cache(&app_clone, &client, !dressed).await;
     });
 }
 
@@ -232,8 +239,10 @@ async fn switch_herzie(
         return Ok(());
     }
     flush_pending_sync(&app).await;
-    let herzie = api::api_switch_herzie(&api::http(), &id).await?;
-    enter_herzie(&app, herzie);
+    let client = api::http();
+    let herzie = api::api_switch_herzie(&client, &id).await?;
+    let gear = api::api_fetch_inventory(&client).await;
+    enter_herzie(&app, herzie, gear);
     Ok(())
 }
 
@@ -306,7 +315,8 @@ async fn register_herzie(
         let candidate = hatch::new_herzie(trimmed.clone());
         match api::api_register_herzie(&client, &candidate, another).await {
             Ok(registered) => {
-                enter_herzie(&app, registered);
+                let gear = api::api_fetch_inventory(&client).await;
+                enter_herzie(&app, registered, gear);
                 let _ = app.emit("activity", format!("{} has hatched!", trimmed));
                 return Ok(());
             }
@@ -2973,7 +2983,9 @@ async fn sync_tick_with(
             let switched = held.friend_code != sync_resp.herzie.friend_code;
             let name = sync_resp.herzie.name.clone();
             drop(s);
-            enter_herzie(app, sync_resp.herzie);
+            // No hole to hold it in (it wasn't swapped here): its gear's
+            // fetched after.
+            enter_herzie(app, sync_resp.herzie, None);
             if switched {
                 let _ = app.emit("activity", format!("Now playing as {name}"));
             }

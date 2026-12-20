@@ -803,6 +803,9 @@ export function Player({
       const middle = herzie.centerHeight;
       herzie.root.position.y +=
         born.fall * (HATCH.height - middle) + middle * (1 - born.scale);
+      // Its spirit goes with it, into the hole and out of it; its pipe's
+      // smoke is sucked in after it.
+      herzie.gatherIn(born.fall);
     }
   });
 
