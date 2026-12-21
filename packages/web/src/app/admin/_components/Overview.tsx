@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { ActivityTrend } from "./ActivityTrend";
 import { useAdminData } from "./admin-data";
 import { AdminAuthError, adminFetch, EVENT_TYPE_LABELS } from "./admin-shared";
+import { PlatformsCard } from "./PlatformsCard";
 import { RetentionCard } from "./RetentionCard";
 
 const REFRESH_MS = 30_000;
@@ -131,6 +132,7 @@ export function Overview() {
       </div>
 
       <ActivityTrend />
+      <PlatformsCard />
 
       <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

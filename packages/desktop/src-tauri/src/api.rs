@@ -22,10 +22,43 @@ pub fn http() -> Client {
             Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
+                .user_agent(user_agent())
                 .build()
                 .unwrap_or_else(|_| Client::new())
         })
         .clone()
+}
+
+/// `Herzies/<version> (<os> <os version>; <arch>)`, e.g.
+/// `Herzies/0.9.3 (macos 15.2.0; aarch64)`, the OS version left out when it
+/// can't be read: how the servers tell which platform and build a player
+/// runs. `/sync` reads it into `accounts.client_*` (00195_client_platform.sql);
+/// the format is parsed by `supabase/functions/_shared/client.ts`, so change
+/// both together.
+fn user_agent() -> String {
+    let os = match os_version() {
+        Some(v) => format!("{} {v}", std::env::consts::OS),
+        None => std::env::consts::OS.to_string(),
+    };
+    format!(
+        "Herzies/{} ({os}; {})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::ARCH
+    )
+}
+
+/// `15.2.0` on macOS, `10.0.22631` on Windows (build 22000 and up is 11), the
+/// distro's release on Linux. Kept to the characters the server accepts.
+fn os_version() -> Option<String> {
+    let v: String = match os_info::get().version() {
+        os_info::Version::Unknown => return None,
+        v => v.to_string(),
+    }
+    .chars()
+    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    .take(32)
+    .collect();
+    (!v.is_empty()).then_some(v)
 }
 
 /// Serializes refresh attempts so concurrent callers can't all race the same
