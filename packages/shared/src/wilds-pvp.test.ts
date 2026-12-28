@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DUEL, DUEL_MAPS, duelDamage, duelMaxHp } from "./duel.js";
 import { levelStats, pointsForLevel } from "./stats.js";
-import { TOWN_MAPS } from "./town-net.js";
+import { TOWN_MAPS, type TownBand } from "./town-net.js";
 import { inWildsSafeCamp, WILDS_SAFE_CAMP } from "./wilds.js";
 import {
   WILDS_PVP,
+  wildsAllies,
+  wildsCanHelp,
   wildsCanHurt,
   wildsDamage,
   wildsInCombat,
@@ -29,6 +31,34 @@ describe("the Wilds' free-for-all", () => {
     const edge = { x: WILDS_SAFE_CAMP.x + inward * WILDS_SAFE_CAMP.r, z: 0.5 };
     expect(inWildsSafeCamp(edge.x, edge.z)).toBe(true);
     expect(wildsCanHurt(out, edge)).toBe(false);
+  });
+
+  it("makes allies of band-mates, and of nobody else", () => {
+    const owls: TownBand = { id: "band-owls", tag: "OWL" };
+    // The id says who's a band-mate; the tag is only what's shown.
+    const renamed: TownBand = { id: "band-owls", tag: "OW2" };
+    const larks: TownBand = { id: "band-larks", tag: "OWL" };
+    expect(wildsAllies(owls, renamed)).toBe(true);
+    expect(wildsAllies(owls, larks)).toBe(false);
+    // In no band: nobody's ally, another bandless herzie's neither.
+    expect(wildsAllies(owls, undefined)).toBe(false);
+    expect(wildsAllies(null, owls)).toBe(false);
+    expect(wildsAllies(undefined, undefined)).toBe(false);
+    expect(wildsAllies(null, null)).toBe(false);
+  });
+
+  it("keeps help on its own side of the camp's edge", () => {
+    const outToo = { x: out.x + inward * 3, z: 2 };
+    // Both out in the open, or both in the camp: it reaches.
+    expect(wildsCanHelp(out, outToo)).toBe(true);
+    expect(wildsCanHelp(camp, { x: camp.x + 1, z: camp.z })).toBe(true);
+    // Out of the camp, or into it: nothing, as with blows.
+    expect(wildsCanHelp(camp, out)).toBe(false);
+    expect(wildsCanHelp(out, camp)).toBe(false);
+    // The edge is the camp's: a healer on the line reaches nobody outside.
+    const edge = { x: WILDS_SAFE_CAMP.x + inward * WILDS_SAFE_CAMP.r, z: 0.5 };
+    expect(wildsCanHelp(edge, out)).toBe(false);
+    expect(wildsCanHelp(edge, camp)).toBe(true);
   });
 
   it("puts the spawn (where you get up) in the camp", () => {

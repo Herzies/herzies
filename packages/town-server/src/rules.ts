@@ -107,7 +107,7 @@ export function startingPoint(
     typeof z === "number" &&
     Number.isFinite(x) &&
     Number.isFinite(z) &&
-    inTownBounds(map, x, z)
+    inTownBounds(map, x, z, EDGE_TOLERANCE)
   )
     return { x, z };
   return { ...spawn };

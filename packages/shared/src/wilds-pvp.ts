@@ -1,7 +1,14 @@
 /**
  * The Wilds' free-for-all: everyone outside the safe camp (wilds.ts) may
- * hurt everyone else outside it, judged by the Town server (town-server
- * `wilds.ts`) the way it judges a duel. These are the rules both ends read.
+ * hurt everyone else outside it, their band-mates aside, judged by the
+ * Town server (town-server `wilds.ts`) the way it judges a duel. These are
+ * the rules both ends read.
+ *
+ * Band-mates are allies: they can't hurt each other, and what reaches
+ * allies in a boss fight (a Bard's heal bolts, Soothing Drones, a
+ * Cymbrella's dome, Haste, Rage, Focus, Resurrect) reaches them here, at
+ * full strength. The safe camp's edge is the limit: help doesn't cross
+ * it, as blows don't.
  *
  * Dying costs only time. PvP health lives in the room alone: it is never
  * written to the database and never knocks a herzie out there. Taken down,
@@ -102,6 +109,29 @@ export function wildsCanHurt(
   to: { x: number; z: number },
 ): boolean {
   return !inWildsSafeCamp(from.x, from.z) && !inWildsSafeCamp(to.x, to.z);
+}
+
+/** A herzie's band as its ticket carries it (town-net.ts's TownBand);
+ * none: it's in no band. */
+export type WildsBand = { id: string } | null | undefined;
+
+/** Whether two herzies are allies on the Wilds: band-mates, so both in
+ * a band, and the same one. A herzie in no band is nobody's ally. The
+ * room judges by this, and the app's aim and heal lock follow it. */
+export function wildsAllies(a: WildsBand, b: WildsBand): boolean {
+  return !!a && !!b && a.id === b.id;
+}
+
+/** Whether help from a herzie at `from` (a heal, a buff, a dome's
+ * shelter, a Resurrect) reaches an ally at `to`: both in the safe camp,
+ * or both out of it. Help doesn't cross the camp's edge, either way, as
+ * blows don't: a healer stands out in the open. (Who is an ally, and
+ * whether it's up, is the judge's to say.) */
+export function wildsCanHelp(
+  from: { x: number; z: number },
+  to: { x: number; z: number },
+): boolean {
+  return inWildsSafeCamp(from.x, from.z) === inWildsSafeCamp(to.x, to.z);
 }
 
 /** Whether a herzie that last took or dealt PvP damage at `lastBlow` is

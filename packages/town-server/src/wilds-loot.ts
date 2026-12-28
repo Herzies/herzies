@@ -23,6 +23,7 @@
  */
 import type {
   ServerMessage,
+  TownBand,
   TownTicketPayload,
 } from "@herzies/shared/town-net";
 import {
@@ -39,6 +40,7 @@ import {
   wildsCacheId,
   wildsCacheSpot,
 } from "@herzies/shared/wilds-loot";
+import { wildsAllies } from "@herzies/shared/wilds-pvp";
 import type { Outbound } from "./fight";
 import { all, round, to } from "./pvp";
 import type { WildsLootDb } from "./vitals";
@@ -48,13 +50,16 @@ import type { WildsDown } from "./wilds";
 export type WildsClaim = NonNullable<TownTicketPayload["wilds"]>;
 
 /** A herzie in the room, as the loot needs it: its entity id and name,
- * where the room has it, and whether it's down in the free-for-all. */
+ * where the room has it, whether it's down in the free-for-all, and its
+ * band from its ticket (absent: none), which says who holds a cache
+ * with it rather than against it. */
 export type WildsLootPeer = {
   id: number;
   name: string;
   x: number;
   z: number;
   down: boolean;
+  band?: TownBand;
 };
 
 /** What's kept of the Hunt Crystal over a room's sleep (a room only
@@ -141,8 +146,15 @@ type Hunt = {
 };
 
 /** A herzie holding the cache: its entity id, how long it has held (ms),
- * the step it stepped into the ring and the step it was last seen in it. */
-type Holder = { id: number; ms: number; since: number; seen: number };
+ * the step it stepped into the ring and the step it was last seen in it,
+ * and its band as it was then (null: none). */
+type Holder = {
+  id: number;
+  ms: number;
+  since: number;
+  seen: number;
+  band: TownBand | null;
+};
 
 export class WildsLootRuntime {
   /** The event this room's loot is for: the newest any ticket claimed. */
@@ -533,9 +545,11 @@ export class WildsLootRuntime {
    * Who's holding cache `c`, `dt` ms on. Each herzie up within
    * WILDS_CACHE_HOLD_RADIUS holds it (once in, it may stand a little past
    * the edge); out of the ring, down or gone from the room, its hold is
-   * over and starts from nothing next time. Two or more holding: contested,
-   * nobody's counts on. One alone: theirs does, and at WILDS_CACHE_HOLD_MS
-   * the database is asked to open it for them (one ask at a time; holds
+   * over and starts from nothing next time. Band-mates hold it together
+   * (wildsAllies): it's contested only while two holders aren't allies,
+   * and then nobody's counts on. Uncontested, every holder's own count
+   * does, and for the first to reach WILDS_CACHE_HOLD_MS the database is
+   * asked to open it: the loot is that herzie's (one ask at a time; holds
    * stand still while it's out). Changes are told to the room, at most
    * every HOLD_TELL_MS; the counting itself isn't (the app counts on from
    * what it was told).
@@ -546,12 +560,20 @@ export class WildsLootRuntime {
       const h = this.holds.get(uid);
       const reach = WILDS_CACHE_HOLD_RADIUS + (h ? LOOT_REACH_SLACK : 0);
       if (p.down || Math.hypot(p.x - c.x, p.z - c.z) > reach) continue;
+      const band = p.band ?? null;
       if (!h) {
-        this.holds.set(uid, { id: p.id, ms: 0, since: step, seen: step });
+        this.holds.set(uid, {
+          id: p.id,
+          ms: 0,
+          since: step,
+          seen: step,
+          band,
+        });
         this.holdUntold = true;
         continue;
       }
       h.seen = step;
+      h.band = band;
       if (h.id !== p.id) {
         h.id = p.id;
         this.holdUntold = true;
@@ -562,18 +584,26 @@ export class WildsLootRuntime {
         this.holds.delete(uid);
         this.holdUntold = true;
       }
-    const contested = this.holds.size > 1;
+    // Alliance is all or nothing among a band's own, so everyone holds
+    // it together exactly when everyone is the first one's ally.
+    const [first, ...others] = this.holds.values();
+    const contested = others.some((h) => !wildsAllies(first?.band, h.band));
     if (contested !== this.contested) {
       this.contested = contested;
       this.holdUntold = true;
     }
     let opening: Promise<void> | undefined;
-    if (!contested && !this.opening)
+    if (!contested && !this.opening) {
+      // Of two who hold it out on the same step, the first to have
+      // stepped in.
+      let opener: string | null = null;
       for (const [uid, h] of this.holds) {
         // Stepping in counts from the next step on.
         if (h.since !== step) h.ms = Math.min(WILDS_CACHE_HOLD_MS, h.ms + dt);
-        if (h.ms >= WILDS_CACHE_HOLD_MS) opening = this.open(uid, c);
+        if (opener === null && h.ms >= WILDS_CACHE_HOLD_MS) opener = uid;
       }
+      if (opener !== null) opening = this.open(opener, c);
+    }
     if (this.holdUntold && now - this.holdToldAt >= HOLD_TELL_MS) {
       this.holdUntold = false;
       this.holdToldAt = now;

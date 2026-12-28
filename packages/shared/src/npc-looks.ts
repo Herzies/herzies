@@ -6,6 +6,7 @@ import {
   MEDEA_SCHEME_ID,
   NAKATA_SCHEME_ID,
   NANDOR_SCHEME_ID,
+  PEPPER_SCHEME_ID,
   PIP_SCHEME_ID,
   TOWER_GUARD_SCHEME_ID,
 } from "./creature-renderer.js";
@@ -125,4 +126,22 @@ export const LIL_PRINCE_EQUIPPED: Equipped = {
   off_hand: "worn-stick",
   back: "old-cymbal",
   color: LIL_PRINCE_SCHEME_ID,
+};
+
+/** Pepper's look: grown up (stage 3), pepper red sinking to dark crimson
+ * (PEPPER_RAMP), and dressed to be looked at: Fylling's Necktie, pulled
+ * tight, his Cape over her shoulders, his Monocle to look a charter (and
+ * whoever brought it) over with, and Shiny Loafers. No hat: every other
+ * grown-up in Town wears one, or a crown, and she doesn't hold with them.
+ * Her hair is put up instead, white and braided (the renderer's
+ * "pepper-hair": hers alone, no item). */
+export const PEPPER_SEED = "npc:pepper";
+export const PEPPER_STAGE = 3;
+export const PEPPER_EQUIPPED: Equipped = {
+  head: "pepper-hair",
+  face: "fyllings-monocle",
+  body: "fyllings-necktie",
+  back: "fyllings-cape",
+  feet: "shiny-loafers",
+  color: PEPPER_SCHEME_ID,
 };

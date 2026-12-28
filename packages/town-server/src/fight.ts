@@ -344,7 +344,10 @@ type TuneState = {
   onSince: number;
 };
 
-type Channel = {
+/** A resurrect being played: on whom (a user id), done when, where its
+ * Bard stood when it began (moving away cancels it), and at what level.
+ * The Wilds' free-for-all keeps its bands' the same way (wilds.ts). */
+export type Channel = {
   target: string;
   until: number;
   x: number;
@@ -1052,17 +1055,12 @@ export class FightRuntime {
         this.history.at(o.uid, now);
       if (at) allies.push({ uid: o.uid, x: at.x, z: at.z });
     }
-    const hit = healTarget(
-      [pos.x, WAVE_HAND_HEIGHT, pos.z],
-      aimDirection(yaw, pitch),
-      allies,
-      HEAL_LOCK_ANGLE + HEAL_LOCK_SLACK,
-    );
+    const hit = boltMeets(pos, yaw, pitch, allies);
     if (!hit) return "miss";
     this.bolts.push({
       by: p.uid,
       target: hit.ally.uid,
-      at: now + (hit.dist / WAVE_SPEED) * 1000,
+      at: now + hit.flightMs,
     });
     return "hit";
   }
@@ -1079,10 +1077,11 @@ export class FightRuntime {
       if (!bard || !o?.present || o.down) continue;
       const heal = Math.min(
         o.maxHp - o.hp,
-        HEAL_BOLT *
-          healMult(this.fightStats(bard).euphony) *
-          this.healBoost(b.by, now) *
+        boltHeal(
           o.maxHp,
+          this.fightStats(bard).euphony,
+          this.healBoost(b.by, now),
+        ),
       );
       if (!(heal > 0)) continue;
       o.hp += heal;
@@ -1188,15 +1187,18 @@ export class FightRuntime {
 
     if (skillId === "soothing-drones") {
       let restored = 0;
-      const mult =
-        healMult(this.fightStats(p).euphony) * this.healBoost(uid, now);
+      const euphony = this.fightStats(p).euphony;
+      const boost = this.healBoost(uid, now);
       for (const o of this.players.values()) {
         if (!o.present || o.down || !this.fighting(o.uid)) continue;
         const at = this.history.at(o.uid, now);
         if (!at) continue;
         if (Math.hypot(at.x - pos.x, at.z - pos.z) > (def.radius ?? 0))
           continue;
-        const heal = Math.min(o.maxHp - o.hp, value * mult * o.maxHp);
+        const heal = Math.min(
+          o.maxHp - o.hp,
+          dronesHeal(value, o.maxHp, euphony, boost),
+        );
         if (heal <= 0) continue;
         o.hp += heal;
         this.touch(o.uid);
@@ -2017,13 +2019,11 @@ export class FightRuntime {
     out: Outbound[],
   ) {
     const def = SKILL_DEFS.resurrect;
-    const share =
-      skillValue("resurrect", level) *
-      healMult(this.fightStats(bard).euphony) *
-      this.healBoost(bard.uid, now);
-    const hp = Math.max(
-      1,
-      Math.min(target.maxHp, Math.round(target.maxHp * share)),
+    const hp = reviveHp(
+      level,
+      target.maxHp,
+      this.fightStats(bard).euphony,
+      this.healBoost(bard.uid, now),
     );
     target.down = false;
     target.hp = hp;
@@ -2962,6 +2962,62 @@ function ownAward<K>(
   let best: (typeof mine)[number] | null = null;
   for (const m of mine) if (!best || m.entry.share > best.entry.share) best = m;
   return best;
+}
+
+// --- A Bard's help, as every judge with allies reckons it: this fight
+// (the boss room's, the Tower's) and the Wilds' free-for-all among
+// band-mates (wilds.ts).
+
+/**
+ * The ally a heal bolt goes to, cast from `pos` and aimed (yaw, pitch):
+ * the one of `allies` nearest the aim within the lock and a little more
+ * (the room's picture of where they stood is a moment off), and how long
+ * the bolt flies to it (a wave's flight). Null: nobody in the cone.
+ */
+export function boltMeets<T extends { x: number; z: number }>(
+  pos: { x: number; z: number },
+  yaw: number,
+  pitch: number,
+  allies: Iterable<T>,
+): { ally: T; flightMs: number } | null {
+  const hit = healTarget(
+    [pos.x, WAVE_HAND_HEIGHT, pos.z],
+    aimDirection(yaw, pitch),
+    allies,
+    HEAL_LOCK_ANGLE + HEAL_LOCK_SLACK,
+  );
+  return hit && { ally: hit.ally, flightMs: (hit.dist / WAVE_SPEED) * 1000 };
+}
+
+/** What a heal bolt restores of its target's `maxHp`: HEAL_BOLT of it,
+ * more with its Bard's Euphony and `boost` (an in-tune Bard's, where
+ * there's one). */
+export function boltHeal(maxHp: number, euphony: number, boost = 1): number {
+  return HEAL_BOLT * healMult(euphony) * boost * maxHp;
+}
+
+/** What Soothing Drones worth `value` (the skill's, at its level) restore
+ * of a herzie's `maxHp`, strengthened as a bolt is. */
+export function dronesHeal(
+  value: number,
+  maxHp: number,
+  euphony: number,
+  boost = 1,
+): number {
+  return value * (healMult(euphony) * boost) * maxHp;
+}
+
+/** The health a Resurrect at `level` stands a herzie of `maxHp` up with:
+ * the skill's share of it, strengthened as a bolt is; whole, and never
+ * none. */
+export function reviveHp(
+  level: number,
+  maxHp: number,
+  euphony: number,
+  boost = 1,
+): number {
+  const share = skillValue("resurrect", level) * healMult(euphony) * boost;
+  return Math.max(1, Math.min(maxHp, Math.round(maxHp * share)));
 }
 
 /** What a fight reads off a player's stats: a cast's damage, their Def, and

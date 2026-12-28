@@ -2,6 +2,7 @@
 // Source: packages/shared/src/types.ts
 // Run `pnpm vendor:shared` after changing the original.
 
+import type { BandSync, ProfileBand } from "./band.ts";
 import type { ClassRole, HerzieClass } from "./classes.ts";
 import type { CrystalState } from "./crystal.ts";
 import type { Equipped, HerzieStats, ItemUnit } from "./items.ts";
@@ -110,6 +111,9 @@ export interface HerzieProfile {
    * `isListening` says whether they're playing something right now. */
   listeningHidden?: boolean;
   isListening?: boolean;
+  /** Its band, once founded (band.ts): what anyone may see of it. Absent
+   * when it has none, and from a server that predates bands. */
+  band?: ProfileBand;
 }
 
 // --- Game Server API types ---
@@ -180,6 +184,9 @@ export interface SyncResponse {
   newTitles?: string[];
   /** The loadouts (loadouts.ts). Absent from an older server. */
   loadouts?: LoadoutState;
+  /** The herzie's band, the invites waiting for it and who may invite it
+   * (band.ts). Absent from an older server. */
+  band?: BandSync;
 }
 
 /** One skill a herzie knows (public.herzie_skills). */

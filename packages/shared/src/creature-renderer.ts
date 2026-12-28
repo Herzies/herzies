@@ -24,6 +24,7 @@ import {
   NAKATA_RAMP,
   NANDOR_RAMP,
   OCEAN_RAMP,
+  PEPPER_RAMP,
   PIP_RAMP,
   PUMPKIN_RAMP,
   RAINBOW_RAMP,
@@ -2679,6 +2680,78 @@ function buildGuardHelmSpheres(spheres: Sphere[]): Sphere[] {
   return result;
 }
 
+/** Pepper's hair, put up: white and sleek over the head, lower at the nape
+ * than at the brow, a fringe swept across the forehead away from her
+ * monocle, a braid over the crown from ear to ear (the little spikes a
+ * herzie's head may have are plaited into it) and a knot low at the back.
+ * No catalog item has it: it's hers (npc-looks.ts). */
+function buildPepperHairSpheres(spheres: Sphere[]): Sphere[] {
+  const head = getHeadBounds(spheres);
+  if (!head) return [];
+  const [hx, hy, hz] = head.center;
+  const hr = head.radius;
+  const hair = "#F4F1EA";
+  const shade = "#C6C0B6";
+  const result: Sphere[] = [];
+  const push = (center: V3, radius: number, color: string) =>
+    result.push({ center, radius, zone: "wearable", part: "head", color });
+  const DEG = Math.PI / 180;
+  /** A point by the head: `az` degrees round from the face (toward +x),
+   * `up` degrees above its middle, `out` head radii from its centre.
+   * (Creature space is y down: up is −y; the face is toward −z.) */
+  const at = (az: number, up: number, out: number): V3 => [
+    hx + Math.sin(az * DEG) * Math.cos(up * DEG) * out * hr,
+    hy - Math.sin(up * DEG) * out * hr,
+    hz - Math.cos(az * DEG) * Math.cos(up * DEG) * out * hr,
+  ];
+  // The hair itself: one shell a little bigger than the head, set up and
+  // back of it, so where the head comes through is her face: the hairline
+  // is high over the brow, covers the ears and sits low on the nape.
+  push([hx, hy - hr * 0.1, hz + hr * 0.14], hr * 1.035, hair);
+  // The fringe, from her parting down across the forehead to the temple on
+  // the side without the monocle, clear of the eye under it.
+  for (const [az, up, r] of [
+    [12, 51, 0.19],
+    [-7, 46, 0.21],
+    [-26, 40, 0.2],
+    [-45, 33, 0.18],
+    [-63, 24, 0.15],
+  ]) {
+    push(at(az, up, 0.93), hr * r, shade);
+  }
+  // The braid: a plait over the top of the head from ear to ear, as far
+  // out as the head's spikes stand (they're in it), its strands a shade
+  // apart and weaving a little fore and aft.
+  const spikes = spheres.filter(
+    (s) =>
+      s.part === "spike" &&
+      s.zone !== "wearable" &&
+      s.center[1] < hy + hr * 0.3,
+  );
+  const reach = Math.max(
+    hr * 1.14,
+    ...spikes.map((s) => Math.hypot(s.center[0] - hx, s.center[1] - hy)),
+  );
+  const thick = Math.max(hr * 0.2, ...spikes.map((s) => s.radius + hr * 0.05));
+  const STRANDS = 23;
+  for (let i = 0; i < STRANDS; i++) {
+    const a = (-84 + (168 * i) / (STRANDS - 1)) * DEG;
+    push(
+      [
+        hx + Math.sin(a) * reach,
+        hy - Math.cos(a) * reach,
+        hz + (i % 2 ? 1 : -1) * hr * 0.04,
+      ],
+      thick,
+      i % 2 ? shade : hair,
+    );
+  }
+  // The knot at the back, low, with a turn of hair round its foot.
+  push(at(180, -6, 1.2), hr * 0.3, hair);
+  push(at(180, -6, 1.02), hr * 0.24, shade);
+  return result;
+}
+
 /** How far the creature's own head reaches out from a vertical axis through
  * (x, z) at height `y`: what a hat's crown must clear there, or the head
  * pokes through it. */
@@ -4929,6 +5002,9 @@ function appendWearableSpheres(
   if (equipped.head === "guard-helm") {
     spheres.push(...buildGuardHelmSpheres(spheres));
   }
+  if (equipped.head === "pepper-hair") {
+    spheres.push(...buildPepperHairSpheres(spheres));
+  }
   if (equipped.head === "fisherman-beanie") {
     spheres.push(...buildFishermanBeanieSpheres(spheres));
   }
@@ -5000,6 +5076,9 @@ export const MADAS_SCHEME_ID = "npc-madas";
 /** Colour-scheme key for the Lil Prince's golden hair and green coat, the
  * same arrangement again. */
 export const LIL_PRINCE_SCHEME_ID = "npc-lil-prince";
+/** Colour-scheme key for Pepper's red-to-crimson, the same arrangement
+ * again. */
+export const PEPPER_SCHEME_ID = "npc-pepper";
 
 const COLOR_SCHEMES: Record<string, readonly string[]> = {
   prism: RAINBOW_RAMP,
@@ -5027,6 +5106,7 @@ const COLOR_SCHEMES: Record<string, readonly string[]> = {
   [NAKATA_SCHEME_ID]: NAKATA_RAMP,
   [MADAS_SCHEME_ID]: MADAS_RAMP,
   [LIL_PRINCE_SCHEME_ID]: LIL_PRINCE_RAMP,
+  [PEPPER_SCHEME_ID]: PEPPER_RAMP,
 };
 
 /** Skins that fill the body with water: see-through, as the translucent

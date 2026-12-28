@@ -373,3 +373,85 @@ export const marketBuySchema = z.object({
   listingId: z.guid(),
   quantity: z.number().int().min(1).max(999).optional(),
 });
+
+// --- Bands (00196) ---
+
+/** A band's name and tag: a charter, a rename, or a check of either. Only
+ * that they're text: the routes answer what's wrong with them in the shared
+ * validators' words. */
+export const bandNameTagSchema = z.object({
+  name: z.string().max(200),
+  tag: z.string().max(200),
+});
+
+/** Who to invite: by name (typed in the band window) or by friend code
+ * (the Town player menu, the profile card). */
+export const bandInviteSchema = z
+  .object({
+    name: z.string().min(1).max(200).optional(),
+    friendCode: z.string().min(1).max(200).optional(),
+  })
+  .refine((d) => d.name || d.friendCode, {
+    message: "name or friendCode is required",
+  });
+
+export const bandInviteIdSchema = z.object({
+  inviteId: z.guid(),
+});
+
+export const bandInviteAnswerSchema = z.object({
+  inviteId: z.guid(),
+  accept: z.boolean(),
+});
+
+/** A member the Kingpin acts on: a kick, or the crown handed over. */
+export const bandMemberSchema = z.object({
+  friendCode: z.string().min(1).max(200),
+});
+
+export const bandRoleSchema = z.object({
+  friendCode: z.string().min(1).max(200),
+  role: z.enum(["executive", "rookie"]),
+});
+
+export const bandNoticeSchema = z.object({
+  notice: z.string().max(2000),
+});
+
+/** Disbanding: the band's name, typed out. */
+export const bandDisbandSchema = z.object({
+  name: z.string().max(200),
+});
+
+export const bandPrefsSchema = z.object({
+  invites: z.enum(["everyone", "friends", "nobody"]),
+});
+
+export const bandDepositSchema = z.object({
+  unitId,
+  /** Copies of a stackable item to put in together. */
+  quantity: z.number().int().min(1).max(999).optional(),
+});
+
+export const bandWithdrawSchema = z.object({
+  entryId: z.guid(),
+  /** Copies of a stack to take out; one when left out. */
+  quantity: z.number().int().min(1).max(999).optional(),
+});
+
+export const bandWarehouseOpenSchema = z.object({
+  open: z.boolean(),
+});
+
+/** Any whole number: band_donate answers the ones that aren't an amount. */
+export const bandDonateSchema = z.object({
+  amount: z.int32(),
+});
+
+export const adminBandSchema = z.object({
+  /** The band's tag, or its name. */
+  band: z.string().min(1).max(200),
+  action: z.enum(["rename", "disband"]),
+  name: z.string().max(200).optional(),
+  tag: z.string().max(200).optional(),
+});

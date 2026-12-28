@@ -217,6 +217,25 @@ Deno.serve(async (request) => {
     if (open) wilds = open as TownTicketPayload["wilds"];
   }
 
+  // Its band (00196), once founded: the tag over its name in Town, and the
+  // id the Wilds' room tells band-mates by. A failed look-up leaves it
+  // off rather than holding the ticket back.
+  let g: TownTicketPayload["g"];
+  const { data: bandRows } = await admin.rpc("bands_of", {
+    p_users: [userId],
+  });
+  const bandRow = Array.isArray(bandRows)
+    ? (bandRows[0] as
+      | { band_id?: unknown; band?: { tag?: unknown } | null }
+      | undefined)
+    : undefined;
+  if (
+    typeof bandRow?.band_id === "string" &&
+    typeof bandRow.band?.tag === "string"
+  ) {
+    g = { id: bandRow.band_id, tag: bandRow.band.tag };
+  }
+
   const exp = Math.floor(now / 1000) + TOWN_TICKET_TTL_S;
   const ticket = await signTownTicket(
     {
@@ -248,6 +267,7 @@ Deno.serve(async (request) => {
       ...(accountIsGm(herzie.accounts) ? { gm: true as const } : {}),
       // The title it wears (00152), shown under its name in Town.
       ...(herzie.title ? { ti: herzie.title as string } : {}),
+      ...(g ? { g } : {}),
     },
     TOWN_TICKET_SECRET,
   );

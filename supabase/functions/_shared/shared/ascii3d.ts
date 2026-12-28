@@ -292,6 +292,21 @@ export const LIL_PRINCE_RAMP = [
 ] as const;
 
 /**
+ * Pepper, the Band Manager, who stands outside the Town Hall. No item
+ * grants it: pepper red at the crown, ripening down through scarlet into a
+ * dark crimson at her feet, so she reads as her own red and not as Nandor's
+ * cloak or the boss's embers.
+ */
+export const PEPPER_RAMP = [
+  "#F0503A",
+  "#DE3A2C",
+  "#C42A26",
+  "#A31D22",
+  "#7E141E",
+  "#560D18",
+] as const;
+
+/**
  * Boss ramp — the only ramp that is not built around a CREATURE_PALETTE hue,
  * because a boss is deliberately not a colour a herzie could hatch with.
  *

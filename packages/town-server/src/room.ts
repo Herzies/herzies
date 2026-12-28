@@ -53,6 +53,7 @@ import {
   TOWN_WATCH_CAPACITY,
   TOWN_WATCH_MAPS,
   TOWN_WATCHER_ID,
+  type TownBand,
   type TownBeat,
   type TownLook,
   type TownMapId,
@@ -165,6 +166,8 @@ type Attachment = {
     gm?: boolean;
     /** The title it wears (from the ticket), under its name. */
     title?: TitleId;
+    /** The band it's in (from the ticket), its tag over its name. */
+    band?: TownBand;
     /** How it fights (from the ticket), for a duel: kept here because a
      * room that hibernates forgets the ticket. */
     st?: TownTicketPayload["st"];
@@ -581,6 +584,7 @@ export class TownRoom extends DurableObject<Env> {
       loot.claimFor(t.uid, t.wilds);
       void loot.step(now);
     }
+    const band = bandOf(t.g);
     s.player = {
       id,
       uid: t.uid,
@@ -596,6 +600,7 @@ export class TownRoom extends DurableObject<Env> {
       emotes: t.em,
       ...(t.gm ? { gm: true } : {}),
       ...(isTitleId(t.ti) ? { title: t.ti } : {}),
+      ...(band ? { band } : {}),
       st: t.st,
       sk: t.sk,
       lv: t.lv,
@@ -622,9 +627,14 @@ export class TownRoom extends DurableObject<Env> {
       you: id,
       players: others.map(playerOf),
       now,
+      land: TOWN_MAPS[s.att.map],
       fight: this.fight?.state(now, t.uid),
       ...(running.length ? { duels: running } : {}),
     });
+    // A welcome lists everyone else, so the newcomer's own band as the
+    // room holds it (which its band-mates' green tags go by) comes as its
+    // own look. Older apps ignore a look of themselves.
+    if (band) this.send(s, { t: "look", player: playerOf(s.player) });
     if (loot) this.send(s, loot.snapshot(now));
     if (fp) {
       // Everyone else sees the newcomer's health bar.
@@ -667,11 +677,15 @@ export class TownRoom extends DurableObject<Env> {
       return;
     }
     const title = isTitleId(t.ti) ? t.ti : undefined;
+    // Joined, left, or the tag renamed.
+    const band = bandOf(t.g);
     const changed =
       t.name !== p.name ||
       JSON.stringify(t.look) !== JSON.stringify(p.look) ||
       !!t.gm !== !!p.gm ||
-      title !== p.title;
+      title !== p.title ||
+      band?.id !== p.band?.id ||
+      band?.tag !== p.band?.tag;
     p.exp = t.exp;
     p.maxHp = t.hp?.maxHp;
     const wasDown = !!p.down;
@@ -683,14 +697,16 @@ export class TownRoom extends DurableObject<Env> {
     p.emotes = t.em;
     p.gm = !!t.gm;
     p.title = title;
+    p.band = band;
     // For the next duel: one under way keeps what it started with. The
-    // Wilds' fights go on with the new one.
+    // Wilds' fights go on with the new one, and with its band as it is
+    // now: who it can hurt, and who it can help.
     p.st = t.st;
     p.sk = t.sk;
     p.lv = t.lv;
     p.cls = t.cls;
     if (this.wilds)
-      this.applyWilds(this.wilds.renew(p.uid, combatOf(p), Date.now()));
+      this.applyWilds(this.wilds.renew(p.uid, wildsPeerOf(p), Date.now()));
     // The event it's on the Wilds for (none once it's over).
     p.wilds = t.wilds;
     this.loot?.claimFor(p.uid, t.wilds);
@@ -1307,11 +1323,14 @@ export class TownRoom extends DurableObject<Env> {
     }
   }
 
-  /** A Bard's lute stance: heal bolts or attacks. Only a fight cares;
-   * elsewhere (the Town's practice) it's the client's own. */
+  /** A Bard's lute stance: heal bolts or attacks. Only a fight cares (the
+   * boss room's, the Tower's, and the Wilds', where a band's Bard heals
+   * its band-mates); elsewhere (the Town's practice) it's the client's
+   * own. */
   private onStance(s: Session, heal: unknown) {
     const p = s.player;
-    if (!p || !this.fight) return;
+    const judge = this.fight ?? this.wilds;
+    if (!p || !judge) return;
     if (typeof heal !== "boolean") {
       this.strike(s);
       return;
@@ -1320,7 +1339,7 @@ export class TownRoom extends DurableObject<Env> {
     const now = Date.now();
     if (s.stanceAt !== undefined && now - s.stanceAt < 100) return;
     s.stanceAt = now;
-    for (const o of this.fight.stance(p.uid, heal)) this.dispatch(o);
+    for (const o of judge.stance(p.uid, heal)) this.dispatch(o);
   }
 
   /** An emote, for everyone in the room (and the website's watchers) to
@@ -1484,6 +1503,7 @@ export class TownRoom extends DurableObject<Env> {
       x: p.state.x,
       z: p.state.z,
       down: !!this.wilds?.isDown(p.uid),
+      ...(p.band ? { band: p.band } : {}),
     };
   }
 
@@ -1757,6 +1777,7 @@ export class TownRoom extends DurableObject<Env> {
         emotes: p.emotes,
         ...(p.gm ? { gm: true } : {}),
         ...(p.title ? { title: p.title } : {}),
+        ...(p.band ? { band: p.band } : {}),
         // How it fights, for its next duel.
         st: p.st,
         sk: p.sk,
@@ -1841,6 +1862,7 @@ function playerOf(p: {
   gm?: boolean;
   title?: string;
   beat?: TownBeat | "none";
+  band?: TownBand;
 }): TownPlayer {
   return {
     id: p.id,
@@ -1850,7 +1872,20 @@ function playerOf(p: {
     ...(p.gm ? { gm: true as const } : {}),
     ...(p.title ? { title: p.title } : {}),
     ...(p.beat ? { beat: p.beat } : {}),
+    ...(p.band ? { band: p.band } : {}),
   };
+}
+
+/** The band a ticket carries, if it's one: an id of sane length and a tag
+ * of two or three capitals and digits (band.ts). Anything else is dropped
+ * (the herzie reads as in no band) rather than shown to the room. */
+function bandOf(g: unknown): TownBand | undefined {
+  if (!g || typeof g !== "object") return undefined;
+  const { id, tag } = g as { id?: unknown; tag?: unknown };
+  if (typeof id !== "string" || id.length < 1 || id.length > 64)
+    return undefined;
+  if (typeof tag !== "string" || !/^[A-Z0-9]{2,3}$/.test(tag)) return undefined;
+  return { id, tag };
 }
 
 /** A player as watchers see it: no name, its own body and gear, but under
@@ -1899,7 +1934,8 @@ function combatOf(p: {
   return { look: p.look, st: p.st, sk: p.sk, lv: p.lv, cls: p.cls };
 }
 
-/** A player as the Wilds' free-for-all takes it in. */
+/** A player as the Wilds' free-for-all takes it in: how it fights and
+ * its band, both as its newest ticket has them. */
 function wildsPeerOf(p: NonNullable<Attachment["player"]>): WildsPeer {
   return {
     uid: p.uid,
@@ -1908,6 +1944,7 @@ function wildsPeerOf(p: NonNullable<Attachment["player"]>): WildsPeer {
     x: p.state.x,
     z: p.state.z,
     combat: combatOf(p),
+    ...(p.band ? { band: p.band } : {}),
   };
 }
 

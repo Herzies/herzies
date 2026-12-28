@@ -1,10 +1,19 @@
 /**
  * The Wilds' free-for-all (see shared wilds-pvp.ts): everyone outside the
- * safe camp may hurt everyone else outside it, and the room judges every
- * blow the way it judges a duel's (pvp.ts): casts and skills from the aim
- * alone, lag-compensated, through the cast budget and a Slinger's discs.
- * Pure like DuelRuntime (an injected clock and RNG): `room.ts` feeds it
- * frames, casts and skills, and relays what it returns.
+ * safe camp may hurt everyone else outside it, band-mates aside, and the
+ * room judges every blow the way it judges a duel's (pvp.ts): casts and
+ * skills from the aim alone, lag-compensated, through the cast budget and
+ * a Slinger's discs. Pure like DuelRuntime (an injected clock and RNG):
+ * `room.ts` feeds it frames, casts and skills, and relays what it returns.
+ *
+ * Band-mates are allies (wildsAllies, by the band each ticket carries):
+ * their blows pass each other by, and what reaches allies in a boss fight
+ * (fight.ts: a Bard's heal bolts, Soothing Drones, a Cymbrella's dome,
+ * Haste, Rage, Focus, Resurrect) reaches them here at full strength, on
+ * PvP health, among allies on the same side of the camp's edge
+ * (wildsCanHelp, judged where a blow would find each: campwise). Helping
+ * is never an attack: it ends nobody's protection and puts nobody in
+ * combat, the helper or the helped.
  *
  * PvP health is the room's alone: it starts full, none of it reaches the
  * database, and being taken down never knocks a herzie out there. Down,
@@ -48,15 +57,18 @@ import {
   skillDurationMs,
   skillValue,
 } from "@herzies/shared/skills";
-import { buffMult, healMult } from "@herzies/shared/stats";
+import { buffMult } from "@herzies/shared/stats";
 import {
   type ServerMessage,
   type SkillRefusal,
   TOWN_MAPS,
+  type TownBand,
 } from "@herzies/shared/town-net";
 import { inWildsSafeCamp } from "@herzies/shared/wilds";
 import {
   WILDS_PVP,
+  wildsAllies,
+  wildsCanHelp,
   wildsDamage,
   wildsInCombat,
   wildsRegenStep,
@@ -72,7 +84,16 @@ import {
 } from "./boss";
 import { BARD_BUFF_MAX, CastBudget, StunReturns } from "./budgets";
 import { HOLD_CORRECT_EVERY_MS, HOLD_EASE_MS, HOLD_SLACK } from "./duel";
-import type { Outbound, SkillResult } from "./fight";
+import {
+  boltHeal,
+  boltMeets,
+  CHANNEL_SLACK,
+  type Channel,
+  dronesHeal,
+  type Outbound,
+  reviveHp,
+  type SkillResult,
+} from "./fight";
 import { DiscHands } from "./hands";
 import { PositionHistory } from "./history";
 import {
@@ -98,6 +119,9 @@ export type WildsPeer = {
   x: number;
   z: number;
   combat: PvpTicket;
+  /** Its band, from its ticket: its band-mates are its allies. Absent:
+   * it's in none. */
+  band?: TownBand;
 };
 
 /** What a call into the runtime means for the room: what to tell whom,
@@ -128,8 +152,11 @@ type Brawler = PvpKit & {
   name: string;
   hp: number;
   ready: Map<SkillId, number>;
-  /** Only its own (Haste, Shuffle, its Cymbrella's): in a free-for-all
-   * nobody is anybody's ally. */
+  /** Its band, from its newest ticket (null: none): its band-mates are
+   * its allies (wildsAllies). */
+  band: TownBand | null;
+  /** Its own (Shuffle, its Cymbrella's, its Multispin's), and the Haste,
+   * Rage and Focus it played, or an ally played beside it. */
   buffs: Buff[];
   /** Taken down: it gets up in the camp then. */
   downUntil: number | null;
@@ -203,6 +230,19 @@ export class WildsPvpRuntime {
   /** Hits in flight: rolled at the cast, judged as they land. */
   private pending: PendingHit[] = [];
   private domes: ShelterDome[] = [];
+  /** Bards whose lute is in its heal stance (user ids): a band's only,
+   * with its lute in hand (mayHeal). */
+  private healers = new Set<string>();
+  /** Heal bolts in flight: who sent each, at whom, when it lands, and
+   * where its Bard stood as the camp's edge has it (campwise). */
+  private bolts: {
+    by: string;
+    target: string;
+    at: number;
+    from: { x: number; z: number };
+  }[] = [];
+  /** Resurrects being played, by their Bard. */
+  private channels = new Map<string, Channel>();
   /** Bleeds by the bleeding herzie's uid: Forbidden Frequency's discs and
    * bleeds (FORBIDDEN_FREQUENCY.herzieMs each), and Silencio's. */
   private bleeds: Record<BleedSkill, Bleeds> = {
@@ -215,12 +255,15 @@ export class WildsPvpRuntime {
 
   constructor(private readonly rand: () => number = Math.random) {}
 
-  /** Something to keep the room ticking for: hits in flight, bleeds, a
-   * Rimshot or a Silencio winding up, records spinning, someone down, or
-   * someone's health still coming back. */
+  /** Something to keep the room ticking for: hits or heal bolts in flight,
+   * bleeds, a Rimshot or a Silencio winding up, a Resurrect being played,
+   * records spinning, someone down, or someone's health still coming
+   * back. */
   get live(): boolean {
     if (
       this.pending.length ||
+      this.bolts.length ||
+      this.channels.size ||
       BLEED_SKILLS.some((skill) => this.bleeds[skill].busy)
     )
       return true;
@@ -260,9 +303,14 @@ export class WildsPvpRuntime {
     this.history.record(p.uid, now, p.x, p.z);
     const was = this.brawlers.get(p.uid);
     if (was) {
+      // Its Resurrect stops, and its stance is said again on the way in:
+      // the room knew both by the id it had.
+      this.stopChannel(p.uid, e.out);
+      this.healers.delete(p.uid);
       was.id = p.id;
       was.name = p.name;
       Object.assign(was, pvpKit(p.combat));
+      was.band = p.band ?? null;
       was.hp = Math.min(was.hp, was.maxHp);
       e.out.push(...this.welcome(p.uid, now));
       return e;
@@ -301,13 +349,25 @@ export class WildsPvpRuntime {
     this.history.record(p.uid, now, p.x, p.z);
   }
 
-  /** `uid`'s fresh ticket: how it fights from now (its health as it is). */
-  renew(uid: string, combat: PvpTicket, now: number): WildsEffects {
+  /** `uid`'s fresh ticket: how it fights from now (its health as it is),
+   * and its band. Whoever that makes its ally is one at once: blows and
+   * bolts already in flight are judged as they land. */
+  renew(
+    uid: string,
+    p: Pick<WildsPeer, "combat" | "band">,
+    now: number,
+  ): WildsEffects {
     const e = effects();
     const b = this.brawlers.get(uid);
     if (!b) return e;
     const wasMax = b.maxHp;
-    Object.assign(b, pvpKit(combat));
+    Object.assign(b, pvpKit(p.combat));
+    b.band = p.band ?? null;
+    // Its lute put away, or its band left: no more heal stance.
+    if (this.healers.has(uid) && !mayHeal(b)) {
+      this.healers.delete(uid);
+      e.out.push(all({ t: "stance", id: b.id, heal: false }));
+    }
     if (b.maxHp === wasMax) return e;
     // A level up: full stays full, hurt stays as hurt.
     b.hp = b.hp >= wasMax ? b.maxHp : Math.min(b.hp, b.maxHp);
@@ -328,12 +388,19 @@ export class WildsPvpRuntime {
     const b = this.brawlers.get(uid);
     if (!b) return e;
     const at = this.history.at(uid, now) ?? b.heldAt;
+    // The Resurrect it was playing stops, and any that was raising it.
+    this.stopChannel(uid, e.out);
+    for (const [by, c] of [...this.channels])
+      if (c.target === uid) this.stopChannel(by, e.out);
     this.brawlers.delete(uid);
     this.history.forget(uid);
     this.casts.forget(uid);
     this.hands.forget(uid);
+    // The stance goes too: it's said again on the way back in.
+    this.healers.delete(uid);
     this.domes = this.domes.filter((d) => d.by !== uid);
     this.pending = this.pending.filter((h) => h.by !== uid && h.to !== uid);
+    this.bolts = this.bolts.filter((x) => x.by !== uid && x.target !== uid);
     // Its bleeds go with it; those it threw last end, nobody to credit.
     for (const skill of BLEED_SKILLS) {
       this.bleeds[skill].end(uid);
@@ -395,10 +462,11 @@ export class WildsPvpRuntime {
   /**
    * A basic cast, judged like a duelist's: its cast budget, its aim (with
    * the assist) at the first herzie in its way as its client saw them, and
-   * the flight time. From the camp, or at herzies in it, down or still
-   * protected, it meets nobody. Attacking from outside the camp ends your
-   * own protection. "ignored": not now (down, stunned, a Rimshot winding
-   * up).
+   * the flight time. From the camp, or at herzies in it, down, still
+   * protected or its allies, it meets nobody. Attacking from outside the
+   * camp ends your own protection. A Bard's lute in its heal stance sends
+   * an ally a bolt instead (healBolt). "ignored": not now (down, stunned,
+   * a Rimshot winding up).
    */
   cast(
     uid: string,
@@ -414,6 +482,9 @@ export class WildsPvpRuntime {
     if (!pos) return { result: "ignored", out };
     const quick = quickness(b.buffs, now, b.stats.timing);
     if (!this.casts.spend(uid, now, quick)) return { result: "cooldown", out };
+    // Its lute in its heal stance: a bolt for an ally, never a blow.
+    if (this.healers.has(uid))
+      return { result: this.healBolt(b, pos, yaw, pitch, now), out };
     const camp = inWildsSafeCamp(pos.x, pos.z);
     if (!camp) this.unshield(b, now, out);
     const hit = camp
@@ -431,9 +502,63 @@ export class WildsPvpRuntime {
   }
 
   /**
+   * A Bard switched its lute's stance, as in a boss fight
+   * (FightRuntime.stance). Only a Bard with its lute and a band heals
+   * here (its band-mates are the only allies there are); anyone else
+   * asking is just told they attack. Returns the word for the room (no
+   * word if nothing changed).
+   */
+  stance(uid: string, heal: boolean): Outbound[] {
+    const b = this.brawlers.get(uid);
+    if (!b) return [];
+    const can = heal && mayHeal(b);
+    if (can === this.healers.has(uid)) return [];
+    if (can) this.healers.add(uid);
+    else this.healers.delete(uid);
+    return [all({ t: "stance", id: b.id, heal: can })];
+  }
+
+  /**
+   * A heal bolt, as in a boss fight (FightRuntime.healBolt): at the ally
+   * nearest the aim as its client saw them (never itself, never the
+   * downed, who need a Resurrect), on its side of the camp's edge,
+   * landing after a wave's flight. With no ally in the cone it does
+   * nothing. It has spent a cast like any other, hurts nobody, and isn't
+   * an attack: its Bard stays protected, and out of combat.
+   */
+  private healBolt(
+    b: Brawler,
+    pos: { x: number; z: number },
+    yaw: number,
+    pitch: number,
+    now: number,
+  ): "hit" | "miss" {
+    const from = this.campwise(b.uid, now) ?? pos;
+    const allies: PvpBody[] = [];
+    for (const o of this.brawlers.values()) {
+      if (o === b || o.downUntil !== null || !wildsAllies(b.band, o.band))
+        continue;
+      const seen = seenAt(this.history, o.uid, now);
+      if (seen && wildsCanHelp(from, seen))
+        allies.push({ uid: o.uid, x: seen.x, z: seen.z });
+    }
+    const hit = boltMeets(pos, yaw, pitch, allies);
+    if (!hit) return "miss";
+    this.bolts.push({
+      by: b.uid,
+      target: hit.ally.uid,
+      at: now + hit.flightMs,
+      from,
+    });
+    return "hit";
+  }
+
+  /**
    * A class skill, as in a duel: its attacks hit whoever they meet outside
-   * the camp, its heals and buffs only itself (nobody is an ally here).
-   * Taunt and Resurrect mean nothing to herzies (refused, "wilds").
+   * the camp, its allies aside. Its heals and buffs are its own and its
+   * allies', as in a boss fight (a herzie in no band has no allies:
+   * they're its own alone). Taunt means nothing to herzies (refused,
+   * "wilds"), nor Resurrect to a herzie with no band to raise.
    */
   skill(
     uid: string,
@@ -453,7 +578,7 @@ export class WildsPvpRuntime {
       return { result: "ignored", readyAt: 0, out };
     if (!isSkillId(skillId) || !b.skills.has(skillId))
       return { result: "unknown", readyAt: 0, out };
-    if (skillId === "taunt" || skillId === "resurrect")
+    if (skillId === "taunt" || (skillId === "resurrect" && !b.band))
       return { result: "refused", readyAt: 0, reason: "wilds", out };
     if (!b.armed)
       return { result: "refused", readyAt: 0, reason: "instrument", out };
@@ -467,33 +592,56 @@ export class WildsPvpRuntime {
     const def = SKILL_DEFS[skillId];
     const level = b.skills.get(skillId) ?? 1;
     const value = skillValue(skillId, level);
-    b.ready.set(skillId, now + def.cooldownMs);
-    out.push(
-      all({
-        t: "skill",
-        by: b.id,
-        skill: skillId,
+    const used = all({
+      t: "skill",
+      by: b.id,
+      skill: skillId,
+      level,
+      x: round(pos.x),
+      z: round(pos.z),
+      yaw: round(yaw),
+    });
+
+    if (skillId === "resurrect") {
+      // As in a boss fight (FightRuntime.useSkill): played over the downed
+      // ally nearest in reach, for its channel (stepChannels). It's taken
+      // until that's done; the cooldown proper starts when it lands, and
+      // one cut short costs none.
+      const target = this.nearestDowned(b, pos, def.radius ?? 0, now);
+      if (!target)
+        return { result: "refused", readyAt: 0, reason: "no-target", out };
+      const until = now + (def.channelMs ?? 0);
+      this.channels.set(uid, {
+        target: target.uid,
+        until,
+        x: pos.x,
+        z: pos.z,
         level,
-        x: round(pos.x),
-        z: round(pos.z),
-        yaw: round(yaw),
-      }),
-    );
+      });
+      b.ready.set(skillId, until);
+      out.push(used, all({ t: "channel", by: b.id, target: target.id, until }));
+      return { result: "used", readyAt: until, out };
+    }
+
+    b.ready.set(skillId, now + def.cooldownMs);
+    out.push(used);
     const camp = inWildsSafeCamp(pos.x, pos.z);
 
     if (skillId === "soothing-drones") {
-      // Its own health only.
-      const heal = Math.min(
-        b.maxHp - b.hp,
-        Math.round(value * healMult(b.stats.euphony) * b.maxHp),
-      );
-      if (heal > 0) {
-        b.hp += heal;
-        out.push(all(this.stateMsg(b, now)));
+      // Itself and every ally within its radius, as in a boss fight: each
+      // the skill's share of its own health.
+      for (const o of this.reached(b, pos, def.radius ?? 0, now)) {
+        const heal = Math.min(
+          o.maxHp - o.hp,
+          Math.round(dronesHeal(value, o.maxHp, b.stats.euphony)),
+        );
+        if (heal <= 0) continue;
+        o.hp += heal;
+        out.push(all(this.stateMsg(o, now)));
       }
     } else if (skillId === "cymbrella") {
-      // A dome where it stands: hits on it there are blocked (see land).
-      // Only its own: nobody else shelters under it.
+      // A dome where it stands: hits on it there are blocked, and hits on
+      // its allies standing in it (see shelter).
       const ms = Math.round(value * 1000);
       this.domes.push({
         x: pos.x,
@@ -515,20 +663,26 @@ export class WildsPvpRuntime {
       skillId === "rage" ||
       skillId === "focus"
     ) {
-      // Its own only: nobody is anybody's ally here.
+      // Itself and every ally standing near, as in a boss fight. Euphony
+      // strengthens it like any buff, to a ceiling.
       const strength = Math.min(
         BARD_BUFF_MAX[skillId],
         value * buffMult(b.stats.euphony),
       );
       const until = now + skillDurationMs(skillId, level);
-      out.push(
-        all(
-          buffMsg(
-            b.id,
-            this.buff(b, { id: skillId, value: strength, until, by: uid }, now),
+      for (const o of this.reached(b, pos, def.radius ?? 0, now))
+        out.push(
+          all(
+            buffMsg(
+              o.id,
+              this.buff(
+                o,
+                { id: skillId, value: strength, until, by: uid },
+                now,
+              ),
+            ),
           ),
-        ),
-      );
+        );
     } else if (skillId === "multispin") {
       // Records round it for its length: whoever it may hurt takes a hit
       // from each that touches them (stepSpins). The app draws them from
@@ -625,9 +779,9 @@ export class WildsPvpRuntime {
     return { result: "used", readyAt: now + def.cooldownMs, out };
   }
 
-  /** Advance to `now`: Rimshots slam and Silencios burst, hits land, the
-   * downed get up in the camp, and health comes back to those out of
-   * combat. */
+  /** Advance to `now`: Rimshots slam and Silencios burst, hits and heal
+   * bolts land, Resurrects are played out, the downed get up in the camp,
+   * and health comes back to those out of combat. */
   step(now: number): WildsEffects {
     const e = effects();
     this.prune(now);
@@ -635,6 +789,8 @@ export class WildsPvpRuntime {
     this.stepSpins(now, e);
     this.stepBleeds(now, e);
     this.land(now, e);
+    this.landBolts(now, e);
+    this.stepChannels(now, e);
     for (const b of this.brawlers.values()) {
       if (b.downUntil !== null) {
         if (now >= b.downUntil) this.respawn(b, now, e);
@@ -652,6 +808,90 @@ export class WildsPvpRuntime {
     }
     this.domes = this.domes.filter((d) => d.until > now);
     return e;
+  }
+
+  /** Heal bolts that have arrived, as a boss fight's (FightRuntime's
+   * landBolts): what each restores of its ally's health, up to full, in
+   * fractions of health as there (a bolt is small: whole health would
+   * bend its share). Nothing for the downed, for one that's no longer its
+   * Bard's ally, or across the camp's edge: its ally stands where a blow
+   * landing now would find it (campwise). Nobody's protection or combat
+   * is touched. */
+  private landBolts(now: number, e: WildsEffects) {
+    if (!this.bolts.length) return;
+    const due = this.bolts.filter((x) => x.at <= now);
+    if (!due.length) return;
+    this.bolts = this.bolts.filter((x) => x.at > now);
+    for (const bolt of due) {
+      const bard = this.brawlers.get(bolt.by);
+      const o = this.brawlers.get(bolt.target);
+      if (!bard || !o || o.downUntil !== null) continue;
+      if (!wildsAllies(bard.band, o.band)) continue;
+      const at = this.campwise(o.uid, bolt.at);
+      if (!at || !wildsCanHelp(bolt.from, at)) continue;
+      const heal = Math.min(
+        o.maxHp - o.hp,
+        boltHeal(o.maxHp, bard.stats.euphony),
+      );
+      if (!(heal > 0)) continue;
+      o.hp += heal;
+      e.out.push(all(this.stateMsg(o, now)));
+    }
+  }
+
+  /** Resurrects being played, as a boss fight's (FightRuntime's
+   * stepChannels). One stops short when its Bard moves, or there's no
+   * ally lying there for it to raise any more: it got up in the camp
+   * first (its time down runs on through the channel), it left, or it's
+   * no ally now. (A Bard that falls or is stunned loses it at once:
+   * takeDown, stun.) Played out, its ally stands up where it fell. */
+  private stepChannels(now: number, e: WildsEffects) {
+    for (const [by, c] of [...this.channels]) {
+      const bard = this.brawlers.get(by);
+      const v = this.brawlers.get(c.target);
+      const at = bard ? this.history.at(by, now) : null;
+      // Still lying there when the channel's done: its time down isn't up
+      // before then.
+      const lying =
+        v?.downUntil != null && (now < v.downUntil || c.until <= v.downUntil);
+      const ok =
+        bard &&
+        v &&
+        lying &&
+        at &&
+        Math.hypot(at.x - c.x, at.z - c.z) <= CHANNEL_SLACK &&
+        this.raises(bard, v, now);
+      if (!ok) {
+        this.stopChannel(by, e.out);
+        continue;
+      }
+      if (now < c.until) continue;
+      this.channels.delete(by);
+      this.raise(bard, v, c.level, now, e);
+    }
+  }
+
+  /** `bard`'s Resurrect is played out: `v` stands up where it fell with
+   * the skill's share of its health, as in a boss fight (reviveHp). It's
+   * back in the fight it fell in: no trip to the camp, no arrival
+   * protection, and as much in combat as the blow that felled it left it.
+   * The card it dropped stays dropped. */
+  private raise(
+    bard: Brawler,
+    v: Brawler,
+    level: number,
+    now: number,
+    e: WildsEffects,
+  ) {
+    v.downUntil = null;
+    v.hp = reviveHp(level, v.maxHp, bard.stats.euphony);
+    v.shieldUntil = 0;
+    bard.ready.set("resurrect", now + SKILL_DEFS.resurrect.cooldownMs);
+    e.out.push(
+      all({ t: "channel", by: bard.id, target: null, until: 0 }),
+      all({ t: "revived", id: v.id, by: bard.id }),
+      all(this.stateMsg(v, now)),
+    );
   }
 
   /** Wind-ups that are done land where they began, on everyone they may
@@ -698,11 +938,12 @@ export class WildsPvpRuntime {
   }
 
   /** Bleeds that arrived (Forbidden Frequency's discs, Silencio's at once)
-   * take hold on whoever may still be hurt (up, out of the camp, no dome
-   * taking it), and bleeds tick: stacks × its skill's share of a wave at a
-   * disc's share, from its thrower's stats (Sonic Power held to its
-   * victim's band, no crit) as hard as its Rage makes it, landing as a hit
-   * at once. */
+   * take hold on whoever may still be hurt (up, out of the camp, no ally
+   * of its thrower by now, no dome taking it), and bleeds tick: stacks ×
+   * its skill's share of a wave at a disc's share, from its thrower's
+   * stats (Sonic Power held to its victim's level band, no crit) as hard as its
+   * Rage makes it, landing as a hit at once. A bleed whose thrower has
+   * become its victim's ally ticks for nothing. */
   private stepBleeds(now: number, e: WildsEffects) {
     for (const skill of BLEED_SKILLS) {
       const bleeds = this.bleeds[skill];
@@ -711,17 +952,8 @@ export class WildsPvpRuntime {
         const by = this.brawlers.get(disc.by);
         if (!v || !by || v.downUntil !== null || this.inCamp(v.uid, disc.at))
           continue;
-        const dome = shelterOf(
-          this.domes.filter((d) => d.by === v.uid),
-          {
-            uid: v.uid,
-            alive: true,
-            maxHp: v.maxHp,
-            posAt: (t) => this.history.at(v.uid, t),
-          },
-          disc.at,
-        );
-        if (dome) continue;
+        if (wildsAllies(by.band, v.band)) continue;
+        if (this.shelter(v, disc.at)) continue;
         const b = bleeds.stack(disc, now);
         e.out.push(
           all({
@@ -737,7 +969,7 @@ export class WildsPvpRuntime {
       for (const { key, bleed: b } of bleeds.ticks(now)) {
         const v = this.brawlers.get(key);
         const by = this.brawlers.get(b.by);
-        if (!v || !by) continue;
+        if (!v || !by || wildsAllies(by.band, v.band)) continue;
         const { amount } = hitDamage(
           {
             ...b.stats,
@@ -812,14 +1044,15 @@ export class WildsPvpRuntime {
   }
 
   /** Stunned by a Rimshot: held where it stands, its own Rimshot (if
-   * winding up) lost, for a mob's stun scaled for a herzie with its
-   * diminishing returns. */
+   * winding up) or Resurrect (if it's playing one) lost, for a mob's stun
+   * scaled for a herzie with its diminishing returns. */
   private stun(v: Brawler, now: number, e: WildsEffects) {
     const ms = v.stuns.take(now, RIMSHOT.stunMs * WILDS_PVP.stunScale);
     v.stunUntil = now + ms;
     v.heldFrom = now;
     v.heldAt = this.history.at(v.uid, now) ?? v.heldAt;
     this.dropSlam(v, e.out);
+    this.stopChannel(v.uid, e.out);
     e.out.push(all({ t: "pvpStun", id: v.id, until: v.stunUntil }));
   }
 
@@ -842,8 +1075,9 @@ export class WildsPvpRuntime {
   }
 
   /** Hits that have arrived land: on nobody in the camp (now or a moment
-   * ago, in the defender's favour), a dome may take them, and the last of
-   * a herzie's health takes it down. */
+   * ago, in the defender's favour) and on no ally (they may have become
+   * allies while it flew), a dome may take them, and the last of a
+   * herzie's health takes it down. */
   private land(now: number, e: WildsEffects) {
     if (!this.pending.length) return;
     const due = this.pending
@@ -855,17 +1089,9 @@ export class WildsPvpRuntime {
       const by = this.brawlers.get(h.by);
       const v = this.brawlers.get(h.to);
       if (!by || !v || v.downUntil !== null) continue;
+      if (wildsAllies(by.band, v.band)) continue;
       if (this.inCamp(v.uid, h.at)) continue;
-      const dome = shelterOf(
-        this.domes.filter((d) => d.by === v.uid),
-        {
-          uid: v.uid,
-          alive: true,
-          maxHp: v.maxHp,
-          posAt: (t) => this.history.at(v.uid, t),
-        },
-        h.at,
-      );
+      const dome = this.shelter(v, h.at);
       if (dome) {
         e.out.push(
           to(by.uid, {
@@ -907,8 +1133,9 @@ export class WildsPvpRuntime {
     }
   }
 
-  /** `v` is taken down by `by`: it lies where it fell, its buffs and
-   * Rimshot gone, until it gets up in the camp; the line goes out. */
+  /** `v` is taken down by `by`: it lies where it fell, its buffs, its
+   * Rimshot and the Resurrect it was playing gone, until it gets up in
+   * the camp (or an ally's Resurrect raises it); the line goes out. */
   private takeDown(v: Brawler, by: Brawler, now: number, e: WildsEffects) {
     v.downUntil = now + WILDS_PVP.respawnMs;
     v.heldAt = this.history.at(v.uid, now) ?? v.heldAt;
@@ -916,6 +1143,7 @@ export class WildsPvpRuntime {
     v.stunUntil = 0;
     v.rootUntil = 0;
     this.dropSlam(v, e.out);
+    this.stopChannel(v.uid, e.out);
     v.spin = null;
     for (const skill of BLEED_SKILLS) {
       const bleed = this.bleeds[skill].end(v.uid);
@@ -999,12 +1227,15 @@ export class WildsPvpRuntime {
   // --- Helpers.
 
   /** Everyone `uid` may hurt now, where its client saw them: up, out of
-   * the camp, and no longer protected. */
+   * the camp, no longer protected, and no ally of its. Its casts fly
+   * through the rest. */
   private foes(uid: string, now: number): PvpBody[] {
+    const me = this.brawlers.get(uid);
     const out: PvpBody[] = [];
     for (const b of this.brawlers.values()) {
       if (b.uid === uid || b.downUntil !== null || now < b.shieldUntil)
         continue;
+      if (wildsAllies(me?.band, b.band)) continue;
       const seen = seenAt(this.history, b.uid, now);
       if (seen && !inWildsSafeCamp(seen.x, seen.z))
         out.push({ uid: b.uid, x: seen.x, z: seen.z });
@@ -1012,13 +1243,103 @@ export class WildsPvpRuntime {
     return out;
   }
 
+  /** Where `uid` stands at `t` as the camp's edge has it: in the camp if
+   * it is, or was a moment before (in the defender's favour, as a blow
+   * landing then has it). Help is judged from there too (wildsCanHelp):
+   * a herzie no blow can reach reaches nobody outside, so a healer can't
+   * stand on the line. */
+  private campwise(uid: string, t: number): { x: number; z: number } | null {
+    let at: { x: number; z: number } | null = null;
+    for (const when of [t, t - TUNING.rewindMs]) {
+      const p = this.history.at(uid, when);
+      if (!p) continue;
+      if (inWildsSafeCamp(p.x, p.z)) return p;
+      at ??= p;
+    }
+    return at;
+  }
+
   /** Whether `uid` stands in the camp at `t`, or did a moment before. */
   private inCamp(uid: string, t: number): boolean {
-    for (const at of [t, t - TUNING.rewindMs]) {
-      const p = this.history.at(uid, at);
-      if (p && inWildsSafeCamp(p.x, p.z)) return true;
+    const p = this.campwise(uid, t);
+    return !!p && inWildsSafeCamp(p.x, p.z);
+  }
+
+  /** Who `b`'s help reaches from `pos` (Soothing Drones, Haste, Rage,
+   * Focus): itself, and every ally on its feet within `radius`, as in a
+   * boss fight, on its side of the camp's edge. */
+  private reached(
+    b: Brawler,
+    pos: { x: number; z: number },
+    radius: number,
+    now: number,
+  ): Brawler[] {
+    const out = [b];
+    const from = this.campwise(b.uid, now) ?? pos;
+    for (const o of this.brawlers.values()) {
+      if (o === b || o.downUntil !== null || !wildsAllies(b.band, o.band))
+        continue;
+      const at = this.history.at(o.uid, now);
+      if (!at || Math.hypot(at.x - pos.x, at.z - pos.z) > radius) continue;
+      const side = this.campwise(o.uid, now);
+      if (side && wildsCanHelp(from, side)) out.push(o);
     }
-    return false;
+    return out;
+  }
+
+  /** The dome sheltering `v` from a blow landing at `t`, if any: its own,
+   * or an ally's that it stands in, as a boss fight's shelters everyone
+   * in it. Allies as they are when the blow lands, not when the dome went
+   * up; and an ally's dome is help, so it stands on `v`'s side of the
+   * camp's edge. */
+  private shelter(v: Brawler, t: number): ShelterDome | null {
+    const at = this.campwise(v.uid, t);
+    return shelterOf(
+      this.domes.filter(
+        (d) =>
+          d.by === v.uid ||
+          (wildsAllies(this.brawlers.get(d.by)?.band, v.band) &&
+            !!at &&
+            wildsCanHelp(d, at)),
+      ),
+      {
+        uid: v.uid,
+        alive: true,
+        maxHp: v.maxHp,
+        posAt: (when) => this.history.at(v.uid, when),
+      },
+      t,
+    );
+  }
+
+  /** Whether `bard`'s Resurrect may raise `v`: its ally, down, lying on
+   * its side of the camp's edge. */
+  private raises(bard: Brawler, v: Brawler, now: number): boolean {
+    if (v.downUntil === null || !wildsAllies(bard.band, v.band)) return false;
+    const from = this.campwise(bard.uid, now);
+    return !!from && wildsCanHelp(from, v.heldAt);
+  }
+
+  /** The downed ally nearest `pos` within `radius` that `b` may raise
+   * (raises), and that nobody is raising already. */
+  private nearestDowned(
+    b: Brawler,
+    pos: { x: number; z: number },
+    radius: number,
+    now: number,
+  ): Brawler | null {
+    let best: Brawler | null = null;
+    let bestD = radius;
+    for (const o of this.brawlers.values()) {
+      if (o === b || !this.raises(b, o, now)) continue;
+      if ([...this.channels.values()].some((c) => c.target === o.uid)) continue;
+      const d = Math.hypot(o.heldAt.x - pos.x, o.heldAt.z - pos.z);
+      if (d <= bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
   }
 
   /** A hit from `by` on `victimUid` landing at `at`: rolled `now`, with
@@ -1074,14 +1395,36 @@ export class WildsPvpRuntime {
     out.push(all({ t: "channel", by: b.id, target: null, until: 0 }));
   }
 
+  /** The Resurrect `by` is playing stops short, as a boss fight's does:
+   * nothing spent, ready again; the room sees it stop. */
+  private stopChannel(by: string, out: Outbound[]) {
+    if (!this.channels.delete(by)) return;
+    const bard = this.brawlers.get(by);
+    if (!bard) return;
+    bard.ready.delete("resurrect");
+    out.push(all({ t: "channel", by: bard.id, target: null, until: 0 }));
+  }
+
   /** Everyone else's standing, for `uid`: those not at full health, up
-   * and unprotected (nothing to tell of them). */
+   * and unprotected (nothing to tell of them); and, as a boss fight's
+   * state says them, who else's lute is in its heal stance and the
+   * Resurrects being played. */
   private welcome(uid: string, now: number): Outbound[] {
     const out: Outbound[] = [];
     for (const b of this.brawlers.values()) {
       const plain =
         b.hp >= b.maxHp && b.downUntil === null && now >= b.shieldUntil;
       if (b.uid !== uid && !plain) out.push(to(uid, this.stateMsg(b, now)));
+      if (b.uid !== uid && this.healers.has(b.uid))
+        out.push(to(uid, { t: "stance", id: b.id, heal: true }));
+    }
+    for (const [by, c] of this.channels) {
+      const bard = this.brawlers.get(by);
+      const v = this.brawlers.get(c.target);
+      if (bard && v)
+        out.push(
+          to(uid, { t: "channel", by: bard.id, target: v.id, until: c.until }),
+        );
     }
     return out;
   }
@@ -1114,6 +1457,7 @@ function brawler(p: WildsPeer, now: number): Brawler {
     name: p.name,
     hp: kit.maxHp,
     ready: new Map(),
+    band: p.band ?? null,
     buffs: [],
     downUntil: null,
     shieldUntil: now + WILDS_PVP.shieldMs,
@@ -1133,6 +1477,12 @@ function brawler(p: WildsPeer, now: number): Brawler {
     lastHitBy: null,
     regenAt: 0,
   };
+}
+
+/** Whether `b`'s lute may heal: a Bard holding it (only a lute sends
+ * waves), in a band (its band-mates are the only allies there are). */
+function mayHeal(b: Pick<Brawler, "armed" | "attack" | "band">): boolean {
+  return b.armed && b.attack === "wave" && b.band !== null;
 }
 
 function effects(): WildsEffects {

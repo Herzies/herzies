@@ -3,7 +3,10 @@
  * of the camp, protected on arrival, one hits the other once that's over,
  * the other leaves mid-fight (the hitter gets the line) and comes back
  * still down; one back on a new socket (a hidden window shown again) only
- * has what's left of its protection. No duels here. The room keeps its own
+ * has what's left of its protection. No duels here. Band-mates (by the
+ * band each ticket carries) can't hurt each other, a band's Bard may
+ * take its heal stance, and a renewed ticket changes who's an ally. The
+ * room keeps its own
  * clock, so this waits out the real protection (5 s). And its loot: a
  * newcomer's snapshot of the cache that's out (its shard's own, kept over
  * a sleep), the crystal hearing who's playing music, the room
@@ -16,6 +19,7 @@ import {
   type ServerMessage,
   signTownTicket,
   TOWN_PROTOCOL,
+  type TownBand,
 } from "@herzies/shared/town-net";
 import { wildsCacheId, wildsCacheSpot } from "@herzies/shared/wilds-loot";
 import { WILDS_PVP, wildsMaxHp } from "@herzies/shared/wilds-pvp";
@@ -67,6 +71,7 @@ async function join(
   x: number,
   z = 0,
   wilds?: { event: string; startsAt: number; endsAt: number },
+  g?: TownBand,
 ) {
   const c = await connect(shard);
   c.ws.send(
@@ -74,7 +79,11 @@ async function join(
       t: "hello",
       v: TOWN_PROTOCOL,
       ticket: await signTownTicket(
-        { ...realTicket(uid, "bard", 20), ...(wilds ? { wilds } : {}) },
+        {
+          ...realTicket(uid, "bard", 20),
+          ...(wilds ? { wilds } : {}),
+          ...(g ? { g } : {}),
+        },
         SECRET,
       ),
       at: { x, z, heading: 0, speed: 0, flags: 0 },
@@ -159,6 +168,61 @@ describe("the Wilds' free-for-all in a room", () => {
     });
     back.ws.close(1000);
     c.ws.close(1000);
+  }, 15_000);
+
+  it("takes each herzie's band from its ticket: band-mates can't hurt each other", async () => {
+    const owls: TownBand = { id: "band-owls", tag: "OWL" };
+    const a = await join(5, "owl-a", A, 0, undefined, owls);
+    const b = await join(5, "owl-b", B, 0, undefined, owls);
+    const max = wildsMaxHp(20);
+    const shield = await a.next("pvp", (m) => m.id === b.id);
+    // b's protection waited out (a real wait, as above: the room's clock
+    // is its own).
+    await new Promise((r) =>
+      setTimeout(r, Math.max(0, (shield.shield ?? 0) - Date.now() + 100)),
+    );
+    const cast = (seq: number) =>
+      a.ws.send(
+        encodeCastFrame({
+          seq,
+          yaw: Math.PI / 2,
+          pitch: Math.atan2(HERZIE_BODY.chest - WAVE_HAND_HEIGHT, B - A),
+        }),
+      );
+    // a's wave at its band-mate flies through it (seen below: only the
+    // second one lands).
+    cast(1);
+    // A band's Bard may heal on the Wilds: the room takes its stance, and
+    // tells everyone.
+    send(a.ws, { t: "stance", heal: true });
+    expect(await b.next("stance")).toEqual({
+      t: "stance",
+      id: a.id,
+      heal: true,
+    });
+    // The room drops a second switch within 100 ms of the first, by its
+    // own clock.
+    await new Promise((r) => setTimeout(r, 150));
+    send(a.ws, { t: "stance", heal: false });
+    expect(await b.next("stance")).toMatchObject({ id: a.id, heal: false });
+    // b's ticket is renewed without its band: the room says so, and from
+    // then a's waves land on it.
+    send(b.ws, {
+      t: "ticket",
+      ticket: await signTownTicket(realTicket("owl-b", "bard", 20), SECRET),
+    });
+    const look = await a.next("look", (m) => m.player.id === b.id);
+    expect(look.player.band).toBeUndefined();
+    cast(2);
+    const hit = await a.next("pvpHit");
+    expect(hit.target).toBe(b.id);
+    expect(hit.damage).toBeGreaterThan(0);
+    expect(
+      await b.next("pvp", (m) => m.id === b.id && m.hp < max),
+    ).toMatchObject({ hp: max - hit.damage, by: a.id });
+    expect(a.messages.filter((m) => m.t === "pvpHit")).toEqual([]);
+    a.ws.close(1000);
+    b.ws.close(1000);
   }, 15_000);
 
   it("shows a newcomer the cache that's out, and who's holding it", async () => {

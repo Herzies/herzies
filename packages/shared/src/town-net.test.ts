@@ -9,6 +9,8 @@ import {
   encodeCastFrame,
   encodeSnapshot,
   encodeStateFrame,
+  nearestOnTownLand,
+  onTownLand,
   quantizeState,
   signTownTicket,
   signVitalsRequest,
@@ -18,6 +20,7 @@ import {
   TOWN_FLAG_DANCING,
   TOWN_FLAG_JUMP,
   TOWN_FLAG_SITTING,
+  TOWN_MAPS,
   TOWN_TICK_MS,
   type TownState,
   type TownTicketPayload,
@@ -78,6 +81,35 @@ describe("movement frames", () => {
     const out = decodeSnapshot(encodeSnapshot(1_760_000_000_123.5, entries));
     expect(out?.serverTime).toBe(1_760_000_000_123.5);
     expect(out?.entries).toEqual(entries);
+  });
+});
+
+describe("the land a room lets you walk", () => {
+  const land = TOWN_MAPS.home;
+
+  it("leaves you where you are on it, and off it finds somewhere that's on it", () => {
+    for (let x = -60; x <= 60; x += 1.3) {
+      for (let z = -60; z <= 60; z += 1.3) {
+        const at = nearestOnTownLand(land, x, z);
+        if (onTownLand(land, x, z, -0.2)) expect(at).toEqual({ x, z });
+        // However it's rounded on the wire.
+        const sent = quantizeState(state(at.x, at.z));
+        expect(onTownLand(land, sent.x, sent.z), `${x}, ${z}`).toBe(true);
+      }
+    }
+  });
+
+  it("keeps whoever's beside a gangplank to its side, not back ashore", () => {
+    const { from, to, half } = land.gangplank;
+    const [dx, dz] = [to[0] - from[0], to[1] - from[1]];
+    const len = Math.hypot(dx, dz);
+    const high = { x: from[0] + dx * 0.8, z: from[1] + dz * 0.8 };
+    for (const side of [-1, 1]) {
+      const off = side * (half + 1);
+      const [x, z] = [high.x + (dz / len) * off, high.z - (dx / len) * off];
+      const at = nearestOnTownLand(land, x, z);
+      expect(Math.hypot(at.x - x, at.z - z)).toBeCloseTo(1.1, 1);
+    }
   });
 });
 

@@ -9,8 +9,10 @@ import {
   TOWN_MAPS,
   TOWN_PROTOCOL,
   TOWN_SPRINT_SPEED,
+  type TownBand,
   type TownState,
 } from "@herzies/shared/town-net";
+import { env, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { checkMove, newGuard, RateLimiter, startingPoint } from "../src/rules";
@@ -78,6 +80,7 @@ async function ticket(
   exp = Date.now() / 1000 + 600,
   em?: string[],
   gm?: true,
+  g?: unknown,
 ) {
   return signTownTicket(
     {
@@ -87,6 +90,7 @@ async function ticket(
       exp,
       ...(em ? { em } : {}),
       ...(gm ? { gm } : {}),
+      ...(g ? { g: g as TownBand } : {}),
     },
     SECRET,
   );
@@ -98,13 +102,14 @@ async function join(
   pos = at(0, 0),
   em?: string[],
   gm?: true,
+  g?: unknown,
 ) {
   const c = await connect(shard);
   c.ws.send(
     JSON.stringify({
       t: "hello",
       v: TOWN_PROTOCOL,
-      ticket: await ticket(uid, uid, undefined, em, gm),
+      ticket: await ticket(uid, uid, undefined, em, gm, g),
       at: pos,
     }),
   );
@@ -239,7 +244,9 @@ describe("room", () => {
   it("introduces players to each other and relays movement", async () => {
     const shard = ++shardSeq;
     const a = await join(shard, "a", at(1, 2));
-    expect((a.welcome as { players: unknown[] }).players).toEqual([]);
+    // With the land it knows, or the app takes it for a room that only
+    // knows the round island, and nobody's seen on the others.
+    expect(a.welcome).toMatchObject({ players: [], land: TOWN_MAPS.home });
 
     const b = await join(shard, "b", at(3, 4));
     const others = (b.welcome as { players: { id: number; name: string }[] })
@@ -266,7 +273,7 @@ describe("room", () => {
     expect(left.id).toBe(a.id);
   });
 
-  it("marks a game master to everyone, and follows a renewed ticket", async () => {
+  it("marks a game master and shows a band to everyone, and follows a renewed ticket", async () => {
     const shard = ++shardSeq;
     const gm = await join(shard, "gm", at(1, 2), undefined, true);
     const b = await join(shard, "b", at(3, 4));
@@ -281,6 +288,89 @@ describe("room", () => {
     const look = (await b.next("look")) as { player: Seen };
     expect(look.player.id).toBe(gm.id);
     expect(look.player.gm).toBeUndefined();
+
+    // A band the same way (in the same room: a file has only so many).
+    const owls = { id: "band-owls", tag: "OWL" };
+    type Banded = { id: number; band?: TownBand };
+    const a = await join(shard, "a", at(1, 2), undefined, undefined, owls);
+    expect((a.welcome as { players: Banded[] }).players).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: b.id })]),
+    );
+    expect(
+      (a.welcome as { players: Banded[] }).players.some((p) => p.band),
+    ).toBe(false);
+    // A welcome lists the others, so its own band comes as its own look.
+    const own = (await a.next("look")) as { player: Banded };
+    expect(own.player).toMatchObject({ id: a.id, band: owls });
+    const arrived = (await b.next("join")) as { player: Banded };
+    expect(arrived.player).toMatchObject({ id: a.id, band: owls });
+    // No band, no look of itself.
+    await sleep(100);
+    expect(b.messages.some((m) => m.t === "look")).toBe(false);
+
+    // Kept with the socket, for a room that hibernates.
+    const rooms = (env as unknown as { TOWN_ROOM: DurableObjectNamespace })
+      .TOWN_ROOM;
+    const kept = await runInDurableObject(
+      rooms.get(rooms.idFromName(`home:${shard}`)),
+      (_room: unknown, state: DurableObjectState) =>
+        state
+          .getWebSockets()
+          .map(
+            (ws) =>
+              (
+                ws.deserializeAttachment() as {
+                  player?: { uid: string; band?: TownBand };
+                }
+              ).player,
+          ),
+    );
+    expect(kept.find((p) => p?.uid === "a")?.band).toEqual(owls);
+    expect(kept.find((p) => p?.uid === "b")?.band).toBeUndefined();
+
+    const lookOf = async (c: typeof a) =>
+      ((await c.next("look")) as { player: Banded }).player;
+    const renew = async (c: typeof a, uid: string, g?: unknown) =>
+      c.ws.send(
+        JSON.stringify({
+          t: "ticket",
+          ticket: await ticket(uid, uid, undefined, undefined, undefined, g),
+        }),
+      );
+    // The same band again: nothing to tell.
+    await renew(a, "a", owls);
+    await sleep(150);
+    expect(a.messages.some((m) => m.t === "look")).toBe(false);
+    expect(b.messages.some((m) => m.t === "look")).toBe(false);
+    // A renamed tag reaches everyone, the herzie itself too.
+    const renamed = { id: "band-owls", tag: "OW2" };
+    await renew(a, "a", renamed);
+    expect(await lookOf(b)).toMatchObject({ id: a.id, band: renamed });
+    expect(await lookOf(a)).toMatchObject({ id: a.id, band: renamed });
+    // Joining one.
+    await renew(b, "b", owls);
+    expect(await lookOf(a)).toMatchObject({ id: b.id, band: owls });
+    expect(await lookOf(b)).toMatchObject({ id: b.id, band: owls });
+    // Leaving it takes the tag off.
+    await renew(a, "a");
+    const left = await lookOf(b);
+    expect(left.id).toBe(a.id);
+    expect(left.band).toBeUndefined();
+    expect((await lookOf(a)).band).toBeUndefined();
+
+    // What isn't a band is dropped: still in none, so nothing to tell.
+    for (const g of [
+      { id: "g", tag: "owl" },
+      { id: "g", tag: "TOOLONG" },
+      { id: "", tag: "OWL" },
+      { id: "x".repeat(65), tag: "OWL" },
+      { id: 7, tag: "OWL" },
+      "OWL",
+    ])
+      await renew(a, "a", g);
+    await sleep(200);
+    expect(b.messages.some((m) => m.t === "look")).toBe(false);
+    expect(a.messages.some((m) => m.t === "look")).toBe(false);
   });
 
   it("corrects an impossible move", async () => {

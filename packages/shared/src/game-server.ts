@@ -18,6 +18,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { type BandSync, bandSyncFromRow } from "./band.js";
 import {
   CRYSTAL_GROUND_CAP,
   type CrystalPayoutItem,
@@ -535,6 +536,9 @@ interface SyncContext {
   item_units?: unknown[];
   /** The loadouts (00152). Absent on an older database. */
   loadouts?: LoadoutState;
+  /** The herzie's band, its invites and who may invite it (band_sync,
+   * 00196). Absent on an older database. */
+  band?: unknown;
   /** Titles earned and not handed to the app yet (00152). Absent on an
    * older database. */
   new_titles?: string[];
@@ -613,6 +617,8 @@ export async function processSync(
   newTitles: TitleId[];
   /** The loadouts (00152); absent from an older database. */
   loadouts?: LoadoutState;
+  /** The band part of the sync (band.ts); absent from an older database. */
+  band?: BandSync;
 }> {
   const source = options.source ?? "cli";
   // 1. Fetch everything this sync reads, in one round trip.
@@ -1421,6 +1427,14 @@ export async function processSync(
         }
       : undefined;
 
+  // 9b. The band. Word that it's gone (kicked, disbanded, a charter that
+  // ran out) is handed over once: it's taken in the sync that carries it.
+  // A failure never fails the sync: the word is still waiting next time.
+  const band = bandSyncFromRow(ctx.band);
+  if (band?.gone) {
+    await admin.rpc("band_take_gone", { p_user: userId });
+  }
+
   let units: ItemUnit[] | undefined;
   if (unitsStale || !ctxUnits) {
     const { data: fresh, error: unitsError } = await admin.rpc(
@@ -1492,6 +1506,7 @@ export async function processSync(
     crystal: crystalStateFromRow(crystalRow, crystalOn),
     newTitles,
     loadouts: ctx.loadouts ?? undefined,
+    band,
   };
 }
 

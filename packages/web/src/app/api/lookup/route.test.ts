@@ -27,6 +27,7 @@ type Profile = {
   nowPlaying: { title: string } | null;
   isListening?: boolean;
   listeningHidden?: boolean;
+  band?: { name: string; tag: string; xp: number; role: string };
 };
 
 function getRequest(codes: string): Request {
@@ -69,6 +70,21 @@ function adminWithTwoHerzies({
         data: [
           { user_id: "user-friend", global_rank: 2, global_total: 26 },
           { user_id: "user-stranger", global_rank: 7, global_total: 26 },
+        ],
+      },
+      // The stranger is in a founded band; the friend is in none.
+      bands_of: {
+        data: [
+          {
+            user_id: "user-stranger",
+            band_id: "band-1",
+            band: {
+              name: "Night Owls",
+              tag: "OWL",
+              xp: 12000,
+              role: "rookie",
+            },
+          },
         ],
       },
     },
@@ -316,9 +332,34 @@ describe("GET /api/lookup", () => {
 
     await GET(getRequest("HERZ-FRIEND,HERZ-STRANGER"));
 
-    // Two herzies, three RPCs — not 4xN. No Good Eye Sniper equipped, so
+    // Two herzies, four RPCs (the three for listening and rank, and their
+    // bands) — not 4xN. No Good Eye Sniper equipped, so
     // count_song_hunt_wins is not called at all.
-    expect(admin.rpc).toHaveBeenCalledTimes(3);
+    expect(admin.rpc).toHaveBeenCalledTimes(4);
+  });
+
+  it("shows a herzie's band to a stranger, and none for a herzie without one", async () => {
+    // The band is game data, not listening data: the caller isn't friends
+    // with HERZ-STRANGER and still sees it.
+    mockAuth.mockResolvedValue({ accountId: "account-1", userId: "user-me" });
+    const admin = adminWithTwoHerzies();
+    mockAdmin.mockReturnValue(admin as never);
+
+    const res = await GET(getRequest("HERZ-FRIEND,HERZ-STRANGER"));
+    const { herzies } = (await responseJson(res)) as { herzies: Profile[] };
+
+    expect(herzies.find((h) => h.friendCode === "HERZ-STRANGER")?.band).toEqual(
+      { name: "Night Owls", tag: "OWL", xp: 12000, role: "rookie" },
+    );
+    expect(
+      herzies.find((h) => h.friendCode === "HERZ-FRIEND")?.band,
+    ).toBeUndefined();
+
+    const calls = admin.rpc.mock.calls.filter(([name]) => name === "bands_of");
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1]).toEqual({
+      p_users: ["user-friend", "user-stranger"],
+    });
   });
 
   it.each([

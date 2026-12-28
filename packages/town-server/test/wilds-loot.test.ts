@@ -1,4 +1,8 @@
-import type { LootDrop, ServerMessage } from "@herzies/shared/town-net";
+import type {
+  LootDrop,
+  ServerMessage,
+  TownBand,
+} from "@herzies/shared/town-net";
 import {
   huntRate,
   WILDS_CACHE_HOLD_MS,
@@ -33,6 +37,9 @@ const T = START + 10_000;
 const FELL = { x: 30, z: 0 };
 /** When a crystal listened full from T turns up its cache. */
 const AT = T + WILDS_HUNT_FILL_MS;
+/** Two bands: band-mates hold a cache together. */
+const OWLS: TownBand = { id: "band-owls", tag: "OWL" };
+const LARKS: TownBand = { id: "band-larks", tag: "LRK" };
 
 type Msg<K extends ServerMessage["t"]> = Extract<ServerMessage, { t: K }>;
 
@@ -93,8 +100,16 @@ function wildsLoot(saved: { h?: HuntSaved } = {}) {
     id: number,
     at: { x: number; z: number },
     down = false,
+    band?: TownBand,
   ) => {
-    peers.set(uid, { id, name: `Herzie ${uid}`, x: at.x, z: at.z, down });
+    peers.set(uid, {
+      id,
+      name: `Herzie ${uid}`,
+      x: at.x,
+      z: at.z,
+      down,
+      ...(band ? { band } : {}),
+    });
     loot.claimFor(uid, CLAIM);
   };
   /** a (1) took b (2) down where it fell; the database dropped a Lute +3. */
@@ -623,6 +638,119 @@ describe("the Wilds' loot: caches", () => {
     // a goes on from where it was.
     expect(await w.ticks(AT + 30_100, AT + 60_000)).toBe(
       AT + 30_100 + WILDS_CACHE_HOLD_MS - 4_100,
+    );
+    expect(w.db.cache.mock.calls[0][0].uid).toBe("a");
+  });
+
+  it("lets band-mates hold it together: each counts, and the first to hold it out opens it", async () => {
+    const w = wildsLoot();
+    w.huntOut();
+    w.put("a", 1, near, false, OWLS);
+    w.loot.step(AT);
+    await w.ticks(AT, AT + 4_000);
+    // Its band-mate steps in: not contested, and a's count runs on.
+    w.put("b", 2, across, false, OWLS);
+    w.loot.step(AT + 4_100);
+    expect(said(w.out, "wildsHold").at(-1)).toEqual({
+      t: "wildsHold",
+      id,
+      holders: [
+        { id: 1, ms: 4_100 },
+        { id: 2, ms: 0 },
+      ],
+      contested: false,
+      at: AT + 4_100,
+    });
+    // So does b's, from when it stepped in.
+    await w.ticks(AT + 4_100, AT + 6_000);
+    expect(w.loot.snapshot(AT + 6_000).hold?.holders).toEqual([
+      { id: 1, ms: 6_000 },
+      { id: 2, ms: 1_900 },
+    ]);
+    // a holds it out first: it opens once, and the loot is a's alone.
+    w.db.cache.mockResolvedValueOnce({ opened: true, drops });
+    expect(await w.ticks(AT + 6_000, AT + 30_000)).toBe(
+      AT + WILDS_CACHE_HOLD_MS,
+    );
+    expect(w.db.cache).toHaveBeenCalledTimes(1);
+    expect(w.db.cache.mock.calls[0][0].uid).toBe("a");
+    expect(said(w.out, "wildsCache").at(-1)).toEqual({
+      t: "wildsCache",
+      cache: null,
+      by: 1,
+      byName: "Herzie a",
+    });
+    expect(said(w.out, "loot", "a")).toEqual([{ t: "loot", drops, at }]);
+    expect(said(w.out, "loot", "b")).toEqual([]);
+
+    // Two who hold it out on the same step: asked once, for the first in.
+    const tie = wildsLoot();
+    tie.huntOut();
+    tie.put("b", 2, across, false, OWLS);
+    tie.put("a", 1, near, false, OWLS);
+    tie.loot.step(AT);
+    tie.db.cache.mockResolvedValueOnce({ opened: true, drops });
+    expect(await tie.ticks(AT, AT + 30_000)).toBe(AT + WILDS_CACHE_HOLD_MS);
+    expect(tie.db.cache).toHaveBeenCalledTimes(1);
+    expect(tie.db.cache.mock.calls[0][0].uid).toBe("b");
+  });
+
+  it("is contested between a band's herzie and anyone but its band-mate", async () => {
+    const others: [TownBand | undefined, boolean][] = [
+      [OWLS, false],
+      [LARKS, true],
+      // In no band: nobody's ally, another bandless herzie's neither.
+      [undefined, true],
+    ];
+    for (const [band, contested] of others) {
+      const w = wildsLoot();
+      w.huntOut();
+      w.put("a", 1, near, false, OWLS);
+      w.put("s", 2, across, false, band);
+      w.loot.step(AT);
+      expect(said(w.out, "wildsHold").at(-1)).toMatchObject({
+        holders: [
+          { id: 1, ms: 0 },
+          { id: 2, ms: 0 },
+        ],
+        contested,
+      });
+      // Contested, it opens for nobody however long they stand there.
+      expect(await w.ticks(AT, AT + 30_000)).toBe(
+        contested ? null : AT + WILDS_CACHE_HOLD_MS,
+      );
+    }
+  });
+
+  it("is contested by one stranger among band-mates, till it's gone", async () => {
+    const w = wildsLoot();
+    w.huntOut();
+    w.put("a", 1, near, false, OWLS);
+    w.loot.step(AT);
+    await w.ticks(AT, AT + 3_000);
+    w.put("b", 2, across, false, OWLS);
+    await w.ticks(AT + 3_000, AT + 5_000);
+    // A herzie of another band steps in between the two.
+    w.put("c", 3, at, false, LARKS);
+    w.loot.step(AT + 5_100);
+    const held = [
+      { id: 1, ms: 5_000 },
+      { id: 2, ms: 1_900 },
+      { id: 3, ms: 0 },
+    ];
+    expect(said(w.out, "wildsHold").at(-1)).toEqual({
+      t: "wildsHold",
+      id,
+      holders: held,
+      contested: true,
+      at: AT + 5_100,
+    });
+    expect(await w.ticks(AT + 5_100, AT + 20_000)).toBeNull();
+    expect(w.loot.snapshot(AT + 20_000).hold?.holders).toEqual(held);
+    // It steps out: the two go on together from where they were.
+    w.put("c", 3, out, false, LARKS);
+    expect(await w.ticks(AT + 20_000, AT + 40_000)).toBe(
+      AT + 20_100 + WILDS_CACHE_HOLD_MS - 5_100,
     );
     expect(w.db.cache.mock.calls[0][0].uid).toBe("a");
   });

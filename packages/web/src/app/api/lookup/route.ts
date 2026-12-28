@@ -2,10 +2,12 @@ import {
   getHerzieStats,
   isModifierEquipped,
   normalizeEquipped,
+  type ProfileBand,
   withStatPoints,
 } from "@herzies/shared";
 import { NextResponse } from "next/server";
 import { authenticateRequest, isAuthError } from "@/lib/auth";
+import { loadBandsOf } from "@/lib/band";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /**
@@ -17,7 +19,7 @@ import { createAdminClient } from "@/lib/supabase-admin";
  * herzie shares what they listen to (`share_listening`). Friends of a herzie
  * that doesn't still learn whether it's listening right now (`isListening`),
  * just not to what. Everyone else only gets the public game stats (name,
- * level, stage, appearance, rank, …).
+ * level, stage, appearance, rank, band, …).
  *
  * GET /api/lookup?code=HERZ-XXXX          — single lookup
  * GET /api/lookup?codes=HERZ-XXXX,HERZ-YYYY — batch lookup
@@ -94,6 +96,7 @@ export async function GET(request: Request) {
         rank?.globalRank,
         rank?.globalTotal,
         songHuntWins,
+        details.bands.get(data.user_id),
       ),
     });
   }
@@ -152,6 +155,7 @@ export async function GET(request: Request) {
       rank?.globalRank,
       rank?.globalTotal,
       songHuntWinsByUser.get(row.user_id),
+      details.bands.get(row.user_id),
     );
   });
 
@@ -223,6 +227,7 @@ function formatProfile(
   globalRank?: number,
   globalTotal?: number,
   songHuntWins?: number,
+  band?: ProfileBand,
 ) {
   const canSeeListening = listeningAccess === "full";
   const nowPlaying = formatNowPlaying(row.now_playing, row.last_synced_at);
@@ -262,6 +267,9 @@ function formatProfile(
     songHuntWins,
     // Worn for all to see, like the name it sits under.
     title: row.title ?? null,
+    // Its founded band, if it's in one: game data like the rest, so for
+    // everyone, friend or not.
+    band,
   };
 }
 
@@ -299,7 +307,8 @@ type Rank = { globalRank?: number; globalTotal?: number };
  * 1000 rows at a time to tally artists in JS. These three RPCs aggregate in
  * Postgres and take the whole batch at once (see 00056_lookup_batch_rpcs.sql),
  * so the cost is three round trips regardless of how many friends are looked
- * up, and no listening history crosses the wire.
+ * up, and no listening history crosses the wire. Their bands (bands_of,
+ * 00196) are a fourth, likewise one for the whole batch.
  *
  * `listeningUserIds` must contain only users whose listening data the caller
  * is allowed to see — the RPCs are service-role and do not re-check.
@@ -311,7 +320,7 @@ async function fetchBatchDetails(
 ) {
   const wantsListening = listeningUserIds.length > 0;
 
-  const [topArtistRows, lastPlayedRows, rankRows] = await Promise.all([
+  const [topArtistRows, lastPlayedRows, rankRows, bands] = await Promise.all([
     wantsListening
       ? admin.rpc("top_artists_for_users", {
           p_user_ids: listeningUserIds,
@@ -322,6 +331,7 @@ async function fetchBatchDetails(
       ? admin.rpc("last_played_for_users", { p_user_ids: listeningUserIds })
       : Promise.resolve({ data: [] }),
     admin.rpc("herzie_ranks", { p_user_ids: allUserIds }),
+    loadBandsOf(admin, allUserIds),
   ]);
 
   const topArtists = new Map<string, TopArtist[]>();
@@ -364,5 +374,5 @@ async function fetchBatchDetails(
     });
   }
 
-  return { topArtists, lastPlayed, ranks };
+  return { topArtists, lastPlayed, ranks, bands };
 }

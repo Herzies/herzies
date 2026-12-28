@@ -40,13 +40,41 @@ export const TOWN_ROOM_CAPACITY = 40;
 /** Shards a map may be split into. */
 export const TOWN_MAX_SHARDS = 16;
 
+/** Land past an island's round edge: the rim swells out round the bearing
+ * `at` (degrees clockwise from north, which is -z), `width` degrees across
+ * in all, to `out` units past the round edge at its middle. */
+export type Headland = {
+  readonly at: number;
+  readonly width: number;
+  readonly out: number;
+};
+
+/** How far past its round edge an island reaches toward (x, z), for its
+ * headlands: each a smooth hump, level where it leaves the round edge and
+ * at its top. Where two overlap, the further out. */
+export function headlandOut(
+  headlands: readonly Headland[] | undefined,
+  x: number,
+  z: number,
+): number {
+  if (!headlands?.length) return 0;
+  const bearing = (Math.atan2(x, -z) * 180) / Math.PI;
+  let out = 0;
+  for (const h of headlands) {
+    const off = Math.abs(((((bearing - h.at) % 360) + 540) % 360) - 180);
+    const t = 1 - off / (h.width / 2);
+    if (t > 0) out = Math.max(out, h.out * t * t * (3 - 2 * t));
+  }
+  return out;
+}
+
 /** The maps a client may ask for, with what the server needs to check
- * movement: the walkable radius and where a respawn puts you, and on the
+ * movement: the walkable radius (and any headlands past it: the walkable
+ * edge follows the island's) and where a respawn puts you, and on the
  * islands with a Sky Dock its ship's gangplank — walked up from the pier's
- * end past the island's edge into the gangway (`from` foot, `to` top, its
- * walkable `half` width either side), which is the island's room's until
- * you're through. Must match the desktop's map files (checked by a desktop
- * test). */
+ * end past the island's edge into the gangway, which is the island's
+ * room's until you're through. Must match the desktop's map files (checked
+ * by a desktop test). */
 export const TOWN_MAPS = {
   home: {
     radius: 40,
@@ -75,14 +103,90 @@ export function isTownMapId(id: string): id is TownMapId {
   return Object.hasOwn(TOWN_MAPS, id);
 }
 
+/** A sky ship's gangplank: straight over open sky from its foot (`from`) to
+ * its top (`to`), its walkable `half` width either side. */
 type Gangplank = {
   readonly from: readonly [number, number];
   readonly to: readonly [number, number];
   readonly half: number;
 };
 
+/** Where (x, z) is by a gangplank: how far along it from its foot, and
+ * across from its middle; with its length and which way it runs. */
+function byPlank(g: Gangplank, x: number, z: number) {
+  const [x0, z0] = g.from;
+  const len = Math.hypot(g.to[0] - x0, g.to[1] - z0);
+  const [ux, uz] = [(g.to[0] - x0) / len, (g.to[1] - z0) / len];
+  return {
+    len,
+    ux,
+    uz,
+    along: (x - x0) * ux + (z - z0) * uz,
+    across: (x - x0) * uz - (z - z0) * ux,
+  };
+}
+
+/** The spot on a gangplank nearest (x, z), a little in from its edges. */
+function nearestOnPlank(g: Gangplank, x: number, z: number) {
+  const { len, ux, uz, along, across } = byPlank(g, x, z);
+  const side = g.half - EDGE_INSET;
+  const a = Math.min(len - EDGE_INSET, Math.max(EDGE_INSET, along));
+  const c = Math.min(side, Math.max(-side, across));
+  return {
+    x: g.from[0] + ux * a + uz * c,
+    z: g.from[1] + uz * a - ux * c,
+  };
+}
+
+/** What there is to walk on in a room: the round island out to `radius`
+ * from its middle, any headlands past that, and its Sky Dock's gangplank. */
+export type TownLand = {
+  readonly radius: number;
+  readonly headlands?: readonly Headland[];
+  readonly gangplank?: Gangplank;
+};
+
+/** Whether (x, z) is on `land`, give or take `slack`. */
+export function onTownLand(
+  land: TownLand,
+  x: number,
+  z: number,
+  slack = 0,
+): boolean {
+  const out = land.radius + headlandOut(land.headlands, x, z);
+  if (Math.hypot(x, z) <= out + slack) return true;
+  if (!land.gangplank) return false;
+  const { len, along, across } = byPlank(land.gangplank, x, z);
+  return (
+    along >= -slack &&
+    along <= len + slack &&
+    Math.abs(across) <= land.gangplank.half + slack
+  );
+}
+
+/** How far in from the land's edge {@link nearestOnTownLand} keeps: more
+ * than rounding on the wire could put back out over it. */
+const EDGE_INSET = 0.1;
+
+/** The spot on `land` nearest (x, z), near enough: the very same, if it's
+ * on it. */
+export function nearestOnTownLand(
+  land: TownLand,
+  x: number,
+  z: number,
+): { x: number; z: number } {
+  if (onTownLand(land, x, z, -EDGE_INSET)) return { x, z };
+  const out = land.radius + headlandOut(land.headlands, x, z) - EDGE_INSET;
+  const k = Math.min(1, out / Math.hypot(x, z));
+  const ashore = { x: x * k, z: z * k };
+  if (!land.gangplank) return ashore;
+  const aboard = nearestOnPlank(land.gangplank, x, z);
+  const away = (p: { x: number; z: number }) => Math.hypot(p.x - x, p.z - z);
+  return away(aboard) < away(ashore) ? aboard : ashore;
+}
+
 /** Whether (x, z) is somewhere a herzie may stand on `map`, give or take
- * `slack`: inside its walkable radius, or on its Sky Dock's gangplank (a
+ * `slack`: inside its walkable edge, or on its Sky Dock's gangplank (a
  * ship's there only some of the time; the server doesn't keep the
  * timetable, and a stub of plank in the air is nowhere worth cheating to). */
 export function inTownBounds(
@@ -91,21 +195,7 @@ export function inTownBounds(
   z: number,
   slack = 0,
 ): boolean {
-  const def: { radius: number; gangplank?: Gangplank } = TOWN_MAPS[map];
-  if (Math.hypot(x, z) <= def.radius + slack) return true;
-  const g = def.gangplank;
-  if (!g) return false;
-  const [x0, z0] = g.from;
-  const dx = g.to[0] - x0;
-  const dz = g.to[1] - z0;
-  const len = Math.hypot(dx, dz);
-  const along = ((x - x0) * dx + (z - z0) * dz) / len;
-  const across = ((x - x0) * dz - (z - z0) * dx) / len;
-  return (
-    along >= -slack &&
-    along <= len + slack &&
-    Math.abs(across) <= g.half + slack
-  );
+  return onTownLand(TOWN_MAPS[map], x, z, slack);
 }
 /** Maps where sitting on a bench earns extra health: the peaceful ones
  * with benches. The app counts it as you sit; the Town server credits it. */
@@ -244,7 +334,15 @@ export type TownTicketPayload = {
   gm?: true;
   /** The title it wears (titles.ts), shown over its name. Absent: none. */
   ti?: string;
+  /** The founded band it's in (band.ts): its id, which says who its
+   * band-mates are, and its tag, shown over its name. Absent: none (a
+   * charter isn't a band yet). */
+  g?: TownBand;
 };
+
+/** A herzie's band as the Town knows it: two herzies are band-mates when
+ * both carry one and the ids are equal. */
+export type TownBand = { id: string; tag: string };
 
 /** The boss room's half of a ticket. */
 export type BossClaim = {
@@ -640,6 +738,8 @@ export type TownPlayer = {
   /** The beat of the music it's listening to, when its app hears one;
    * "none", music with no beat (its herzie sways). */
   beat?: TownBeat | "none";
+  /** The band it's in: its tag goes over its name. Absent: none. */
+  band?: TownBand;
 };
 
 /** The beat of a player's music, which its herzie dances on. */
@@ -1019,13 +1119,16 @@ export type ServerMessage =
   /** Accepted: your entity id and everyone else here. A full snapshot
    * follows. `now`: the server's clock as it sent this, so times it
    * schedules (a shield, a cache opening) read right before any snapshot
-   * (none come while you're alone); older servers left it out. `duels`:
-   * those running in the room (to draw their rings). */
+   * (none come while you're alone); older servers left it out. `land`: what
+   * the room lets you walk on, which may be less than the app has; older
+   * servers left that out too, and know only the round island and its
+   * gangplank. `duels`: those running in the room (to draw their rings). */
   | {
       t: "welcome";
       you: number;
       players: TownPlayer[];
       now?: number;
+      land?: TownLand;
       fight?: FightState;
       duels?: DuelState[];
     }

@@ -1,4 +1,5 @@
 export * from "./ascii3d.js";
+export * from "./band.js";
 export * from "./boboku.js";
 export * from "./boss-fight.js";
 export * from "./boss-lines.js";
@@ -35,6 +36,7 @@ export * from "./medea.js";
 export * from "./nakata.js";
 export * from "./name.js";
 export * from "./npc-looks.js";
+export * from "./pepper.js";
 export * from "./pip.js";
 export * from "./quests.js";
 export * from "./Sky.js";
