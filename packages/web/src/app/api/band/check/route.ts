@@ -12,7 +12,7 @@ import { createAdminClient } from "@/lib/supabase-admin";
 /**
  * Whether a name and a tag would do, as Pepper's form asks while they're
  * typed: what's wrong with each, or null. Their shape and the word filter
- * first, then whether another band has them (band_check, 00196: the
+ * first, then whether another band has them (band_check, 00197: the
  * caller's own band's count as free, so a rename may keep either).
  */
 export async function POST(request: Request) {

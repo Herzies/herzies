@@ -7,7 +7,7 @@ import { bandDepositSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** Puts a copy, or a stack of a stackable item, into the band's warehouse
- * (band_deposit, 00196). The copy leaves the bag: what's put in is the
+ * (band_deposit, 00197). The copy leaves the bag: what's put in is the
  * band's. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

@@ -9,7 +9,7 @@ import type { createAdminClient } from "@/lib/supabase-admin";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-/** Every reason a band RPC (00196) or a band route refuses, as the routes
+/** Every reason a band RPC (00197) or a band route refuses, as the routes
  * answer it. `error` is what the app shows, as it is. The numbers come from
  * BAND, so the copy can't drift from the rule. */
 const REASONS: Record<string, { status: number; error: string }> = {
@@ -173,7 +173,7 @@ export async function bandRpc<T extends object = Record<never, never>>(
   return result as { ok: true } & T;
 }
 
-/** A herzie's band as a route's answer carries it (band_sync, 00196), or
+/** A herzie's band as a route's answer carries it (band_sync, 00197), or
  * undefined when it couldn't be read: a client keeps what it has. Without
  * `gone`: that word is the sync's alone to hand over, once, and an answer
  * that carried it too would tell the app twice. */
@@ -237,7 +237,7 @@ export function likeLiteral(text: string): string {
   return text.replace(/[\\%_]/g, "\\$&");
 }
 
-/** The founded bands of these herzies, by user id (bands_of, 00196): one
+/** The founded bands of these herzies, by user id (bands_of, 00197): one
  * call for a whole list. A herzie in none, or holding a charter, is absent. */
 export async function loadBandsOf(
   admin: Admin,

@@ -5,7 +5,7 @@ import { bandMemberSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** The Kingpin hands the crown to a member and becomes an Executive
- * (band_transfer, 00196). Nobody has to accept it. */
+ * (band_transfer, 00197). Nobody has to accept it. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);
   if (isAuthError(auth)) return auth;

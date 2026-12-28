@@ -541,7 +541,7 @@ interface SyncContext {
   /** The loadouts (00152). Absent on an older database. */
   loadouts?: LoadoutState;
   /** The herzie's band, its invites and who may invite it (band_sync,
-   * 00196). Absent on an older database. */
+   * 00197). Absent on an older database. */
   band?: unknown;
   /** Titles earned and not handed to the app yet (00152). Absent on an
    * older database. */

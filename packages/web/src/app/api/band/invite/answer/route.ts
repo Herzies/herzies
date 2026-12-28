@@ -4,7 +4,7 @@ import { bandOk, bandRpc } from "@/lib/band";
 import { bandInviteAnswerSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
-/** Answers an invite (band_invite_answer, 00196): joins the band or signs
+/** Answers an invite (band_invite_answer, 00197): joins the band or signs
  * the charter, or declines. `joined` says which. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

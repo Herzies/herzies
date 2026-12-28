@@ -1,5 +1,5 @@
 /**
- * Integration tests for bands (00196): the charter and its signatures,
+ * Integration tests for bands (00197): the charter and its signatures,
  * founding, invites, leaving, ranks and the crown, renaming, disbanding, a
  * game master's rulings, and where a band shows on a profile and a board.
  * The warehouse and donations have their own files.

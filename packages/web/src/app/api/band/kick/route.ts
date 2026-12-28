@@ -5,7 +5,7 @@ import { bandMemberSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** The Kingpin puts a member out of the band, or a signer off the charter
- * (band_kick, 00196). */
+ * (band_kick, 00197). */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);
   if (isAuthError(auth)) return auth;

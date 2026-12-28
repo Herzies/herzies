@@ -308,7 +308,7 @@ type Rank = { globalRank?: number; globalTotal?: number };
  * Postgres and take the whole batch at once (see 00056_lookup_batch_rpcs.sql),
  * so the cost is three round trips regardless of how many friends are looked
  * up, and no listening history crosses the wire. Their bands (bands_of,
- * 00196) are a fourth, likewise one for the whole batch.
+ * 00197) are a fourth, likewise one for the whole batch.
  *
  * `listeningUserIds` must contain only users whose listening data the caller
  * is allowed to see — the RPCs are service-role and do not re-check.

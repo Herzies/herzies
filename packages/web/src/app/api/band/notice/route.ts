@@ -5,7 +5,7 @@ import { bandInvalid, bandOk, bandRpc } from "@/lib/band";
 import { bandNoticeSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
-/** Sets the band notice (band_set_notice, 00196); an empty one clears it.
+/** Sets the band notice (band_set_notice, 00197); an empty one clears it.
  * What it may say is checked here, as a name is. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

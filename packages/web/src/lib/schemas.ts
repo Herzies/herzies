@@ -374,7 +374,7 @@ export const marketBuySchema = z.object({
   quantity: z.number().int().min(1).max(999).optional(),
 });
 
-// --- Bands (00196) ---
+// --- Bands (00197) ---
 
 /** A band's name and tag: a charter, a rename, or a check of either. Only
  * that they're text: the routes answer what's wrong with them in the shared

@@ -7,7 +7,7 @@ import { bandWithdrawSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** Takes a tile, or part of a stack, out of the band's warehouse into the
- * caller's bag (band_withdraw, 00196): the very copy that went in, with
+ * caller's bag (band_withdraw, 00197): the very copy that went in, with
  * its upgrade level. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

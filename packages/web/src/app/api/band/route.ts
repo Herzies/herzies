@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { authenticateRequest, isAuthError } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase-admin";
 
-/** The caller's band as the band window shows it (band_view, 00196): the
+/** The caller's band as the band window shows it (band_view, 00197): the
  * roster, the open invites, the notice. `view` is null with no band. */
 export async function GET(request: Request) {
   const auth = await authenticateRequest(request);

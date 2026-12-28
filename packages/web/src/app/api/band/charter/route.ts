@@ -11,7 +11,7 @@ import { bandNameTagSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /**
- * Takes a charter from Pepper (band_charter, 00196): the name and tag are
+ * Takes a charter from Pepper (band_charter, 00197): the name and tag are
  * reserved while two others sign it. What a name or a tag may say is checked
  * here; the database only holds their shape.
  */

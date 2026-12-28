@@ -5,7 +5,7 @@ import { bandDonateSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** Gives coins to the Town Hall for the caller's band (band_donate,
- * 00196): a coin is one band XP, and gone. `leveled` says this gift took
+ * 00197): a coin is one band XP, and gone. `leveled` says this gift took
  * the band up a level. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

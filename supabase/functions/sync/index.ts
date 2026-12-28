@@ -118,7 +118,7 @@ Deno.serve(async (request) => {
       newTitles: result.newTitles,
       // The loadouts, for the Deck's 1 | 2 tabs (00152).
       loadouts: result.loadouts,
-      // The herzie's band, its invites and who may invite it (00196).
+      // The herzie's band, its invites and who may invite it (00197).
       band: result.band,
     });
   } catch (err) {

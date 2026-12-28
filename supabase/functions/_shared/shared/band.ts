@@ -9,7 +9,7 @@
 // band-mates are allies (town-server `wilds.ts`).
 //
 // The rules live twice: here, and in the database (band_rule and
-// band_level, 00196_bands.sql). band.test.ts checks the two agree.
+// band_level, 00197_bands.sql). band.test.ts checks the two agree.
 //
 // Kept free of React and the DOM: bundled into the Worker and vendored into
 // the Deno edge functions.
@@ -258,7 +258,7 @@ export function bandLevelProgress(xp: number): {
 // ---------------------------------------------------------------------------
 // What the server tells
 
-/** A herzie's band, as every sync carries it (band_sync, 00196). */
+/** A herzie's band, as every sync carries it (band_sync, 00197). */
 export interface BandMembership {
   id: string;
   name: string;
@@ -320,7 +320,7 @@ export interface BandSync {
   gone?: { name: string; why: BandGoneReason };
 }
 
-/** What band_sync (00196) answered, as a BandSync: the database says "no
+/** What band_sync (00197) answered, as a BandSync: the database says "no
  * word" with a null `gone`, the type by leaving it out. Undefined when it
  * isn't one at all (a database from before bands). */
 export function bandSyncFromRow(raw: unknown): BandSync | undefined {

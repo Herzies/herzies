@@ -4,7 +4,7 @@ import { authenticateRequest, isAuthError } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** The band's warehouse as its window shows it to the caller
- * (band_warehouse_json, 00196). Null with no band, and while the band is
+ * (band_warehouse_json, 00197). Null with no band, and while the band is
  * still a charter: it has none yet. */
 export async function GET(request: Request) {
   const auth = await authenticateRequest(request);

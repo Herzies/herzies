@@ -11,7 +11,7 @@ import { bandNameTagSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** The Kingpin renames the band, its tag, or both, for a fee
- * (band_rename, 00196). The body carries both; the one that stays is sent
+ * (band_rename, 00197). The body carries both; the one that stays is sent
  * as it is. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

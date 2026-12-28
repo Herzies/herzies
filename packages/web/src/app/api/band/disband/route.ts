@@ -5,7 +5,7 @@ import { bandOk, bandRefusal, bandRpc, loadBandSync } from "@/lib/band";
 import { bandDisbandSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
-/** The Kingpin disbands the band (band_disband, 00196), having typed its
+/** The Kingpin disbands the band (band_disband, 00197), having typed its
  * name: the one thing here that can't be taken back. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

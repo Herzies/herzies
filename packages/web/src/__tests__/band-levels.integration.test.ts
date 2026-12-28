@@ -1,6 +1,6 @@
 /**
  * Integration tests for band donations, levels and the Bands board
- * (00196): a coin given to the Town Hall is one band XP, each herzie gives
+ * (00197): a coin given to the Town Hall is one band XP, each herzie gives
  * up to a cap a day, and founded bands are ranked by what they've been
  * given.
  *

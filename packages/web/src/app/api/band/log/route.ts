@@ -4,7 +4,7 @@ import { authenticateRequest, isAuthError } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /**
- * What happened in the caller's band, newest first (band_log_json, 00196).
+ * What happened in the caller's band, newest first (band_log_json, 00197).
  * Empty with no band.
  *
  * GET /api/band/log

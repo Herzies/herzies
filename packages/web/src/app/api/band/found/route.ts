@@ -3,7 +3,7 @@ import { authenticateRequest, isAuthError } from "@/lib/auth";
 import { bandOk, bandRpc } from "@/lib/band";
 import { createAdminClient } from "@/lib/supabase-admin";
 
-/** Founds the band the caller holds the charter of (band_found, 00196):
+/** Founds the band the caller holds the charter of (band_found, 00197):
  * the signatures are in, and the fee is paid here. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

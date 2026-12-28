@@ -9,7 +9,7 @@ import {
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** The Kingpin opens the warehouse to Rookies, or closes it to them
- * (band_set_open, 00196). */
+ * (band_set_open, 00197). */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);
   if (isAuthError(auth)) return auth;

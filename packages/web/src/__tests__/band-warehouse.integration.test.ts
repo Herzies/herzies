@@ -1,5 +1,5 @@
 /**
- * Integration tests for the band warehouse (00196): copies go in out of a
+ * Integration tests for the band warehouse (00197): copies go in out of a
  * member's bag and come out as the very same copies, a stack is one tile,
  * and who may take from it.
  *

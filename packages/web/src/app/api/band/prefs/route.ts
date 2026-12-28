@@ -5,7 +5,7 @@ import { bandPrefsSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** Who may invite the caller to a band: everyone, friends only, or nobody
- * (band_set_invites, 00196). The server holds it, since invites arrive
+ * (band_set_invites, 00197). The server holds it, since invites arrive
  * while the herzie is away. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

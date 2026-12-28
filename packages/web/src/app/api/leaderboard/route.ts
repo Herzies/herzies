@@ -25,7 +25,7 @@ const LEADERBOARD_LIMIT = 100;
  * Each board also comes as "<board>_friends" (xp_friends, tower_friends, ...):
  * ranked among the caller and their friends only.
  *
- * GET /api/leaderboard?board=bands is the Bands board (band_board, 00196):
+ * GET /api/leaderboard?board=bands is the Bands board (band_board, 00197):
  * founded bands rather than herzies, the caller's own marked. It has no
  * friends version.
  */

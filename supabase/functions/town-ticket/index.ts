@@ -217,7 +217,7 @@ Deno.serve(async (request) => {
     if (open) wilds = open as TownTicketPayload["wilds"];
   }
 
-  // Its band (00196), once founded: the tag over its name in Town, and the
+  // Its band (00197), once founded: the tag over its name in Town, and the
   // id the Wilds' room tells band-mates by. A failed look-up leaves it
   // off rather than holding the ticket back.
   let g: TownTicketPayload["g"];

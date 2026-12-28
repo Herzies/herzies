@@ -3,7 +3,7 @@ import { authenticateRequest, isAuthError } from "@/lib/auth";
 import { bandOk, bandRpc } from "@/lib/band";
 import { createAdminClient } from "@/lib/supabase-admin";
 
-/** Claims the crown from a Kingpin who has been away (band_claim, 00196):
+/** Claims the crown from a Kingpin who has been away (band_claim, 00197):
  * only the next in line may. */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);

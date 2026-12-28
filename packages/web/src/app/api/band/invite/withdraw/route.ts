@@ -5,7 +5,7 @@ import { bandInviteIdSchema, isParseError, parseBody } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /** Takes back an invite the caller's band has open (band_invite_withdraw,
- * 00196). */
+ * 00197). */
 export async function POST(request: Request) {
   const auth = await authenticateRequest(request);
   if (isAuthError(auth)) return auth;

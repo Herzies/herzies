@@ -190,7 +190,7 @@ describe("what band_sync answers", () => {
 });
 
 describe("the SQL side", () => {
-  const sql = migration("00196_bands.sql");
+  const sql = migration("00197_bands.sql");
 
   it("uses the same rules as band.ts", () => {
     const rule = (name: string) =>
