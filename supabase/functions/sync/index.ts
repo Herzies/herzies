@@ -16,6 +16,7 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { processSync } from "../_shared/shared/game-server.ts";
 import { authenticateRequest, isAuthError } from "../_shared/auth.ts";
+import { recordClient } from "../_shared/client.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 
 const syncRequestSchema = z.object({
@@ -50,7 +51,7 @@ Deno.serve(async (request) => {
   // --- Authenticate the caller's access token ---
   const auth = await authenticateRequest(request);
   if (isAuthError(auth)) return auth;
-  const { userId } = auth;
+  const { accountId, userId } = auth;
 
   // --- Validate the request body ---
   let raw: unknown;
@@ -71,21 +72,26 @@ Deno.serve(async (request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    const result = await processSync(
-      admin,
-      userId,
-      nowPlaying,
-      minutesListened,
-      genres,
-      {
-        // The shared game loop is runtime-agnostic, so the env read happens
-        // here rather than inside it (the Next.js entry point does the same
-        // with process.env). Dev-only: rolls a drop on every sync instead of
-        // every 10 listened minutes. Must never be set on the deployed
-        // function — only via `supabase functions serve --env-file`.
-        dropTestMode: Deno.env.get("HERZIES_DROP_TEST_MODE") === "1",
-      },
-    );
+    // Alongside the game loop, not before it: the platform write must not add
+    // to the sync's latency.
+    const [result] = await Promise.all([
+      processSync(
+        admin,
+        userId,
+        nowPlaying,
+        minutesListened,
+        genres,
+        {
+          // The shared game loop is runtime-agnostic, so the env read happens
+          // here rather than inside it (the Next.js entry point does the same
+          // with process.env). Dev-only: rolls a drop on every sync instead of
+          // every 10 listened minutes. Must never be set on the deployed
+          // function — only via `supabase functions serve --env-file`.
+          dropTestMode: Deno.env.get("HERZIES_DROP_TEST_MODE") === "1",
+        },
+      ),
+      recordClient(admin, accountId, request),
+    ]);
 
     return jsonResponse({
       herzie: result.herzie,
