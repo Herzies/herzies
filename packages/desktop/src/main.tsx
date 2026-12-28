@@ -597,6 +597,11 @@ function App() {
     setMenuOpen(false);
     requestScreen(null);
   }, [hatching, requestScreen]);
+  // Select herzie has Home to itself, round the herzie: a visitor's panel
+  // (Plutus's board, George, ...) open over it shuts.
+  useEffect(() => {
+    if (overlay === "herzies") requestScreen(null);
+  }, [overlay, requestScreen]);
   /** Whether what comes for the herzie may show over the app: a trade or a
    * friend asking, an update, what's new, a class to choose, a title, a
    * notice. */
