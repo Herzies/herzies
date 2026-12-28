@@ -32,7 +32,7 @@ pub fn http() -> Client {
 /// `Herzies/<version> (<os> <os version>; <arch>)`, e.g.
 /// `Herzies/0.9.3 (macos 15.2.0; aarch64)`, the OS version left out when it
 /// can't be read: how the servers tell which platform and build a player
-/// runs. `/sync` reads it into `accounts.client_*` (00195_client_platform.sql);
+/// runs. `/sync` reads it into `accounts.client_*` (00196_client_platform.sql);
 /// the format is parsed by `supabase/functions/_shared/client.ts`, so change
 /// both together.
 fn user_agent() -> String {

@@ -25,7 +25,7 @@ export function parseClient(userAgent: string | null): ClientInfo | null {
     : null;
 }
 
-/** Stores the caller's platform on its account (00195_client_platform.sql).
+/** Stores the caller's platform on its account (00196_client_platform.sql).
  * Never throws: knowing the platform is not worth failing a request over. */
 export async function recordClient(
   admin: SupabaseClient,

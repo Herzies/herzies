@@ -24,7 +24,7 @@ export type AdminPlatforms = {
 
 /**
  * The control panel's platform breakdown. Counted by admin_client_platforms
- * (00195) from what /sync records off the desktop's User-Agent.
+ * (00196) from what /sync records off the desktop's User-Agent.
  */
 export async function GET(request: Request) {
   if (!(await verifyAdmin(request))) return unauthorizedAdmin();
@@ -39,7 +39,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         error: missing
-          ? "admin_client_platforms is missing: apply migration 00195_client_platform.sql."
+          ? "admin_client_platforms is missing: apply migration 00196_client_platform.sql."
           : error.message,
       },
       { status: missing ? 503 : 500 },
