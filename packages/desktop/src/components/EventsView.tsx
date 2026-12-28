@@ -6,6 +6,9 @@ import type {
   ItemUnit,
 } from "@herzies/shared";
 import {
+  BAND_WAREHOUSE_KEY,
+  BAND_WAREHOUSE_NAME,
+  type BandSync,
   BOBOKU_KEY,
   BOBOKU_NAME,
   CRYSTAL_KEY,
@@ -29,6 +32,8 @@ import {
   NAKATA_KEY,
   NAKATA_NAME,
   needsClassChoice,
+  PEPPER_KEY,
+  PEPPER_NAME,
   PIP_KEY,
   PIP_NAME,
   SKIPPER_KEY,
@@ -81,6 +86,8 @@ import { MarketPanel } from "./MarketPanel";
 import { MerchantPanel } from "./MerchantPanel";
 import { NakataPanel } from "./NakataPanel";
 import { OrphiezStage } from "./OrphiezStage";
+import { PepperPanel } from "./PepperPanel";
+import { pepperState } from "./pepper";
 import { PIP, QuestGiverPanel } from "./QuestGiverPanel";
 import { SkipperPanel } from "./SkipperPanel";
 import { TabButton } from "./TabButton";
@@ -98,6 +105,7 @@ import { VisitorHelp } from "./VisitorHelp";
 import { VisitorPanel } from "./VisitorPanel";
 import { VISITOR_THEMES } from "./VisitorRowTheme";
 import { VoidPanel } from "./VoidPanel";
+import { WarehousePanel } from "./WarehousePanel";
 
 function formatCountdown(endsAt: string): string {
   const ms = new Date(endsAt).getTime() - Date.now();
@@ -361,6 +369,7 @@ function EventsViewImpl({
   equipped,
   units = [],
   currency = 0,
+  band,
   onLog,
   onChooseClass,
   rootKey = 0,
@@ -456,6 +465,8 @@ function EventsViewImpl({
   units?: readonly ItemUnit[];
   /** Player's coins, for George's buy buttons. */
   currency?: number;
+  /** The herzie's band (AppState.band), for Pepper. */
+  band?: BandSync | null;
   onLog?: (msg: string) => void;
 }) {
   // The events as the last launch left them (restoreEvents): what the Town
@@ -747,6 +758,11 @@ function EventsViewImpl({
   // Grass, or Snow while there's snow on the ground.
   const ground = useGround();
 
+  // Pepper's "!" is her quest ready to turn in: a charter with its
+  // signatures on, waiting to be founded.
+  const pepperNotice =
+    pepperState({ level: playerProfile?.level ?? 0, band }) === "charter-ready";
+
   // Plutus's board: your listings, and what's waiting there (his "!").
   // Fetched with the Town, every few minutes while it's up, and whenever his
   // panel opens or closes.
@@ -989,6 +1005,17 @@ function EventsViewImpl({
       detail: "Wants to learn about music",
       notice: pipNotice || undefined,
     });
+    // And Pepper, outside the Town Hall, who keeps the bands.
+    cards.push({
+      type: PEPPER_KEY,
+      title: PEPPER_NAME,
+      description: null,
+      status: "live",
+      at: null,
+      openKey: PEPPER_KEY,
+      detail: "Band Manager",
+      notice: pepperNotice || undefined,
+    });
     // And Nakata, by the river, who talks to cats.
     cards.push({
       type: NAKATA_KEY,
@@ -1019,7 +1046,7 @@ function EventsViewImpl({
       openKey: MADAS_KEY,
       detail: "Gone funny over gold",
     });
-    // And the Lil Prince, on the plaza, who herzies pick their class
+    // And the Lil Prince, by his house, who herzies pick their class
     // with: his "!" is up while there's one to pick.
     cards.push({
       type: LIL_PRINCE_KEY,
@@ -1336,6 +1363,27 @@ function EventsViewImpl({
       );
     }
 
+    if (selected === BAND_WAREHOUSE_KEY) {
+      return (
+        <ScreenView
+          closable={screenClosable}
+          ownName
+          title={BAND_WAREHOUSE_NAME}
+          colour="cyan"
+          childrenClassName="flex min-h-0 flex-col"
+          backButton={back}
+        >
+          <WarehousePanel
+            band={band}
+            units={units}
+            equipped={equipped}
+            active={active && visible}
+            onLog={onLog}
+          />
+        </ScreenView>
+      );
+    }
+
     if (selected === HUNT_CRYSTAL_KEY) {
       return (
         <ScreenView
@@ -1364,6 +1412,28 @@ function EventsViewImpl({
           <QuestGiverPanel
             giver={PIP}
             board={questBoard}
+            onLog={onLog}
+            paused={!active || !visible}
+          />
+        </ScreenView>
+      );
+    }
+
+    if (selected === PEPPER_KEY) {
+      return (
+        <ScreenView
+          closable={screenClosable}
+          ownName
+          title={PEPPER_NAME}
+          colour="cyan"
+          childrenClassName="flex min-h-0 flex-col"
+          backButton={back}
+        >
+          <PepperPanel
+            level={playerProfile?.level ?? 0}
+            herzieName={playerProfile?.name ?? ""}
+            currency={currency}
+            band={band}
             onLog={onLog}
             paused={!active || !visible}
           />

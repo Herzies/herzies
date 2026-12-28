@@ -25,6 +25,7 @@ import { cn } from "../../lib/utils";
 import { lookOf } from "../TownScene";
 import { VISITOR_THEMES } from "../VisitorRowTheme";
 import { ambient, inSeason, swayInWind } from "./ambient";
+import { clothDetailAt } from "./clothDetail";
 import { homeMode } from "./homeMode";
 import { groundY, type TownMap } from "./map";
 import { markMet, RESIDENTS, useMet } from "./met";
@@ -187,7 +188,7 @@ export function Visitor({
   const name = useRef<HTMLDivElement>(null);
   // The "!" goes with the world on the way Home, as names do.
   const marker = useRef<HTMLButtonElement>(null);
-  useFrame(({ clock }, dt) => {
+  useFrame(({ clock, camera }, dt) => {
     if (!shown) return;
     if (rose.current)
       rose.current.rotation.z =
@@ -256,6 +257,9 @@ export function Visitor({
       TURN_RATE,
       MAX_TURN_SPEED,
       dt,
+    );
+    herzie.clothDetail = clothDetailAt(
+      camera.position.distanceTo(herzie.root.position),
     );
     herzie.update(dt, speed);
   });

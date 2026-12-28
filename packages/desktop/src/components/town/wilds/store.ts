@@ -1,14 +1,27 @@
-import type { ServerMessage, WildsPvpState } from "@herzies/shared/town-net";
-import { WILDS_PVP, wildsCanHurt } from "@herzies/shared/wilds-pvp";
+import type {
+  ServerMessage,
+  TownBand,
+  WildsPvpState,
+} from "@herzies/shared/town-net";
+import {
+  WILDS_PVP,
+  wildsAllies,
+  wildsCanHelp,
+  wildsCanHurt,
+} from "@herzies/shared/wilds-pvp";
 import { useSyncExternalStore } from "react";
+import { myTownBand } from "../band";
 
 /**
  * The Wilds' free-for-all as the client holds it: everyone's PvP standing
- * as the room last said (health, down, protected), who you can hit, your
- * own health and whether you're in combat (no boarding a ship home). Written by
+ * as the room last said (health, down, protected), who you can hit and
+ * who you can help (your band-mates are your allies there), your own
+ * health and whether you're in combat (no boarding a ship home). Written by
  * {@link handleWildsMessage} from the socket; read by the frame loop and,
- * through the hooks, by the HUD. The server judges every blow (see shared
- * wilds-pvp.ts): nothing here rolls damage.
+ * through the hooks, by the HUD. The server judges every blow and every
+ * heal (see shared wilds-pvp.ts): nothing here rolls damage, and who's a
+ * foe or an ally is asked the way the room asks it, so the aim never
+ * locks onto a herzie the room would pass by.
  *
  * Framework-free apart from the hooks, and free of sound and sight: what
  * the player should feel goes out as a {@link WildsEvent} (see feel.ts).
@@ -145,22 +158,89 @@ export function wildsRooted(now = performance.now()): boolean {
   return root !== null && now < root;
 }
 
+/** A herzie's band as the room says it (a remote player's `band`); none:
+ * it's in no band. */
+type Band = TownBand | null | undefined;
+
+/** Whether a herzie in `band` is your ally on the Wilds: you're there,
+ * and it's your band-mate (by your band as the room holds it). Its name
+ * is green there: you can't hurt each other. */
+export function wildsMate(band: Band): boolean {
+  return wilds.you !== null && wildsAllies(myTownBand(), band);
+}
+
 /**
- * Whether you may hit herzie `id` standing at (x, z), as the server will
- * judge it: you're both out of the camp, it's up and no longer protected,
- * and you're up. Where you stand is `me`.
+ * Whether you may hit herzie `id` (in `band`) standing at (x, z), as the
+ * server will judge it: it's no band-mate of yours, you're both out of
+ * the camp, it's up and no longer protected, and you're up. Where you
+ * stand is `me`. Anyone else your shots fly through.
  */
 export function wildsFoe(
   id: number,
+  band: Band,
   at: { x: number; z: number },
   me: { x: number; z: number },
   now = performance.now(),
 ): boolean {
   if (wilds.you === null || id === wilds.you || myWildsDown()) return false;
+  if (wildsMate(band)) return false;
   const s = wilds.standing.get(id);
   if (s && (s.down !== null || (s.shield !== null && now < s.shield)))
     return false;
   return wildsCanHurt(me, at);
+}
+
+/**
+ * Whether help from a herzie in band `from`, standing at `fromAt`, reaches
+ * herzie `id` (in `band`) at `at`, as the server will judge it: its
+ * band-mate, on its feet, on its side of the camp's edge. Who a heal
+ * bolt may go to, anyone's (yours: {@link wildsAlly}).
+ */
+export function wildsHelps(
+  from: Band,
+  fromAt: { x: number; z: number },
+  id: number,
+  band: Band,
+  at: { x: number; z: number },
+): boolean {
+  return wildsAllies(from, band) && !wildsDown(id) && wildsCanHelp(fromAt, at);
+}
+
+/**
+ * Whether your help reaches herzie `id` (in `band`) standing at (x, z):
+ * your band-mate, up, on your side of the camp's edge, and you're up.
+ * Your heal bolts lock onto these, and your Soothing Drones, Haste, Rage
+ * and Focus reach them. Where you stand is `me`.
+ */
+export function wildsAlly(
+  id: number,
+  band: Band,
+  at: { x: number; z: number },
+  me: { x: number; z: number },
+): boolean {
+  if (wilds.you === null || id === wilds.you || myWildsDown()) return false;
+  return wildsHelps(myTownBand(), me, id, band, at);
+}
+
+/**
+ * Whether your Resurrect may raise herzie `id` (in `band`) lying at
+ * (x, z), as the server will judge it: your band-mate, down, on your
+ * side of the camp's edge, and you're up. Where you stand is `me`.
+ */
+export function wildsRaisable(
+  id: number,
+  band: Band,
+  at: { x: number; z: number },
+  me: { x: number; z: number },
+): boolean {
+  if (wilds.you === null || id === wilds.you || myWildsDown()) return false;
+  return wildsMate(band) && wildsDown(id) && wildsCanHelp(me, at);
+}
+
+/** Whether herzie `id` is short of full health, as the room last said. */
+export function wildsHurt(id: number): boolean {
+  const s = wilds.standing.get(id);
+  return !!s && s.hp < s.maxHp;
 }
 
 /** Herzie `id`'s health bar, if it's shown: once it's hurt, or was in a
@@ -299,6 +379,22 @@ export function handleWildsMessage(
       fire({ k: "stun", id: m.id, until });
       emit();
       return true;
+    }
+    case "revived": {
+      // A band-mate's Resurrect stood it up where it fell: on its feet
+      // again in the fight it fell in, so as much in combat as it was
+      // (getting up in the camp ends that: see `pvp`). Its health follows,
+      // as a `pvp`. Also everyone's (the light, the sound, its Bard's
+      // cooldown: fight.ts).
+      const s = wilds.standing.get(m.id);
+      if (s && s.down !== null) {
+        s.down = null;
+        s.stun = null;
+        s.root = null;
+        fire({ k: "up", id: m.id });
+        emit();
+      }
+      return false;
     }
     case "trap": {
       // A Cymbal Trap's hold on a herzie. Also everyone's (the cymbal's

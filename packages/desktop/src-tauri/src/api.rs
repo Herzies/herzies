@@ -817,6 +817,36 @@ mod lookup_tests {
     }
 
     #[test]
+    fn herzie_profile_carries_its_band_through_untouched() {
+        let band =
+            serde_json::json!({ "id": "g1", "name": "Night Owls", "tag": "OWL", "role": "rookie" });
+        let sample = serde_json::json!({
+            "name": "Mafacka",
+            "friendCode": "HERZ-ABCD",
+            "stage": 1,
+            "level": 5,
+            "band": band
+        });
+        let profile: HerzieProfile = serde_json::from_value(sample).expect("parse profile");
+        // Whatever the server put in it reaches the UI, and the friends
+        // cache (the same serialisation) gives it back.
+        let out = serde_json::to_value(&profile).unwrap();
+        assert_eq!(out["band"], band);
+        let again: HerzieProfile = serde_json::from_value(out).expect("parse cached profile");
+        assert_eq!(again, profile);
+        // A herzie with no band, or a cache from before bands: no field.
+        let bare = serde_json::json!({
+            "name": "Mafacka", "friendCode": "HERZ-ABCD", "stage": 1, "level": 5
+        });
+        let profile: HerzieProfile = serde_json::from_value(bare).expect("parse profile");
+        assert!(profile.band.is_none());
+        assert!(serde_json::to_value(&profile)
+            .unwrap()
+            .get("band")
+            .is_none());
+    }
+
+    #[test]
     fn a_herzie_saved_before_share_listening_reads_as_sharing() {
         let sample = serde_json::json!({
             "id": "id", "name": "Old", "createdAt": "2026-01-01",
@@ -1533,6 +1563,114 @@ pub async fn api_fetch_leaderboard(
     Some(data["entries"].clone())
 }
 
+/// The band reads the webview may ask for through `band_get`, each a path
+/// under `/band`.
+const BAND_GET_PATHS: [&str; 4] = ["", "/log", "/log?warehouse=1", "/warehouse"];
+
+/// The band actions the webview may take through `band_post`, each a path
+/// under `/band`.
+const BAND_POST_PATHS: [&str; 19] = [
+    "/check",
+    "/charter",
+    "/found",
+    "/invite",
+    "/invite/withdraw",
+    "/invite/answer",
+    "/leave",
+    "/kick",
+    "/role",
+    "/crown",
+    "/claim",
+    "/notice",
+    "/rename",
+    "/disband",
+    "/prefs",
+    "/warehouse/deposit",
+    "/warehouse/withdraw",
+    "/warehouse/open",
+    "/donate",
+];
+
+/// The path on the web API for a band call, or an error when it isn't one
+/// of `allowed`: the two band commands are generic, so the list is what
+/// keeps the webview to the band routes.
+fn band_path(allowed: &[&str], path: &str) -> Result<String, String> {
+    if allowed.contains(&path) {
+        Ok(format!("/band{path}"))
+    } else {
+        Err(format!("Unknown band path: {path}"))
+    }
+}
+
+/// What a band action's answer comes to for the webview. A success is its
+/// body with `ok: true`; a refusal (a 4xx carrying the line to show) is a
+/// value too, `ok: false` with that line and its reason, since the UI shows
+/// it rather than failing. Anything else is an error. A 401 is one as well:
+/// that's the session, not the band, saying no.
+fn band_reply(status: StatusCode, data: serde_json::Value) -> Result<serde_json::Value, String> {
+    if status.is_success() {
+        let serde_json::Value::Object(mut body) = data else {
+            return Err(format!("Server returned {status}"));
+        };
+        body.insert("ok".into(), true.into());
+        return Ok(body.into());
+    }
+    let Some(error) = data["error"].as_str() else {
+        return Err(format!("Server returned {status}"));
+    };
+    if !status.is_client_error() || status == StatusCode::UNAUTHORIZED {
+        return Err(error.to_string());
+    }
+    // A refusal from outside the band routes (a malformed body, the rate
+    // limiter) has a line to show but no reason code.
+    let mut refusal = serde_json::json!({
+        "ok": false,
+        "error": error,
+        "reason": data["reason"].as_str().unwrap_or(""),
+    });
+    for key in ["until", "need", "left"] {
+        if !data[key].is_null() {
+            refusal[key] = data[key].clone();
+        }
+    }
+    Ok(refusal)
+}
+
+/// Reads one of the band's views (the band, its log, its warehouse).
+pub async fn api_band_get(client: &Client, path: &str) -> Result<serde_json::Value, String> {
+    let path = band_path(&BAND_GET_PATHS, path)?;
+    let resp = api_fetch(client, reqwest::Method::GET, &path, None)
+        .await
+        .ok_or_else(|| "Network error".to_string())?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| format!("Read error: {e}"))?;
+    let data: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| format!("Server returned {status}"))?;
+    if !status.is_success() {
+        let msg = data["error"].as_str().unwrap_or("Unknown error");
+        return Err(msg.to_string());
+    }
+    Ok(data)
+}
+
+/// Takes a band action. `Ok` carries `ok: true` with the route's answer, or
+/// `ok: false` with the refusal (see `band_reply`); `Err` is a failure to
+/// get an answer at all.
+pub async fn api_band_post(
+    client: &Client,
+    path: &str,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let path = band_path(&BAND_POST_PATHS, path)?;
+    let resp = api_fetch(client, reqwest::Method::POST, &path, Some(body))
+        .await
+        .ok_or_else(|| "Network error".to_string())?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| format!("Read error: {e}"))?;
+    let data: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+    band_reply(status, data)
+}
+
 /// Artist portraits already resolved this session, by lowercased artist.
 /// Albums and playlists repeat an artist track after track, and each lookup
 /// is a Vercel call plus a Spotify search. Only hits are kept, so a failed
@@ -1787,6 +1925,142 @@ mod tests {
             function_error("tutorial", not_found, &serde_json::json!({})),
             "tutorial: server returned 404 Not Found"
         );
+    }
+
+    #[test]
+    fn band_paths_are_held_to_the_lists() {
+        for path in ["", "/log", "/log?warehouse=1", "/warehouse"] {
+            assert_eq!(band_path(&BAND_GET_PATHS, path), Ok(format!("/band{path}")));
+        }
+        // Not a read, a path that climbs out, a query the list doesn't name.
+        for path in [
+            "/leave",
+            "/warehouse/deposit",
+            "/../inventory",
+            "/log?warehouse=0",
+            "/log/",
+            "log",
+            "?x=1",
+        ] {
+            assert!(band_path(&BAND_GET_PATHS, path).is_err(), "{path}");
+        }
+
+        for path in [
+            "/check",
+            "/charter",
+            "/found",
+            "/invite",
+            "/invite/withdraw",
+            "/invite/answer",
+            "/leave",
+            "/kick",
+            "/role",
+            "/crown",
+            "/claim",
+            "/notice",
+            "/rename",
+            "/disband",
+            "/prefs",
+            "/warehouse/deposit",
+            "/warehouse/withdraw",
+            "/warehouse/open",
+            "/donate",
+        ] {
+            assert_eq!(
+                band_path(&BAND_POST_PATHS, path),
+                Ok(format!("/band{path}"))
+            );
+        }
+        for path in [
+            "",
+            "/log",
+            "/warehouse",
+            "/invite/",
+            "/invite/accept",
+            "/../admin/band",
+            "/donate?amount=1",
+            "donate",
+            "/Leave",
+        ] {
+            assert!(band_path(&BAND_POST_PATHS, path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_band_answer_is_ok_with_its_body() {
+        let reply = band_reply(
+            StatusCode::OK,
+            serde_json::json!({ "newCurrency": 40, "band": { "membership": null } }),
+        )
+        .unwrap();
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["newCurrency"], 40);
+        assert!(reply["band"].is_object());
+        // A success without a body to add to is not an answer.
+        assert!(band_reply(StatusCode::OK, serde_json::Value::Null).is_err());
+    }
+
+    #[test]
+    fn a_band_refusal_is_a_value_with_what_explains_it() {
+        let reply = band_reply(
+            StatusCode::CONFLICT,
+            serde_json::json!({
+                "error": "You left a band less than a day ago",
+                "reason": "cooldown",
+                "until": "2026-12-12T10:00:00Z",
+                "extra": 1
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            reply,
+            serde_json::json!({
+                "ok": false,
+                "error": "You left a band less than a day ago",
+                "reason": "cooldown",
+                "until": "2026-12-12T10:00:00Z"
+            })
+        );
+        let reply = band_reply(
+            StatusCode::CONFLICT,
+            serde_json::json!({ "error": "You can give 5,000 coins a day", "reason": "cap", "left": 0 }),
+        )
+        .unwrap();
+        assert_eq!(reply["left"], 0);
+        let reply = band_reply(
+            StatusCode::CONFLICT,
+            serde_json::json!({ "error": "The charter needs more signatures", "reason": "signatures", "need": 2 }),
+        )
+        .unwrap();
+        assert_eq!(reply["need"], 2);
+        assert!(reply.get("until").is_none());
+        // A 4xx from outside the band routes still has a line to show.
+        let reply = band_reply(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({ "error": "Invalid request" }),
+        )
+        .unwrap();
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["reason"], "");
+    }
+
+    #[test]
+    fn a_band_call_that_failed_is_an_error() {
+        assert_eq!(
+            band_reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::json!({ "error": "Something went wrong", "reason": "x" }),
+            ),
+            Err("Something went wrong".to_string())
+        );
+        assert!(band_reply(StatusCode::BAD_GATEWAY, serde_json::Value::Null).is_err());
+        // No line to show: nothing the UI could present as a refusal.
+        assert!(band_reply(StatusCode::CONFLICT, serde_json::Value::Null).is_err());
+        assert!(band_reply(
+            StatusCode::UNAUTHORIZED,
+            serde_json::json!({ "error": "Unauthorized" })
+        )
+        .is_err());
     }
 
     // One test because the helpers mutate a single process-global atomic;

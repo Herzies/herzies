@@ -30,6 +30,10 @@ import {
   NANDOR_EQUIPPED,
   NANDOR_SEED,
   ORPHIEZ_EQUIPPED,
+  PEPPER_EQUIPPED,
+  PEPPER_KEY,
+  PEPPER_SEED,
+  PEPPER_STAGE,
   PIP_EQUIPPED,
   PIP_KEY,
   PIP_SEED,
@@ -125,6 +129,12 @@ export function lookOf(card: EventCard): VisitorLook {
       };
     case PIP_KEY:
       return { seed: PIP_SEED, stage: PIP_STAGE, equipped: PIP_EQUIPPED };
+    case PEPPER_KEY:
+      return {
+        seed: PEPPER_SEED,
+        stage: PEPPER_STAGE,
+        equipped: PEPPER_EQUIPPED,
+      };
     case NAKATA_KEY:
       return {
         seed: NAKATA_SEED,

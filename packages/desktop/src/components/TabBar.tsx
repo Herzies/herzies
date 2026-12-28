@@ -14,6 +14,7 @@ export type View =
   | "stats"
   | "skills"
   | "friends"
+  | "band"
   | "leaderboard"
   | "quests"
   | "trade"
@@ -57,6 +58,7 @@ export function TabBar({
   unspentPoints = 0,
   homeBlocked = false,
   hasSkills = false,
+  hasBand = false,
   landing = null,
   windowSize = null,
   fullscreen = null,
@@ -82,6 +84,8 @@ export function TabBar({
   homeBlocked?: boolean;
   /** The herzie has a class: Skills is in the menu. */
   hasSkills?: boolean;
+  /** The herzie is in a band, or on a charter: Band is in the menu. */
+  hasBand?: boolean;
   landing?: MenuLanding | null;
   /** The Town's bigger window, while the Town is on screen: a toggle at the
    * menu's foot (Z does the same). */
@@ -104,6 +108,7 @@ export function TabBar({
       ? [{ id: "skills" as const, label: "Skills", key: "k" }]
       : []),
     { id: "friends", label: "Social", key: "f" },
+    ...(hasBand ? [{ id: "band" as const, label: "Band", key: "g" }] : []),
     { id: "quests", label: "Quests", key: "u" },
     { id: "leaderboard", label: "Leaderboard", key: "l" },
     { id: "store", label: "Premium", key: "p", colour: "yellow" },

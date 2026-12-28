@@ -1,6 +1,12 @@
 import { nextDeparture, type ShipIndex, type SkyDock } from "@herzies/shared";
 import * as THREE from "three";
-import { groundY, type TownMap } from "../map";
+import {
+  EDGE_MARGIN,
+  groundY,
+  ontoLand,
+  type TownMap,
+  walkableAt,
+} from "../map";
 import { mapById } from "../maps";
 import { goToMap, townLive, townSave } from "../runtime";
 import { inCombatUntil } from "../wilds/store";
@@ -152,14 +158,13 @@ export function standY(map: TownMap, x: number, z: number): number {
 
 /**
  * An island step from (px, pz) to (x, z), kept to where a herzie may
- * stand: the island inside `reach`, and a moored ship's gangplank while
+ * stand: back from the island's edge, and a moored ship's gangplank while
  * it's open — up into the gangway while the ship's boarding, to its top
  * otherwise. Someone already out on the plank as it closes stays on it
  * (going no further up) till they're seen off. Written into `out`.
  */
 export function keepOnIsland(
   map: TownMap,
-  reach: number,
   px: number,
   pz: number,
   x: number,
@@ -171,7 +176,7 @@ export function keepOnIsland(
     const p = w.plank;
     const far = w.boarding ? p.aboard + 0.1 : p.length;
     if (w.open && onPlank(p, x, z, far)) return set(out, x, z);
-    if (Math.hypot(x, z) > reach && Math.hypot(px, pz) > reach) {
+    if (!walkableAt(map, x, z) && !walkableAt(map, px, pz)) {
       // Out on it already (a hair off its edge, as a step clamped there
       // comes back from the physics): kept on it, sliding along its side.
       const was = alongPlank(p, px, pz);
@@ -179,10 +184,9 @@ export function keepOnIsland(
         return ontoPlank(p, x, z, w.open ? far : Math.min(far, was), out);
     }
   }
-  const r = Math.hypot(x, z);
-  return r > reach
-    ? set(out, (x / r) * reach, (z / r) * reach)
-    : set(out, x, z);
+  return walkableAt(map, x, z)
+    ? set(out, x, z)
+    : set(out, ...ontoLand(map, x, z, EDGE_MARGIN));
 }
 
 /**
@@ -289,7 +293,11 @@ const STILL: Going = { vx: 0, vz: 0 };
 
 /** Where the pier takes someone seen off a gangplank at `dock`: a step
  * inland of its foot, facing inland. */
-function ashoreAt(dock: SkyDock): { x: number; z: number; heading: number } {
+export function ashoreAt(dock: SkyDock): {
+  x: number;
+  z: number;
+  heading: number;
+} {
   const b = berthOf(mapById(dock));
   if (!b) throw new Error(`airship: no dock on ${dock}`);
   return {
@@ -316,8 +324,9 @@ function downToPier(dock: SkyDock): void {
 
 /** On an island: anyone out on a gangplank that's closing (or whose ship
  * has gone) is seen down to the pier. Call once a frame. */
-export function seeOffPlank(map: TownMap, reach: number): void {
-  if (townLive.glide || Math.hypot(townSave.x, townSave.z) <= reach) return;
+export function seeOffPlank(map: TownMap): void {
+  const { x, z } = townSave;
+  if (townLive.glide || walkableAt(map, x, z)) return;
   const dock = dockOf(map);
   const p = dock ? plankOf(map) : null;
   if (

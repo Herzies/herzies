@@ -6,18 +6,33 @@ import {
   CylinderCollider,
   RigidBody,
 } from "@react-three/rapier";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { ambient, banded, inSeason, seasonNow, swayInWind } from "./ambient";
-
-import { BenchColliders, Benches } from "./Benches";
+import {
+  ambient,
+  banded,
+  inSeason,
+  seasonNow,
+  seeThrough,
+  swayInWind,
+} from "./ambient";
+import { BandWarehouse, BandWarehouseColliders } from "./BandWarehouse";
+import { BenchColliders, Benches, benchFacing } from "./Benches";
 import { BoardColliders, Boards } from "./Boards";
+import { BridgeColliders } from "./Bridges";
 import {
   BuildingColliders,
   Buildings,
   LANTERN_Y,
   lanternMaterial,
+  windowGlow,
 } from "./Buildings";
 import {
   ChristmasTreeColliders,
@@ -26,15 +41,26 @@ import {
   treesUp,
 } from "./ChristmasTree";
 import { CrystalColliders, Crystals } from "./Crystal";
-import { barrelGeometry, potsGeometry } from "./clutter";
+import { useCastsShadows } from "./castsShadows";
+import {
+  bagsGeometry,
+  barrelGeometry,
+  cratesGeometry,
+  potsGeometry,
+} from "./clutter";
 import { Dummies, DummyColliders } from "./combat/Dummies";
+import { Ducks } from "./Ducks";
 import { homeMode } from "./homeMode";
 import { trunkMaterial } from "./Islands";
-import { lampPostGeometry, lanternGlassGeometry, NightLights } from "./Lamps";
+import { ironMaterial, lampPostGeometry, lanternGlassGeometry } from "./Lamps";
 import {
+  besideBigThing,
   cellAt,
+  cellCenter,
   elevation,
+  groundY,
   isOpenWater,
+  isPaved,
   objectAt,
   objectPlace,
   type TownMap,
@@ -42,11 +68,35 @@ import {
   waterRuns,
 } from "./map";
 import { Portals } from "./Portals";
+import { potionStallParts } from "./PotionStall";
+import { princeHouseParts } from "./PrinceHouse";
 import { type Copy, type Part, PartMesh, type Placed, painted } from "./parts";
 import type { SeasonLook } from "./Seasons";
+import { ShopSigns } from "./ShopSigns";
 import { StandColliders, Stands } from "./Stands";
 import { type Champions, StatueColliders, Statues } from "./Statues";
 import { Tower } from "./Tower";
+import {
+  archGeometries,
+  cafeGeometries,
+  cartGeometries,
+  driftingUp,
+  fountainGeometry,
+  fountainWaterGeometry,
+  fountainWaterMaterial,
+  HEDGE_HEIGHT,
+  hedgeGeometry,
+  hedgeWalls,
+  inBloom,
+  pianoGeometry,
+  pianoNotesGeometry,
+  planterGeometries,
+  SOLIDS,
+  signpostGeometry,
+  TABLE_LANTERN,
+  topiaryGeometries,
+  wellGeometry,
+} from "./townProps";
 import {
   SPECIES,
   type Species,
@@ -57,6 +107,16 @@ import {
   treeLook,
   treeSpecies,
 } from "./trees";
+import {
+  afloat,
+  boatGeometries,
+  boatPlace,
+  driesOut,
+  lilyGeometries,
+  lilyPlace,
+  reedGeometries,
+  reedPlace,
+} from "./waterProps";
 
 /** Rocks and stumps aren't see-through like the trees: low on the
  * ground, they never hide the player, and dithered they only speckle. */
@@ -152,16 +212,14 @@ const BERRIES: Copy[] = [
   { x: -0.25, z: -0.5, s: 1 },
 ];
 
-/** Lamp posts: dark iron. Not see-through like the trees: a post is too
- * slight to hide the player, and dithered it only speckles them. */
-const ironMaterial = new THREE.MeshLambertMaterial({
-  color: "#2b2d33",
-  flatShading: true,
-});
-
-/** Barrels and pots: solid, low and not swaying; snowed on in winter. */
+/** Barrels, pots, crates and bags: solid, low and not swaying; snowed on
+ * in winter. */
 const clutterMaterial = inSeason(
   new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
+);
+/** The bags' cloth: round, where the rest of the clutter is facets. */
+const clothMaterial = inSeason(
+  new THREE.MeshLambertMaterial({ vertexColors: true }),
 );
 
 /** What each kind of thing is drawn with, and how wide it blocks (0: you
@@ -246,6 +304,14 @@ const KINDS = {
     parts: [{ geometry: potsGeometry(), material: clutterMaterial, y: 0 }],
     radius: 0,
   },
+  x: {
+    parts: [{ geometry: cratesGeometry(), material: clutterMaterial, y: 0 }],
+    radius: 0.5,
+  },
+  s: {
+    parts: [{ geometry: bagsGeometry(), material: clothMaterial, y: 0 }],
+    radius: 0.45,
+  },
   L: {
     parts: [
       { geometry: lampPostGeometry(), material: ironMaterial, y: 0 },
@@ -259,6 +325,227 @@ const KINDS = {
   },
 } satisfies Record<string, { parts: Part[]; radius: number }>;
 type Kind = keyof typeof KINDS;
+
+// --- What's set out by hand: on the water, in the gardens, in the square -----------
+
+const COLORED = { vertexColors: true, flatShading: true } as const;
+/** Clipped leaves and what's planted: smooth and lit in steps like the
+ * bushes, blossoms and all. What it stands in is in the same mesh, each
+ * face of it flat. */
+const gardenMaterial = inSeason(
+  inBloom(banded(new THREE.MeshLambertMaterial({ vertexColors: true }))),
+  "leaf",
+);
+/** The same for what's taller than a herzie: seen through when it's in the
+ * way. */
+const tallGardenMaterial = seeThrough(
+  inSeason(
+    inBloom(banded(new THREE.MeshLambertMaterial({ vertexColors: true }))),
+    "leaf",
+  ),
+);
+const tallMaterial = seeThrough(
+  inSeason(new THREE.MeshLambertMaterial(COLORED)),
+);
+
+/** Something set out by hand: where it goes in its cell, and its looks,
+ * each its own shape (the parts it's drawn with). */
+type Piece = {
+  place: (map: TownMap, col: number, row: number) => Placed;
+  looks: () => Part[][];
+  /** Which look a cell gets, of `n`. Not given: each beside the last, so
+   * no two neighbours match. */
+  look?: (map: TownMap, col: number, row: number, n: number) => number;
+  cast: boolean;
+  /** Seen from across the sky, too. */
+  farSeen?: true;
+  /** Gone while the water's frozen. */
+  thawed?: true;
+};
+
+/** Square in the middle of its cell, facing the nearest path (or as it was
+ * turned in the editor). */
+function setSquarely(map: TownMap, col: number, row: number): Placed {
+  const [x, z] = cellCenter(map, col, row);
+  return {
+    x,
+    y: groundY(map, x, z),
+    z,
+    scale: 1,
+    yaw: benchFacing(map, col, row),
+  };
+}
+
+function inTurn(_: TownMap, col: number, row: number, n: number): number {
+  return (col + row * 2) % n;
+}
+
+/** One look per shape, all of one material. */
+const each = (
+  shapes: THREE.BufferGeometry[],
+  material: THREE.Material,
+): Part[][] => shapes.map((geometry) => [{ geometry, material, y: 0 }]);
+
+const PIECES = {
+  l: {
+    place: lilyPlace,
+    looks: () =>
+      each(
+        lilyGeometries(),
+        inSeason(
+          afloat(
+            new THREE.MeshLambertMaterial({
+              ...COLORED,
+              side: THREE.DoubleSide,
+            }),
+            { bends: true, turns: 0.12 },
+            true,
+          ),
+          "leaf",
+        ),
+      ),
+    cast: false,
+    thawed: true,
+  },
+  r: {
+    place: reedPlace,
+    looks: () =>
+      each(
+        reedGeometries(),
+        inSeason(
+          driesOut(
+            swayInWind(new THREE.MeshLambertMaterial(COLORED), {
+              amount: 0.09,
+              from: 0,
+              bend: 1,
+            }),
+          ),
+        ),
+      ),
+    cast: false,
+  },
+  w: {
+    place: boatPlace,
+    looks: () =>
+      each(
+        boatGeometries(),
+        inSeason(
+          afloat(new THREE.MeshLambertMaterial(COLORED), { rolls: 0.055 }),
+        ),
+      ),
+    cast: false,
+  },
+  y: {
+    place: setSquarely,
+    looks: () => each(topiaryGeometries(), gardenMaterial),
+    cast: true,
+  },
+  P: {
+    place: setSquarely,
+    looks: () => each(planterGeometries(), gardenMaterial),
+    // Stone ones on the paving, wooden ones on the grass.
+    look: (map, col, row, n) =>
+      inTurn(map, col, row, n / 2) +
+      (isPaved(terrainAt(map, col, row)) ? n / 2 : 0),
+    cast: true,
+  },
+  a: {
+    place: setSquarely,
+    looks: () => each(archGeometries(), tallGardenMaterial),
+    cast: true,
+    farSeen: true,
+  },
+  f: {
+    place: setSquarely,
+    looks: () => [
+      [
+        { geometry: fountainGeometry(), material: clutterMaterial, y: 0 },
+        {
+          geometry: fountainWaterGeometry(),
+          material: fountainWaterMaterial(windowGlow.uWindows),
+          y: 0,
+        },
+      ],
+    ],
+    cast: true,
+    farSeen: true,
+  },
+  W: {
+    place: setSquarely,
+    looks: () => each([wellGeometry()], tallMaterial),
+    cast: true,
+    farSeen: true,
+  },
+  t: {
+    place: setSquarely,
+    looks: () => each(cartGeometries(), gardenMaterial),
+    cast: true,
+  },
+  u: {
+    place: setSquarely,
+    looks: () => {
+      const [x, y, z] = TABLE_LANTERN;
+      const glass: Part = {
+        geometry: new THREE.BoxGeometry(0.11, 0.17, 0.11).translate(
+          x,
+          y + 0.115,
+          z,
+        ),
+        material: lanternMaterial,
+        y: 0,
+      };
+      return each(cafeGeometries(), tallMaterial).map((parts) => [
+        ...parts,
+        glass,
+      ]);
+    },
+    cast: true,
+  },
+  n: {
+    place: setSquarely,
+    looks: () => [
+      [
+        { geometry: pianoGeometry(), material: clutterMaterial, y: 0 },
+        {
+          geometry: pianoNotesGeometry(),
+          material: driftingUp(new THREE.MeshLambertMaterial(COLORED)),
+          y: 0,
+        },
+      ],
+    ],
+    cast: true,
+  },
+  i: {
+    place: setSquarely,
+    looks: () => each([signpostGeometry()], clutterMaterial),
+    cast: true,
+  },
+  V: {
+    place: setSquarely,
+    looks: () => [potionStallParts()],
+    cast: true,
+    farSeen: true,
+  },
+  E: {
+    place: setSquarely,
+    looks: () => [princeHouseParts()],
+    cast: true,
+    farSeen: true,
+  },
+} satisfies Record<string, Piece>;
+type PieceChar = keyof typeof PIECES;
+const PIECE_CHARS = Object.keys(PIECES) as PieceChar[];
+
+/** Each piece's looks, made the first time a map has one. */
+const madeLooks = new Map<PieceChar, Part[][]>();
+function looksOf(ch: PieceChar): Part[][] {
+  let looks = madeLooks.get(ch);
+  if (!looks) {
+    looks = PIECES[ch].looks();
+    madeLooks.set(ch, looks);
+  }
+  return looks;
+}
 
 /** The trees, by kind and shape: one draw call each. */
 const TREE_BUCKETS = SPECIES.flatMap((species) =>
@@ -378,13 +665,16 @@ const LEAF_PILE: Part = {
 /** At most this many snowmen on an island. */
 const SNOWMEN = 3;
 
+/** How much room they keep from a fountain or a cart. */
+const SEASONAL_ROOM = 0.7;
+
 /** Where the seasonal things go, the same every year: pumpkins on open
  * grass beside the paths, snowmen a little further out, and a heap of
- * leaves at the foot of some of the oaks. */
+ * leaves at the foot of some oaks. */
 export function placeSeasonal(map: TownMap, oaks: Placed[]) {
   const pumpkins: Placed[] = [];
   const snowmen: Placed[] = [];
-  const isPath = (c: number, r: number) => terrainAt(map, c, r) === "g";
+  const isPath = (c: number, r: number) => isPaved(terrainAt(map, c, r));
   for (let row = 0; row < map.size; row++) {
     for (let col = 0; col < map.size; col++) {
       if (terrainAt(map, col, row) !== "." || objectAt(map, col, row) !== ".")
@@ -396,11 +686,13 @@ export function placeSeasonal(map: TownMap, oaks: Placed[]) {
         [0, -1],
       ].some(([dc, dr]) => isPath(col + dc, row + dr));
       const pick = mulberry32(col * 7349 + row * 15661 + 31)();
+      const pumpkin = byPath && pick < 0.05;
+      const snowman = byPath && pick > 0.985 && snowmen.length < SNOWMEN;
+      if (!pumpkin && !snowman) continue;
       const at = objectPlace(map, col, row);
-      if (byPath && pick < 0.05)
-        pumpkins.push({ ...at, scale: 0.8 + pick * 4 });
-      else if (byPath && pick > 0.985 && snowmen.length < SNOWMEN)
-        snowmen.push({ ...at, scale: 1 });
+      if (besideBigThing(map, at.x, at.z, SEASONAL_ROOM)) continue;
+      if (pumpkin) pumpkins.push({ ...at, scale: 0.8 + pick * 4 });
+      else snowmen.push({ ...at, scale: 1 });
     }
   }
   const leafPiles = oaks
@@ -447,6 +739,8 @@ function InSeason({
 const inFall = (l: SeasonLook) => l.fall * (1 - l.snow) * 1.5 - 0.25;
 const inSnow = (l: SeasonLook) => l.snow * 1.4 - 0.4;
 const noSnow = (l: SeasonLook) => 1 - l.snow * 1.5;
+/** Gone by the time the ice bears you. */
+const noIce = (l: SeasonLook) => 1 - l.ice * 2;
 const atChristmas = (l: SeasonLook) => treesUp(l);
 
 function SeasonalProps({ map, oaks }: { map: TownMap; oaks: Placed[] }) {
@@ -467,19 +761,46 @@ function SeasonalProps({ map, oaks }: { map: TownMap; oaks: Placed[] }) {
   );
 }
 
+const hedgeMaterial = inSeason(new THREE.MeshLambertMaterial(COLORED), "leaf");
+
+/** Every hedge on the map, as one mesh. */
+function Hedges({ map }: { map: TownMap }) {
+  const casts = useCastsShadows();
+  const geometry = useMemo(() => hedgeGeometry(map), [map]);
+  useLayoutEffect(() => () => geometry?.dispose(), [geometry]);
+  if (!geometry) return null;
+  return (
+    <mesh
+      geometry={geometry}
+      material={hedgeMaterial}
+      castShadow={casts}
+      receiveShadow
+    />
+  );
+}
+
+/** What stands on a map. */
 type Placement = {
+  /** What's set out by hand, by its char and look. */
+  pieces: Record<PieceChar, Placed[][]>;
   placed: Record<Kind, Placed[]>;
   trees: Record<string, Placed[]>;
   species: Record<Species, Placed[]>;
 };
 
-/** placeAll's, per map: the island's things and their colliders both
- * want them. */
+/** placeAll's, per map: the things and their colliders both want them. */
 const placements = new WeakMap<TownMap, Placement>();
 
 function placeAll(map: TownMap): Placement {
-  const cached = placements.get(map);
-  if (cached) return cached;
+  let out = placements.get(map);
+  if (!out) {
+    out = placeOn(map);
+    placements.set(map, out);
+  }
+  return out;
+}
+
+function placeOn(map: TownMap): Placement {
   const placed = Object.fromEntries(
     Object.keys(KINDS).map((k) => [k, []]),
   ) as unknown as Record<Kind, Placed[]>;
@@ -487,10 +808,20 @@ function placeAll(map: TownMap): Placement {
     TREE_BUCKETS.map((b) => [b.key, []]),
   );
   const species: Record<Species, Placed[]> = { pine: [], oak: [] };
+  const pieces = Object.fromEntries(
+    PIECE_CHARS.map((ch) => [ch, []]),
+  ) as unknown as Placement["pieces"];
   for (let row = 0; row < map.size; row++) {
     for (let col = 0; col < map.size; col++) {
       const o = objectAt(map, col, row);
-      if (o === "T") {
+      if (o in PIECES) {
+        const ch = o as PieceChar;
+        const { place, look = inTurn }: Piece = PIECES[ch];
+        const n = looksOf(ch).length;
+        const which = look(map, col, row, n);
+        for (let i = pieces[ch].length; i < n; i++) pieces[ch].push([]);
+        pieces[ch][which].push(place(map, col, row));
+      } else if (o === "T") {
         const kind = treeSpecies(map, col, row);
         const { variant, ...look } = treeLook(col, row, kind);
         const tree = { ...objectPlace(map, col, row), ...look };
@@ -499,81 +830,116 @@ function placeAll(map: TownMap): Placement {
       } else if (o in KINDS) placed[o as Kind].push(objectPlace(map, col, row));
     }
   }
-  const placement = { placed, trees, species };
-  placements.set(map, placement);
-  return placement;
+  return { placed, trees, species, pieces };
 }
 
 /** What isn't drawn on an island seen across the sky (see Backdrop). */
-const TOO_SMALL_TO_SEE = new Set<Kind>(["v", "*", "m", "S", "p", "b"]);
+const TOO_SMALL_TO_SEE = new Set<Kind>([
+  "v",
+  "*",
+  "m",
+  "S",
+  "p",
+  "b",
+  "x",
+  "s",
+]);
 
 /** What casts a shadow in the sun: the small stuff (grass, flowers,
  * mushrooms) isn't worth drawing a second time for it. */
-const CASTS = new Set<Kind>(["R", "S", "B", "L", "b", "p"]);
+const CASTS = new Set<Kind>(["R", "S", "B", "L", "b", "p", "x", "s"]);
 
 /**
- * What stands on the island — trees, rocks, stumps, tall grass, flowers,
- * mushrooms — instanced, one draw call per part, and the buildings and
- * statues. The tall ones go see-through when they're between the camera
- * and the player (see `seeThrough`).
+ * Everything that stands on the map — trees, rocks, stumps, tall grass,
+ * flowers, what's in the gardens and on the water, instanced, one draw
+ * call per part, and the buildings and the statues. The tall ones go
+ * see-through when they're between the camera and the player (see
+ * `seeThrough`).
  */
 export function Props({
   map,
   champions,
   backdrop = false,
-  everyLight = false,
 }: {
   map: TownMap;
   /** Who the statues show. */
   champions: Champions;
-  /** Another island, seen across the sky: no lamps lighting this one, and
-   * no statues (their plaques would float over it). */
+  /** Another island, seen across the sky: no statues (their plaques would
+   * float over it), nor what's too small to make out. */
   backdrop?: boolean;
-  /** Every lamp post and window alight at night (see NightLights). */
-  everyLight?: boolean;
 }) {
-  const { placed, trees, species } = useMemo(() => placeAll(map), [map]);
+  const { placed, trees, species, pieces } = placeAll(map);
+  const pieceMeshes = (ch: PieceChar) => {
+    const piece: Piece = PIECES[ch];
+    if (pieces[ch].length === 0 || (backdrop && !piece.farSeen)) return null;
+    const meshes = pieces[ch].flatMap((things, look) =>
+      looksOf(ch)[look].map((part, i) => (
+        <PartMesh
+          // biome-ignore lint/suspicious/noArrayIndexKey: fixed parts list
+          key={`${ch}${look}${i}`}
+          part={part}
+          things={things}
+          cast={piece.cast && i === 0}
+        />
+      )),
+    );
+    return piece.thawed ? (
+      <InSeason key={ch} weight={noIce} depth={0.5}>
+        {meshes}
+      </InSeason>
+    ) : (
+      meshes
+    );
+  };
+  const kindMeshes = (k: Kind) =>
+    KINDS[k].parts.map((part, i) => {
+      const mesh = (
+        <PartMesh
+          // biome-ignore lint/suspicious/noArrayIndexKey: fixed parts list
+          key={`${k}${i}`}
+          part={part}
+          things={placed[k]}
+          cast={CASTS.has(k)}
+        />
+      );
+      // Flowers are gone under the snow.
+      return k === "*" ? (
+        // biome-ignore lint/suspicious/noArrayIndexKey: fixed parts list
+        <InSeason key={`${k}${i}`} weight={noSnow} depth={0.5}>
+          {mesh}
+        </InSeason>
+      ) : (
+        mesh
+      );
+    });
   return (
     <>
       {TREE_BUCKETS.map((b) => (
         <PartMesh key={b.key} part={b.part} things={trees[b.key]} cast />
       ))}
-      {(Object.keys(KINDS) as Kind[]).flatMap((k) =>
+      {(Object.keys(KINDS) as Kind[])
         // Across the sky, the little things can't be made out.
-        backdrop && TOO_SMALL_TO_SEE.has(k)
-          ? []
-          : KINDS[k].parts.map((part, i) => {
-              const mesh = (
-                <PartMesh
-                  // biome-ignore lint/suspicious/noArrayIndexKey: fixed parts list
-                  key={`${k}${i}`}
-                  part={part}
-                  things={placed[k]}
-                  cast={CASTS.has(k)}
-                />
-              );
-              // Flowers are gone under the snow.
-              return k === "*" ? (
-                // biome-ignore lint/suspicious/noArrayIndexKey: fixed parts list
-                <InSeason key={`${k}${i}`} weight={noSnow} depth={0.5}>
-                  {mesh}
-                </InSeason>
-              ) : (
-                mesh
-              );
-            }),
-      )}
+        .filter((k) => !(backdrop && TOO_SMALL_TO_SEE.has(k)))
+        .flatMap(kindMeshes)}
+      {PIECE_CHARS.map(pieceMeshes)}
       {!backdrop && <SeasonalProps map={map} oaks={species.oak} />}
+      <Hedges map={map} />
+      {!backdrop && (
+        <InSeason weight={noIce} depth={0.9}>
+          <Ducks map={map} />
+        </InSeason>
+      )}
       <InSeason weight={atChristmas} depth={TREE_HEIGHT + 1}>
-        <ChristmasTrees map={map} lights={!backdrop} />
+        <ChristmasTrees map={map} />
       </InSeason>
       <Buildings map={map} />
+      <ShopSigns map={map} />
       <Tower map={map} />
-      {!backdrop && <NightLights map={map} everyLight={everyLight} />}
       <Benches map={map} />
       <Stands map={map} />
       <Boards map={map} />
-      {!backdrop && <Crystals map={map} />}
+      <BandWarehouse map={map} />
+      <Crystals map={map} />
       {!backdrop && <Statues map={map} champions={champions} />}
       <Dummies map={map} live={!backdrop} />
       <Portals map={map} live={!backdrop} />
@@ -621,13 +987,68 @@ function WaterColliders({ map }: { map: TownMap }) {
   );
 }
 
+/** What's solid of what's set out by hand (see SOLIDS), and the hedges. */
+function PieceColliders({ map }: { map: TownMap }) {
+  const { pieces } = placeAll(map);
+  const walls = useMemo(() => hedgeWalls(map), [map]);
+  return (
+    <>
+      {PIECE_CHARS.flatMap((ch) =>
+        pieces[ch].flat().flatMap((t) =>
+          (SOLIDS[ch] ?? []).map((s, i) => {
+            const [cos, sin] = [Math.cos(t.yaw), Math.sin(t.yaw)];
+            const at: [number, number, number] = [
+              t.x + s.x * cos + s.z * sin,
+              t.y + 1,
+              t.z + s.z * cos - s.x * sin,
+            ];
+            const key = `${ch}${t.x},${t.z},${i}`;
+            return "r" in s ? (
+              <CylinderCollider key={key} args={[1, s.r]} position={at} />
+            ) : (
+              <CuboidCollider
+                key={key}
+                args={[s.w / 2, 1, s.d / 2]}
+                position={at}
+                rotation={[0, t.yaw, 0]}
+              />
+            );
+          }),
+        ),
+      )}
+      {walls.map((w) => {
+        // From the lowest ground it runs over to the top of the highest.
+        const [cos, sin] = [Math.cos(w.yaw), Math.sin(w.yaw)];
+        const [ex, ez] = w.w > w.d ? [w.w / 2, 0] : [0, w.d / 2];
+        const ends = [-1, 1].map((s) =>
+          groundY(
+            map,
+            w.x + s * (ex * cos + ez * sin),
+            w.z + s * (ez * cos - ex * sin),
+          ),
+        );
+        const lo = Math.min(...ends);
+        const half = (Math.max(...ends) - lo + HEDGE_HEIGHT) / 2;
+        return (
+          <CuboidCollider
+            key={`hedge${w.x},${w.z},${w.w}`}
+            args={[w.w / 2, half, w.d / 2]}
+            position={[w.x, lo + half, w.z]}
+            rotation={[0, w.yaw, 0]}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 /**
  * Everything on the map you can't walk through, as fixed bodies: a
  * cylinder per tree, rock, stump and statue, a box per building block, and
  * the water (see WaterColliders).
  */
 export function MapColliders({ map }: { map: TownMap }) {
-  const { placed, species } = useMemo(() => placeAll(map), [map]);
+  const { placed, species } = placeAll(map);
   return (
     <>
       <WaterColliders map={map} />
@@ -652,10 +1073,13 @@ export function MapColliders({ map }: { map: TownMap }) {
                 />
               )),
         )}
+        <PieceColliders map={map} />
         <BuildingColliders map={map} />
+        <BridgeColliders map={map} />
         <BenchColliders map={map} />
         <StandColliders map={map} />
         <BoardColliders map={map} />
+        <BandWarehouseColliders map={map} />
         <CrystalColliders map={map} />
         <StatueColliders map={map} />
         <DummyColliders map={map} />

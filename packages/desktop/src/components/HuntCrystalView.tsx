@@ -52,7 +52,7 @@ export function HuntCrystalView({
       uBurst: { value: 0 },
     };
     // No glow round it: an additive one leaves a black square on the
-    // stage's see-through canvas (see crystalModel's glowBlending).
+    // stage's see-through canvas (see crystalModel's GLOW_BLENDING).
     const materials = {
       crystal: huntCrystalMaterial(uniforms),
       cradle: new THREE.MeshLambertMaterial({

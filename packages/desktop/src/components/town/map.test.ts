@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CRYSTAL_REACH } from "./Crystal";
+import { crystalsOf } from "./Crystal";
+import { groundBlend } from "./groundBlend";
 import {
   BRIDGE_CLEARANCE,
   bridgesOf,
@@ -8,6 +9,8 @@ import {
   cellCenter,
   emptyMap,
   facingAt,
+  groundY,
+  headlandAt,
   inland,
   islandRadius,
   MAP_SIZE,
@@ -16,21 +19,28 @@ import {
   onBridge,
   onIsland,
   parseMap,
+  pavingsOf,
+  petWalkable,
+  pruneAfloat,
   pruneFacing,
+  prunePaving,
   pruneTurns,
   SPOT_NAMES,
   serializeMap,
   type TownMap,
   waterRuns,
   withFacing,
+  withHeadlands,
+  withPaving,
   withTurn,
   worldRadius,
 } from "./map";
-import { checkLinks, TOWN_MAPS_LOCAL } from "./maps";
+import { checkLinks, HOME_MAP, TOWN_MAPS_LOCAL } from "./maps";
 import homeMap from "./maps/home.json";
 import { onIce } from "./movement";
 import { ROAMERS, standable } from "./roam";
 import { TALK_RANGE } from "./runtime";
+import { hallPorch } from "./townHallPlan";
 
 const MID = MAP_SIZE / 2;
 
@@ -47,16 +57,15 @@ function paint(
 }
 
 describe("town map", () => {
-  it("parses the committed home island", () => {
-    const map = parseMap(homeMap);
+  it("has a place for everyone who comes to Town", () => {
     // It's painted by hand, so only check what the game relies on.
     for (const kind of Object.keys(SPOT_NAMES)) {
       // The Tower Guard and Madas stand wherever a map is given their
       // spot, if any (Madas: the Wilds' camp).
       if (kind === "tower_guard" || kind === "madas") continue;
-      expect(map.spots[kind]).toHaveLength(2);
+      expect(HOME_MAP.spots[kind], kind).toHaveLength(2);
     }
-    expect(map.spare.length).toBeGreaterThan(0);
+    expect(HOME_MAP.spare.length).toBeGreaterThan(0);
   });
 
   it("round-trips through its file format", () => {
@@ -120,14 +129,13 @@ describe("town map", () => {
 
   describe("bridges", () => {
     /** A stream running north–south, with a bridge of `w` x `h` cells. */
-    function bridged(w: number, h: number, degrees?: number) {
+    function bridged(w: number, h: number, degrees?: number, ch = "#") {
       let map = emptyMap();
       for (let r = MID - 6; r <= MID + 6; r++)
         for (let c = MID - 6; c <= MID + 6; c++)
           paint(map, "terrain", c, r, "~");
       for (let r = 0; r < h; r++)
-        for (let c = 0; c < w; c++)
-          paint(map, "objects", MID + c, MID + r, "#");
+        for (let c = 0; c < w; c++) paint(map, "objects", MID + c, MID + r, ch);
       if (degrees !== undefined) map = withTurn(map, MID, MID, degrees);
       return map;
     }
@@ -174,6 +182,48 @@ describe("town map", () => {
       expect(pruneTurns(map).turns).toEqual({ [`${MID},${MID}`]: 45 });
     });
 
+    it("humps a brick bridge's roadway over the water", () => {
+      const map = bridged(6, 2, undefined, "^");
+      const [b] = bridgesOf(map);
+      expect(b.kind).toBe("brick");
+      const [cx, cz] = b.pivot;
+      // Highest in the middle, level with the banks at either end, an
+      // arch between.
+      const crown = groundY(map, cx, cz);
+      expect(crown).toBeCloseTo(0.66, 9);
+      expect(groundY(map, cx - 3, cz)).toBeCloseTo(0, 9);
+      expect(groundY(map, cx + 3, cz)).toBeCloseTo(0, 9);
+      expect(groundY(map, cx + 1.5, cz)).toBeCloseTo(crown * 0.75, 9);
+      // Right across the roadway: as far past its cells as the water lets
+      // you stray, and no further.
+      const edge = cz + 1 + BRIDGE_CLEARANCE;
+      expect(groundY(map, cx, edge - 0.01)).toBeCloseTo(crown, 9);
+      expect(groundY(map, cx, edge + 0.01)).toBe(0);
+      // It's a bridge like any other: a way across, and no water under it.
+      expect(onBridge(map, cx, cz)).toBe(true);
+      expect(parseMap(JSON.parse(serializeMap(map))).objects).toEqual(
+        map.objects,
+      );
+      // Turned, its arch turns with it.
+      const turned = bridged(6, 1, 45, "^");
+      const [tx, tz] = bridgesOf(turned)[0].pivot;
+      const d = 1.5 * Math.SQRT1_2;
+      expect(groundY(turned, tx + d, tz - d)).toBeCloseTo(crown * 0.75, 9);
+      expect(groundY(turned, tx + 1.5, tz)).toBe(0);
+    });
+
+    it("keeps a footbridge level, and apart from a brick one beside it", () => {
+      const map = bridged(6, 2);
+      const [b] = bridgesOf(map);
+      expect(b.kind).toBe("wood");
+      expect(groundY(map, ...b.pivot)).toBe(0);
+      for (let c = 0; c < 6; c++) paint(map, "objects", MID + c, MID + 2, "^");
+      expect(bridgesOf(parseMap(map)).map((x) => [x.kind, x.width])).toEqual([
+        ["wood", 2],
+        ["brick", 1],
+      ]);
+    });
+
     it("can be painted over water, and moved over it", () => {
       const map = bridged(3, 1);
       expect(parseMap(JSON.parse(serializeMap(map))).objects).toEqual(
@@ -186,6 +236,69 @@ describe("town map", () => {
       const map = bridged(5, 1);
       expect(onIce(map, 2.5, 0.5, 1)).toBe(false);
       expect(onIce(map, 2.5, 3, 1)).toBe(true);
+    });
+  });
+
+  describe("what stands on the water", () => {
+    const AFLOAT = ["l", "r", "w", "d"];
+    /** A pond, 13 cells across, in the middle. */
+    function pond() {
+      const map = emptyMap();
+      for (let r = MID - 6; r <= MID + 6; r++)
+        for (let c = MID - 6; c <= MID + 6; c++)
+          paint(map, "terrain", c, r, "~");
+      return map;
+    }
+
+    it("is kept in the file, on the water", () => {
+      let map = pond();
+      for (const [i, ch] of AFLOAT.entries())
+        paint(map, "objects", MID + i, MID, ch);
+      for (const [i, ch] of [..."hyPafWtuni"].entries())
+        paint(map, "objects", MID - 10 + i * 2, MID + 10, ch);
+      map = withFacing(map, MID + 2, MID, 3);
+      expect(parseMap(JSON.parse(serializeMap(map)))).toEqual(map);
+    });
+
+    it("isn't let ashore, nor what's ashore into the water", () => {
+      for (const ch of AFLOAT) {
+        const map = pond();
+        paint(map, "objects", MID + 10, MID, ch);
+        expect(() => parseMap(map)).toThrow(/only stands on water/);
+      }
+      for (const ch of "hyPafWtuniT") {
+        const map = pond();
+        paint(map, "objects", MID, MID, ch);
+        expect(() => parseMap(map)).toThrow(/standing in water/);
+      }
+    });
+
+    it("isn't let under a bridge, however it's turned", () => {
+      const map = pond();
+      for (let c = 0; c < 6; c++) paint(map, "objects", MID + c, MID, "#");
+      // Clear of the bridge as painted, under it once it's turned upright.
+      paint(map, "objects", MID + 3, MID + 2, "l");
+      paint(map, "objects", MID - 4, MID, "d");
+      expect(() => parseMap(map)).not.toThrow();
+      expect(pruneAfloat(map)).toBe(map);
+      const turned = withTurn(map, MID, MID, 90);
+      expect(() => parseMap(turned)).toThrow(/under a bridge/);
+      const cleared = pruneAfloat(turned);
+      expect(() => parseMap(cleared)).not.toThrow();
+      expect(cleared.objects[MID + 2][MID + 3]).toBe(".");
+      expect(cleared.objects[MID][MID - 4]).toBe("d");
+    });
+
+    it("moves about on the water and nowhere else", () => {
+      const map = pond();
+      paint(map, "objects", MID, MID, "w");
+      paint(map, "objects", MID + 10, MID, "f");
+      expect(moveObjects(map, MID, MID, 2, 1)?.objects[MID + 1][MID + 2]).toBe(
+        "w",
+      );
+      expect(moveObjects(map, MID, MID, 8, 0)).toBeNull();
+      expect(moveObjects(map, MID + 10, MID, -8, 0)).toBeNull();
+      expect(moveObjects(map, MID + 10, MID, 1, 0)).not.toBeNull();
     });
   });
 
@@ -234,11 +347,14 @@ describe("town map", () => {
       "@",
       "B",
       "I",
+      "F",
     ].entries()) {
       paint(map, "objects", MID + i * 2, MID, ch);
     }
     expect(() => parseMap(map)).not.toThrow();
-    expect(buildingsOf(parseMap(map)).map((b) => b.kind)).toContain("tower");
+    const kinds = buildingsOf(parseMap(map)).map((b) => b.kind);
+    expect(kinds).toContain("tower");
+    expect(kinds).toContain("hall");
   });
 
   it("has the Tower on the home island, its door toward the plaza", () => {
@@ -249,6 +365,145 @@ describe("town map", () => {
     expect(towers[0].door?.side).toBe("s");
     // Its old portal disc is gone.
     expect(homeMap.portals).not.toHaveProperty("56,5");
+  });
+
+  it("has one Town Hall, by far the biggest building in Town", () => {
+    const halls = buildingsOf(HOME_MAP).filter((b) => b.kind === "hall");
+    expect(halls).toHaveLength(1);
+    const [hall] = halls;
+    expect(hall.door).not.toBeNull();
+    const cells = (b: (typeof halls)[number]) =>
+      b.rects.reduce((n, r) => n + r.w * r.h, 0);
+    for (const b of buildingsOf(HOME_MAP)) {
+      if (b !== hall) expect(cells(hall)).toBeGreaterThan(cells(b) * 2);
+    }
+  });
+});
+
+describe("laid paving", () => {
+  /** Cobblestone `w` by `h` cells, from the island's middle (so from the
+   * world's origin), laid turned `deg`. */
+  const paved = (w: number, h: number, deg?: number) => {
+    const map = emptyMap();
+    for (let r = 0; r < h; r++) {
+      for (let c = 0; c < w; c++) paint(map, "terrain", MID + c, MID + r, "c");
+    }
+    return deg === undefined ? map : withPaving(map, MID, MID, deg);
+  };
+
+  it("lies turned about its middle, not where it was painted", () => {
+    const map = paved(6, 2, 45);
+    const [p] = pavingsOf(map);
+    expect(p.pivot).toEqual([3, 1]);
+    // Its length now runs up and to the right (as a building's would).
+    const d = 2.5 * Math.SQRT1_2;
+    expect(groundBlend(map, 3 + d, 1 - d).cobble).toBeCloseTo(1, 9);
+    expect(groundBlend(map, 3 + d, 1 - d).turn).toBeCloseTo(Math.PI / 4, 9);
+    // The end of it as painted is grass again.
+    expect(groundBlend(map, 5.5, 1)).toMatchObject({ cobble: 0, turn: 0 });
+    expect(groundBlend(map, 5.5, 1).grass).toBeCloseTo(1, 9);
+  });
+
+  it("has straight edges: half paving all along them", () => {
+    const map = paved(6, 2, 30);
+    const [c, s] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    for (const t of [-2.4, -1.3, 0, 0.7, 2.4]) {
+      // `t` along its long side, one cell out from its middle.
+      const edge = groundBlend(map, 3 + t * c + s, 1 - t * s + c);
+      expect(edge.cobble).toBeCloseTo(0.5, 9);
+      expect(edge.grass).toBeCloseTo(0.5, 9);
+    }
+  });
+
+  it("stays water where it's turned over some", () => {
+    const map = paved(6, 2);
+    for (let r = -4; r < 0; r++) {
+      for (let c = 0; c < 6; c++) paint(map, "terrain", MID + c, MID + r, "~");
+    }
+    const d = 2.5 * Math.SQRT1_2;
+    expect(groundBlend(withPaving(map, MID, MID, 45), 3 + d, 1 - d).wet).toBe(
+      groundBlend(map, 3 + d, 1 - d).wet,
+    );
+  });
+
+  it("is kept in the file, and forgotten once its first cell's painted away", () => {
+    const map = paved(3, 3, -35);
+    const back = parseMap(JSON.parse(serializeMap(map)));
+    expect(back.paving).toEqual({ [`${MID},${MID}`]: -35 });
+    expect(serializeMap(paved(3, 3))).not.toContain("paving");
+    const gone = { ...map, terrain: [...map.terrain] };
+    paint(gone, "terrain", MID, MID, ".");
+    expect(prunePaving(gone).paving).toEqual({});
+    expect(() => parseMap(JSON.parse(serializeMap(gone)))).toThrow(/paving/);
+  });
+});
+
+describe("Pepper", () => {
+  const [x, z] = HOME_MAP.spots.pepper;
+
+  it("stands out of doors, on clear ground", () => {
+    const [col, row] = cellAt(HOME_MAP, x, z);
+    expect([".", "g", "c"]).toContain(HOME_MAP.terrain[row][col]);
+    expect(HOME_MAP.objects[row][col]).toBe(".");
+  });
+
+  // Everywhere the app sends you to her it's "outside the Town Hall", and
+  // at its warehouse "by the steps".
+  it("stands by the Town Hall's steps", () => {
+    const [hall] = buildingsOf(HOME_MAP).filter((b) => b.kind === "hall");
+    const steps = hallPorch(hall);
+    expect(Math.hypot(x - steps.x, z - steps.z)).toBeLessThan(8);
+  });
+});
+
+describe("headlands", () => {
+  /** Out toward the north-west corner of the grid. */
+  const NW = { at: 315, width: 60, out: 5 };
+  /** A point `r` from the middle on the bearing `deg`. */
+  const toward = (deg: number, r: number): [number, number] => [
+    Math.sin((deg * Math.PI) / 180) * r,
+    -Math.cos((deg * Math.PI) / 180) * r,
+  ];
+
+  it("is land past the round edge, where it is and nowhere else", () => {
+    const round = emptyMap(40);
+    const map = withHeadlands(round, [NW]);
+    const [col, row] = cellAt(map, ...toward(315, 23));
+    expect(onIsland(round, col, row)).toBe(false);
+    expect(onIsland(map, col, row)).toBe(true);
+    expect(map.terrain[row][col]).toBe(".");
+    // The other corners are as they were.
+    for (const deg of [45, 135, 225]) {
+      const [c, r] = cellAt(map, ...toward(deg, 23));
+      expect(map.terrain[r][c]).toBe(OFF);
+    }
+    // You can walk out on it, as far short of its edge as anywhere.
+    const walk = petWalkable(map);
+    expect(walk(...toward(315, 21.5))).toBe(true);
+    expect(walk(...toward(315, 22.5))).toBe(false);
+    expect(walk(...toward(45, 17.5))).toBe(false);
+    expect(headlandAt(map, ...toward(285, 1))).toBe(0);
+    expect(parseMap(JSON.parse(serializeMap(map)))).toEqual(map);
+  });
+
+  it("takes what stood on it with it when it goes", () => {
+    const round = emptyMap(40);
+    const map = withHeadlands(round, [NW]);
+    const [col, row] = cellAt(map, ...toward(315, 22));
+    paint(map, "objects", col, row, "_");
+    const gone = withHeadlands(withFacing(map, col, row, 3), []);
+    expect(gone.objects).toEqual(round.objects);
+    expect(gone.terrain).toEqual(round.terrain);
+    expect(gone.facing).toEqual({});
+    expect(gone.headlands).toBeUndefined();
+  });
+
+  it("only goes where the grid has room for it", () => {
+    // Due north the round edge touches the grid's.
+    const north = { ...emptyMap(40), headlands: [{ ...NW, at: 0 }] };
+    expect(() => parseMap(north)).toThrow(/past the grid/);
+    const room = { ...withHeadlands(emptyMap(40), [NW]), room: "dark" };
+    expect(() => parseMap(room)).toThrow(/only an island/);
   });
 });
 
@@ -388,9 +643,8 @@ describe("the Lil Prince", () => {
   // Talking wins over the Crystal: were its reach to overlap his talk
   // range, E by the Crystal would open him instead.
   it("stands clear of the Crystal", () => {
-    const row = map.objects.findIndex((r) => r.includes("Q"));
-    const crystal = cellCenter(map, map.objects[row].indexOf("Q"), row);
-    expect(far(crystal)).toBeGreaterThan(TALK_RANGE + CRYSTAL_REACH);
+    const [{ x, z, reach }] = crystalsOf(map);
+    expect(far([x, z])).toBeGreaterThan(TALK_RANGE + reach);
   });
 
   it("stands on open ground, with room round him", () => {

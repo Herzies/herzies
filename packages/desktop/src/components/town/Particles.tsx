@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { ambient, gustAt, seasonNow } from "./ambient";
-import { chimneysOf } from "./Buildings";
+import { type Chimney, chimneysOf } from "./Buildings";
 import { FOOTPRINT_LIFE, footprints, printNow, Trail } from "./footprints";
 import { homeMode } from "./homeMode";
 import {
@@ -15,6 +15,7 @@ import {
   type TownMap,
   terrainAt,
 } from "./map";
+import { coughing, PRINCE_HOUSE, princeSmoke } from "./princeHousePlan";
 import { useTownRuntime } from "./runtime";
 
 /**
@@ -25,7 +26,14 @@ import { useTownRuntime } from "./runtime";
  * sprites (crisp squares, like the rest of the pixelated Town) or a small
  * instanced mesh, moved on the CPU — there are only ever a few hundred.
  */
-export function Particles({ map }: { map: TownMap }) {
+export function Particles({
+  map,
+  inTown,
+}: {
+  map: TownMap;
+  /** Who's in town (see World). */
+  inTown?: ReadonlySet<string>;
+}) {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
   // World size → pixels at distance 1, in the canvas's own (low-res)
@@ -40,7 +48,7 @@ export function Particles({ map }: { map: TownMap }) {
     <>
       <Fireflies map={map} />
       <Motes map={map} />
-      <Smoke map={map} />
+      <Smoke map={map} inTown={inTown} />
       <Butterflies map={map} />
       <FallingLeaves map={map} />
       <Snowfall />
@@ -317,50 +325,107 @@ function Motes({ map }: { map: TownMap }) {
   );
 }
 
-// --- Chimney smoke -----------------------------------------------------------
+// --- Smoke -------------------------------------------------------------------
 
 const PUFFS = 10;
 const SMOKE = new THREE.Color("#d9d6d0");
+const ENGINE_SMOKE = new THREE.Color("#7d7774");
+/** How thick a rocket's is, to a chimney's in the cold. */
+const ENGINE_THICK = 1.4;
+/** How much of its way up a puff gets in a second. */
+const SMOKE_RISE = 0.18;
 
-/** A slow column of puffs from every chimney, leaning downwind, widening
- * and fading as it rises. */
-function Smoke({ map }: { map: TownMap }) {
-  const chimneys = useMemo(() => chimneysOf(map), [map]);
-  const count = Math.max(1, chimneys.length * PUFFS);
+/** Something smoking: a chimney, or the engine of the Lil Prince's rocket,
+ * which isn't lit against the cold. It smokes all year, darker, in fatter
+ * puffs when it coughs. */
+type Smoking = Chimney & { engine: boolean };
+
+/** Everything that's smoking on the map. */
+const smokingOn = (map: TownMap): Smoking[] => [
+  ...chimneysOf(map).map((chimney) => ({ ...chimney, engine: false })),
+  ...cellsWhere(map, (c, r) => objectAt(map, c, r) === PRINCE_HOUSE).map(
+    ([col, row]) => ({
+      at: princeSmoke(map, col, row),
+      keeper: null,
+      engine: true,
+    }),
+  ),
+];
+
+/** A slow column of puffs from every chimney (and a crashed rocket),
+ * leaning downwind, widening and fading as it rises. A visitor's own only
+ * smokes while they're in town: the last of it rises away once they've
+ * left, and it starts up from the chimney again when they're back. */
+function Smoke({
+  map,
+  inTown,
+}: {
+  map: TownMap;
+  inTown?: ReadonlySet<string>;
+}) {
+  const smoking = useMemo(() => smokingOn(map), [map]);
+  /** Whether each one's fire is lit, and since when (either way). */
+  const fires = useMemo(
+    () =>
+      smoking.map(() => ({
+        lit: undefined as boolean | undefined,
+        since: Number.NEGATIVE_INFINITY,
+      })),
+    [smoking],
+  );
+  const count = Math.max(1, smoking.length * PUFFS);
   // Round puffs, not boxes.
   const pts = usePoints(count, THREE.NormalBlending, true);
   useLayoutEffect(() => {
-    for (let i = 0; i < count; i++) pts.color(i, SMOKE);
-  }, [pts, count]);
+    smoking.forEach(({ engine }, c) => {
+      for (let j = 0; j < PUFFS; j++) {
+        pts.color(c * PUFFS + j, engine ? ENGINE_SMOKE : SMOKE);
+      }
+    });
+  }, [pts, smoking]);
+  const allYear = smoking.some(({ engine }) => engine);
   const shown = useRef(false);
 
   useFrame(({ clock }) => {
     if (homeMode.full) return;
     // None (out of season): once faded, left as they are, see-through.
-    if (seasonNow.look.smoke <= 0 && !shown.current) return;
-    shown.current = seasonNow.look.smoke > 0;
+    const any = allYear || seasonNow.look.smoke > 0;
+    if (!any && !shown.current) return;
+    shown.current = any;
     const t = clock.elapsedTime;
     const wind = ambient.uWindDir.value;
-    chimneys.forEach(([x, y, z], c) => {
+    smoking.forEach(({ at: [x, y, z], keeper, engine }, c) => {
+      const thick = engine ? ENGINE_THICK : seasonNow.look.smoke;
+      const fire = fires[c];
+      const lit = !keeper || !inTown || inTown.has(keeper);
+      if (lit !== fire.lit) {
+        // First seen, it's been as it is all along.
+        if (fire.lit !== undefined) fire.since = t;
+        fire.lit = lit;
+      }
       // The same gusts as the trees (see swayInWind): the column leans
       // further as one rolls past the chimney.
       const gust = 0.6 + 0.8 * gustAt(x, z, t);
       for (let j = 0; j < PUFFS; j++) {
-        const age = (t * 0.18 + j / PUFFS + c * 0.37) % 1;
+        const age = (t * SMOKE_RISE + j / PUFFS + c * 0.37) % 1;
+        const born = t - age / SMOKE_RISE;
+        // Only what came out while the fire was lit.
+        const there = born >= fire.since ? lit : !lit;
         const drift = age * age * 2.5 * gust;
+        const fat = engine ? 1 + 0.9 * coughing(born) : 1;
         pts.set(
           c * PUFFS + j,
           x + wind.x * drift + Math.sin(t + j) * 0.08,
           y + age * 3.2,
           z + wind.y * drift,
-          0.35 + age * 0.9,
-          0.55 * (1 - age) * Math.min(1, age * 8) * seasonNow.look.smoke,
+          (0.35 + age * 0.9) * fat,
+          there ? 0.55 * (1 - age) * Math.min(1, age * 8) * thick : 0,
         );
       }
     });
     pts.flush();
   });
-  if (chimneys.length === 0) return null;
+  if (smoking.length === 0) return null;
   return (
     <points
       geometry={pts.geometry}
@@ -394,10 +459,13 @@ function wingGeometry(): THREE.BufferGeometry {
 const wings = wingGeometry();
 const wingMaterial = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 
+/** What butterflies come to: flowers, planters and arches of roses. */
+const IN_FLOWER: Record<string, true> = { "*": true, P: true, a: true };
+
 /** A few butterflies over the flower patches by day, fluttering about. */
 function Butterflies({ map }: { map: TownMap }) {
   const flies = useMemo(() => {
-    const beds = cellsWhere(map, (c, r) => objectAt(map, c, r) === "*");
+    const beds = cellsWhere(map, (c, r) => IN_FLOWER[objectAt(map, c, r)]);
     const rand = mulberry32(2024);
     const n = Math.min(MAX_BUTTERFLIES, Math.ceil(beds.length / 2));
     return Array.from({ length: n }, () => {

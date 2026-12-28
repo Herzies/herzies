@@ -61,7 +61,7 @@ function step(dx: number, dz: number): void {
     townSave.z = out.z;
     crossAshore(townSave.ship, going);
   } else {
-    keepOnIsland(home, reach, x, z, x + dx, z + dz, out);
+    keepOnIsland(home, x, z, x + dx, z + dz, out);
     townSave.x = out.x;
     townSave.z = out.z;
     crossAboard(home, going);
@@ -199,7 +199,7 @@ describe("walking on and off a sky ship", () => {
     expect(townSave.map).toBe("home");
     expect(alongPlank(p, townSave.x, townSave.z)).toBeCloseTo(3.5, 3);
     // Seen down to the pier.
-    seeOffPlank(home, reach);
+    seeOffPlank(home);
     const g = townLive.glide;
     expect(g).not.toBeNull();
     if (g) expect(Math.hypot(g.x, g.z)).toBeLessThan(reach);

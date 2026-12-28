@@ -47,6 +47,7 @@ export const RESERVED_KEYS: Readonly<Record<string, string>> = {
   KeyE: "talking and using things",
   KeyR: "the lute's stance",
   KeyF: "firing while aiming, and Social",
+  KeyG: "the band",
   Tab: "aiming",
   Escape: "closing windows",
   Enter: "the chat",
@@ -70,7 +71,6 @@ export const RESERVED_KEYS: Readonly<Record<string, string>> = {
 const BINDABLE = new Set([
   ...Array.from({ length: 10 }, (_, i) => `Digit${i}`),
   ...Array.from({ length: 10 }, (_, i) => `Numpad${i}`),
-  "KeyG",
   "KeyN",
   "KeyQ",
   "KeyV",

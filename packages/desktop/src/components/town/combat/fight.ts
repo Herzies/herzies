@@ -280,8 +280,9 @@ function raidView(r: RaidState, clock: Clock, you?: RaidView["you"]): RaidView {
   };
 }
 
-/** What a refused skill says, when the player can do something about it. */
-const REFUSALS: Record<SkillRefusal, string> = {
+/** What a refused skill says, when the player can do something about it
+ * (the room's refusals, and the ones the app can see coming). */
+export const REFUSALS: Record<SkillRefusal, string> = {
   "no-target": "No one knocked out near enough to bring back.",
   "not-yet": "That only works once the fight is on.",
   instrument: "Your class's skills need its instrument in your main hand.",
@@ -523,6 +524,9 @@ export function handleBossMessage(m: ServerMessage, clock: Clock): void {
       // Who you are in the room, fight or not (a resurrect in town is
       // drawn by entity).
       bossFight.you = m.you;
+      // A new room: nobody's known to be healing here (the Wilds says
+      // who is next, a fight in its state below).
+      resetHealers();
       if (!m.fight) {
         // Back into a room with no fight on (it ended while we were away,
         // or the room started over): what we had is over. The end screen

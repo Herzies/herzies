@@ -1,56 +1,118 @@
 import { Html } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { CylinderCollider } from "@react-three/rapier";
-import { useLayoutEffect, useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useTutorial } from "../../lib/tutorial";
-import { ambient, inSeason } from "./ambient";
+import { ambient } from "./ambient";
+import { ATTUNE_CAST_MS, crystalCast, useAttuning } from "./attune";
+import { useCastsShadows } from "./castsShadows";
+import { reducedMotion } from "./combat/state";
+import {
+  clearGlassMaterial,
+  crystalOrder,
+  glassLampShadow,
+  glassShadow,
+} from "./crystalGlass";
+import {
+  crystalNow,
+  diamondMaterial,
+  haloMaterial,
+  motesMaterial,
+  ringMaterial,
+  ringShows,
+  shaftMaterial,
+  stoneMaterial,
+} from "./crystalLight";
 import {
   CRYSTAL_GEOMETRY,
-  type CrystalUniforms,
-  crystalMaterial,
-  FLOAT_Y,
   HALO_GEOMETRY,
-  haloMaterial,
-  MOTE_GEOMETRY,
-  motesMaterial,
-  PLINTH_GEOMETRY,
-  PLINTH_R,
-  RING_GEOMETRY,
-  ringMaterial,
   SHARD_GEOMETRY,
-  SHARD_SPOTS,
 } from "./crystalModel";
+import {
+  CAMP_SIZE,
+  CRYSTAL_HALF,
+  CRYSTAL_Y,
+  DIAMONDS,
+  FOOT_R,
+  GROWN,
+  LIFTING,
+  MOTE_GEOMETRY,
+  PLINTH_GEOMETRY,
+  RING_GEOMETRY,
+  ROCK_GEOMETRY,
+  ROCKS,
+  SHAFT_GEOMETRY,
+  TOWN_SIZE,
+} from "./crystalMonument";
+import {
+  type CrystalCue,
+  type CrystalMotion,
+  crystalAfterglow,
+  crystalFlash,
+  crystalLightLevel,
+  restingCrystal,
+  stepCrystal,
+} from "./crystalMotion";
 import { crystalAlwaysShown, crystalLive, useCrystal } from "./crystalState";
 import { homeMode } from "./homeMode";
 import { cellCenter, groundY, objectAt, type TownMap } from "./map";
-import { townSave } from "./runtime";
 
-// The Crystal: a faceted crystal floating over a stone plinth. Listening
-// charges it (see @herzies/shared crystal.ts); walk up and press E to attune
-// and take what it's holding. It is its own meter — the glow, the pulse and
-// the motes round it grow as it fills, so you can read it from across Town.
+// The Crystal: Town's landmark, a tall crystal of clear cut glass floating
+// over a plinth of rough stone, with small diamonds of the same cut circling
+// it. Listening charges it (see @herzies/shared crystal.ts); walk up and press
+// E to attune and take what it's holding. It is its own meter: it goes from
+// dusty blue to glowing aqua, and the rocks round its foot lift off the ground
+// one by one. A small one stands by the camp on the Wilds. Its shapes are
+// crystalMonument.ts, its glass crystalGlass.ts, its light crystalLight.ts,
+// how it moves crystalMotion.ts.
 
 /** The map char for the Crystal ("quartz"). Painted with Q in the editor. */
 export const CRYSTAL = "Q";
 
-/** Where a Crystal stands. */
-export type CrystalSpot = { x: number; y: number; z: number };
+/** Where a Crystal stands, and how big it is there. */
+export type CrystalSpot = {
+  x: number;
+  y: number;
+  z: number;
+  /** Times the size its shapes are made at (see crystalMonument.ts). */
+  size: number;
+  /** How far out from its middle you bump into it. */
+  foot: number;
+  /** How close you need to be to attune, from its middle. */
+  reach: number;
+  /** How high over the ground the crystal's middle floats, and how far its
+   * tip is above that. */
+  middle: number;
+  half: number;
+};
+
+/** How far past the plinth it can be attuned from: a couple of steps, the
+ * same for a big one and a small one. */
+const STEPS_OUT = 1.64;
 
 /** Every Crystal on the map. */
 export function crystalsOf(map: TownMap): CrystalSpot[] {
+  const size = map.id === "wilds" ? CAMP_SIZE : TOWN_SIZE;
+  const foot = FOOT_R * size;
   const out: CrystalSpot[] = [];
   for (let row = 0; row < map.size; row++)
     for (let col = 0; col < map.size; col++) {
       if (objectAt(map, col, row) !== CRYSTAL) continue;
       const [x, z] = cellCenter(map, col, row);
-      out.push({ x, y: groundY(map, x, z), z });
+      out.push({
+        x,
+        y: groundY(map, x, z),
+        z,
+        size,
+        foot,
+        reach: foot + STEPS_OUT,
+        middle: CRYSTAL_Y * size,
+        half: CRYSTAL_HALF * size,
+      });
     }
   return out;
 }
-
-/** How close you need to be to attune. */
-export const CRYSTAL_REACH = 2.8;
 
 /** The Crystal within reach, nearest first (null: none). */
 export function crystalNear(
@@ -59,30 +121,89 @@ export function crystalNear(
   z: number,
 ): CrystalSpot | null {
   let best: CrystalSpot | null = null;
-  let reach = CRYSTAL_REACH;
+  let nearest = Number.POSITIVE_INFINITY;
   for (const c of crystals) {
     const d = Math.hypot(x - c.x, z - c.z);
-    if (d < reach) {
-      reach = d;
+    if (d < c.reach && d < nearest) {
+      nearest = d;
       best = c;
     }
   }
   return best;
 }
 
-const uCharge = { value: 0 };
-const uBurst = { value: 0 };
-/** The Town's Crystals share one set: they show the same resonance. */
-const uniforms: CrystalUniforms = { uTime: ambient.uTime, uCharge, uBurst };
+/** How far it sinks while dormant, its point down in the plinth's hollow. */
+const DORMANT_SINK = 0.36;
+/** Over the crystal's tip, where the "!" hangs: as far over a small one's,
+ * being as big itself. */
+const MARKER_UP = 0.6;
+/** How strong the burst's light is with motion reduced: a glow, no flash. */
+const GENTLE_BURST = 0.3;
+/** The Town's Crystals share how they are: they show the same resonance. */
+const motion = restingCrystal();
+const cue: CrystalCue = {
+  charge: 0,
+  awake: false,
+  burstAt: 0,
+  now: 0,
+  cast: null,
+};
 
-const plinthMaterial = inSeason(
-  new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
-);
+/** How strongly it lights the square at night (read by NightLights). */
+export function crystalGlow(): number {
+  return crystalLightLevel(motion);
+}
 
-/** How long the attune flash lasts, seconds. */
-const BURST_SECONDS = 1.4;
-/** Past this, the crystal and its motes stop animating (still drawn). */
-const ANIMATE_REACH = 60;
+/** How far in from where they lie the rocks hang, over the plinth's lowest
+ * step: clear of whoever stands beside it. */
+const HANG_IN = 0.45;
+const place = new THREE.Matrix4();
+const at = new THREE.Vector3();
+const turned = new THREE.Quaternion();
+const euler = new THREE.Euler(0, 0, 0, "YXZ");
+const size = new THREE.Vector3();
+
+/** Puts the rocks where they are: lying round the foot, or hanging in the
+ * air, one after another as it fills. */
+function placeRocks(mesh: THREE.InstancedMesh, m: CrystalMotion): void {
+  const charge = m.charge * m.awake;
+  for (let i = 0; i < ROCKS.length; i++) {
+    const { deg, out, size: s, yaw, lifts } = ROCKS[i];
+    const up = lifts
+      ? THREE.MathUtils.smoothstep(charge * LIFTING - lifts.turn, 0, 1)
+      : 0;
+    const a = THREE.MathUtils.degToRad(deg);
+    const r = out - up * (HANG_IN - 0.3 * m.reach);
+    const lying = s * 0.3;
+    const hanging =
+      (lifts?.to ?? 0) +
+      0.07 * Math.sin(m.pulse * 0.6 + i * 2.1) +
+      // Higher as the attune draws it all together.
+      0.35 * Math.abs(m.reach);
+    at.set(Math.sin(a) * r, lying + (hanging - lying) * up, Math.cos(a) * r);
+    turned.setFromEuler(euler.set(0.5 * up, yaw, 0.35 * up));
+    mesh.setMatrixAt(i, place.compose(at, turned, size.setScalar(s)));
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+}
+
+/** Puts the diamonds round the crystal's middle: circling it, drawn in and
+ * thrown out. */
+function placeDiamonds(mesh: THREE.InstancedMesh, m: CrystalMotion): void {
+  for (let i = 0; i < DIAMONDS.length; i++) {
+    const d = DIAMONDS[i];
+    const a = d.a + m.orbit * d.turns;
+    const r = d.out + m.reach * d.gives;
+    at.set(
+      Math.sin(a) * r,
+      d.y + 0.1 * Math.sin(m.pulse * 0.5 + i * 1.7) * m.awake,
+      Math.cos(a) * r,
+    );
+    turned.setFromEuler(euler.set(0, a, d.tilt));
+    mesh.setMatrixAt(i, place.compose(at, turned, size.setScalar(d.scale)));
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+}
 
 function OneCrystal({
   spot,
@@ -93,125 +214,111 @@ function OneCrystal({
    * it, as over a visitor's head. */
   marked: boolean;
 }) {
-  const materials = useMemo(
-    () => ({
-      crystal: crystalMaterial(uniforms),
-      halo: haloMaterial(uniforms),
-      motes: motesMaterial(uniforms),
-      ring: ringMaterial(uniforms),
-    }),
-    [],
-  );
-  useLayoutEffect(
-    () => () => {
-      for (const m of Object.values(materials)) m.dispose();
-    },
-    [materials],
-  );
-  const refs = useMemo(
-    () => ({
-      spin: null as THREE.Group | null,
-      shards: null as THREE.Group | null,
-      ring: null as THREE.Mesh | null,
-      marker: null as HTMLDivElement | null,
-    }),
-    [],
-  );
-  useFrame(({ clock }, dt) => {
-    const t = clock.elapsedTime;
+  const casts = useCastsShadows();
+  const float = useRef<THREE.Group>(null);
+  const crystal = useRef<THREE.Mesh>(null);
+  const diamonds = useRef<THREE.InstancedMesh>(null);
+  const rocks = useRef<THREE.InstancedMesh>(null);
+  const shaft = useRef<THREE.Mesh>(null);
+  const ring = useRef<THREE.Mesh>(null);
+  const marker = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const color = new THREE.Color();
+    for (const [i, rock] of ROCKS.entries())
+      rocks.current?.setColorAt(i, color.set(rock.color));
+  }, []);
+  useFrame(({ camera }) => {
     // The "!" goes with the world on the way Home, as a visitor's does.
-    if (refs.marker) refs.marker.style.opacity = String(1 - homeMode.worldFade);
-    // Ease the charge toward the live value so a sync's jump glides (5% of
-    // the way per 60th of a second, at any frame rate).
-    uCharge.value +=
-      (crystalLive.charge - uCharge.value) * (1 - 0.95 ** (dt * 60));
-    const since = performance.now() / 1000 - crystalLive.burstAt;
-    const burst =
-      since >= 0 && since < BURST_SECONDS
-        ? (1 - since / BURST_SECONDS) ** 2
-        : 0;
-    uBurst.value = burst;
-    if (Math.hypot(townSave.x - spot.x, townSave.z - spot.z) > ANIMATE_REACH)
-      return;
-    const fill = Math.min(1, uCharge.value);
-    if (refs.spin) {
-      refs.spin.rotation.y = t * (0.25 + fill * 0.5);
-      refs.spin.position.y = FLOAT_Y + Math.sin(t * 1.3) * 0.08 + burst * 0.25;
-      refs.spin.scale.setScalar(1 + burst * 0.2);
+    if (marker.current)
+      marker.current.style.opacity = String(1 - homeMode.worldFade);
+    if (homeMode.full) return;
+    const m = motion;
+    if (float.current)
+      float.current.position.y =
+        CRYSTAL_Y +
+        Math.sin(m.pulse * 0.7) * 0.08 * m.awake -
+        DORMANT_SINK * (1 - m.awake) +
+        // Down a little as it gathers itself, and up as it goes off.
+        m.reach * 0.12;
+    if (crystal.current) {
+      at.setFromMatrixPosition(crystal.current.matrixWorld);
+      at.applyMatrix4(camera.matrixWorldInverse);
+      crystal.current.renderOrder = crystalOrder(
+        at.z > ambient.uPlayerView.value.z,
+      );
+      crystal.current.rotation.y = m.turn;
+      const squeeze = GROWN * (1 + m.reach * 0.055);
+      crystal.current.scale.set(squeeze, GROWN * (1 + m.reach * 0.03), squeeze);
     }
-    if (refs.shards) {
-      refs.shards.rotation.y = -t * (0.4 + fill * 0.8);
-      refs.shards.position.y = FLOAT_Y + Math.sin(t * 0.9) * 0.05;
-    }
-    if (refs.ring) {
-      refs.ring.visible = burst > 0;
-      refs.ring.scale.setScalar(0.5 + (1 - burst) * 4);
-    }
+    if (diamonds.current) placeDiamonds(diamonds.current, m);
+    if (rocks.current) placeRocks(rocks.current, m);
+    if (shaft.current) shaft.current.visible = crystalNow.uBurst.value > 0;
+    if (ring.current) ring.current.visible = ringShows(m.since);
   });
   return (
-    <group position={[spot.x, spot.y, spot.z]}>
+    <group position={[spot.x, spot.y, spot.z]} scale={spot.size}>
       <mesh
         geometry={PLINTH_GEOMETRY}
-        material={plinthMaterial}
-        castShadow
+        material={stoneMaterial}
+        castShadow={casts}
         receiveShadow
       />
-      <group
-        ref={(g) => {
-          refs.spin = g;
-        }}
-        position-y={FLOAT_Y}
-      >
+      {/* Instanced things are culled by where they first stood: never here. */}
+      <instancedMesh
+        ref={rocks}
+        args={[ROCK_GEOMETRY, stoneMaterial, ROCKS.length]}
+        castShadow={casts}
+        receiveShadow
+        frustumCulled={false}
+      />
+      <group ref={float} position-y={CRYSTAL_Y}>
         <mesh
+          ref={crystal}
           geometry={CRYSTAL_GEOMETRY}
-          material={materials.crystal}
-          castShadow
+          material={clearGlassMaterial}
+          castShadow={casts}
+          customDepthMaterial={glassShadow}
+          customDistanceMaterial={glassLampShadow}
+        />
+        <instancedMesh
+          ref={diamonds}
+          args={[SHARD_GEOMETRY, diamondMaterial, DIAMONDS.length]}
+          frustumCulled={false}
+        />
+        {/* Turned to the camera and spread by its shader. */}
+        <mesh
+          geometry={HALO_GEOMETRY}
+          material={haloMaterial}
+          frustumCulled={false}
+        />
+        <mesh
+          ref={shaft}
+          geometry={SHAFT_GEOMETRY}
+          material={shaftMaterial}
+          frustumCulled={false}
+          visible={false}
         />
       </group>
-      <group
-        ref={(g) => {
-          refs.shards = g;
-        }}
-        position-y={FLOAT_Y}
-      >
-        {SHARD_SPOTS.map((s, i) => (
-          <mesh
-            // biome-ignore lint/suspicious/noArrayIndexKey: fixed shards
-            key={i}
-            geometry={SHARD_GEOMETRY}
-            material={materials.crystal}
-            position={s.position}
-            rotation-z={s.tilt}
-          />
-        ))}
-      </group>
-      <mesh
-        geometry={HALO_GEOMETRY}
-        material={materials.halo}
-        position-y={FLOAT_Y}
-        frustumCulled={false}
-      />
       <points
         geometry={MOTE_GEOMETRY}
-        material={materials.motes}
-        position-y={FLOAT_Y}
+        material={motesMaterial}
         frustumCulled={false}
       />
       <mesh
-        ref={(m) => {
-          refs.ring = m;
-        }}
+        ref={ring}
         geometry={RING_GEOMETRY}
-        material={materials.ring}
-        position-y={0.05}
+        material={ringMaterial}
+        position-y={0.08}
         visible={false}
       />
       {marked && (
-        <Html position={[0, FLOAT_Y + 1.3, 0]} center zIndexRange={[20, 0]}>
+        <Html
+          position={[0, CRYSTAL_Y + CRYSTAL_HALF + MARKER_UP / spot.size, 0]}
+          center
+          zIndexRange={[20, 0]}
+        >
           <div
-            ref={(el) => {
-              refs.marker = el;
-            }}
+            ref={marker}
             role="img"
             aria-label="The Crystal is waiting for you"
             className="town-new-marker pointer-events-none font-bold leading-none"
@@ -224,13 +331,40 @@ function OneCrystal({
   );
 }
 
-/** Every Crystal on the map. */
+/**
+ * Every Crystal on the map. Until the server turns the Crystal on it stands
+ * dormant: no light in it, sunk down into its plinth, and nothing to press
+ * E for (see TownCanvas). It's the middle of Town, so it's never not there.
+ */
 export function Crystals({ map }: { map: TownMap }) {
   const spots = useMemo(() => crystalsOf(map), [map]);
-  // Not there at all until the server turns the Crystal on.
-  const enabled = useCrystal()?.enabled === true || crystalAlwaysShown;
-  const marked = useTutorial().step === "attune";
-  if (!enabled) return null;
+  const awake = useCrystal()?.enabled === true || crystalAlwaysShown;
+  const attuning = useAttuning();
+  const marked = useTutorial().step === "attune" && awake;
+  useFrame((_, dt) => {
+    if (homeMode.full || spots.length === 0) return;
+    const now = performance.now();
+    cue.charge = crystalLive.charge;
+    cue.awake = awake;
+    cue.burstAt = crystalLive.burstAt;
+    cue.now = now / 1000;
+    // Held drawn in from the cast's end till the server's answered.
+    cue.cast = attuning
+      ? Math.min(1, Math.max(0, (now - crystalCast.from) / ATTUNE_CAST_MS))
+      : null;
+    stepCrystal(motion, cue, dt);
+    crystalNow.uCharge.value = motion.charge * motion.awake;
+    crystalNow.uAwake.value = motion.awake;
+    crystalNow.uPulse.value = motion.pulse;
+    crystalNow.uRise.value = motion.rise;
+    crystalNow.uReach.value = motion.reach;
+    const afterglow = crystalAfterglow(motion.since);
+    const strong = reducedMotion() ? GENTLE_BURST : 1;
+    crystalNow.uGlass.value = Math.max(crystalNow.uCharge.value, afterglow);
+    crystalNow.uFlash.value = crystalFlash(motion.since) * strong;
+    crystalNow.uBurst.value = afterglow * strong;
+    crystalNow.uSince.value = Math.min(motion.since, 1e3);
+  });
   return (
     <>
       {spots.map((s) => (
@@ -243,15 +377,13 @@ export function Crystals({ map }: { map: TownMap }) {
 /** The plinth is solid; you attune from beside it. */
 export function CrystalColliders({ map }: { map: TownMap }) {
   const spots = useMemo(() => crystalsOf(map), [map]);
-  const enabled = useCrystal()?.enabled === true || crystalAlwaysShown;
-  if (!enabled) return null;
   return (
     <>
       {spots.map((s) => (
         <CylinderCollider
           key={`crystal${s.x},${s.z}`}
-          args={[0.6, PLINTH_R * 0.9]}
-          position={[s.x, s.y + 0.6, s.z]}
+          args={[1, s.foot]}
+          position={[s.x, s.y + 1, s.z]}
         />
       ))}
     </>

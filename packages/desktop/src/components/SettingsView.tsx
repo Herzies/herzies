@@ -1,4 +1,5 @@
 import {
+  type BandInvitePref,
   CLASS_DEFS,
   CLASS_IDS,
   type HerzieClass,
@@ -8,6 +9,7 @@ import {
 } from "@herzies/shared";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { useEffect, useState } from "react";
+import { bandCall } from "../lib/band";
 import { notify } from "../lib/notices";
 import { IS_MAC } from "../lib/platform";
 import { restartTutorial } from "../lib/tutorial";
@@ -52,6 +54,13 @@ const TELEPORTS = [["home", "Home"]] as const;
 
 /** Privacy > Duel requests: who may challenge you. */
 const DUEL_REQUESTS: readonly (readonly [DuelRequests, string])[] = [
+  ["everyone", "Everyone"],
+  ["friends", "Friends only"],
+  ["nobody", "Nobody"],
+];
+
+/** Privacy > Band invites: who may invite you to a band. */
+const BAND_INVITES: readonly (readonly [BandInvitePref, string])[] = [
   ["everyone", "Everyone"],
   ["friends", "Friends only"],
   ["nobody", "Nobody"],
@@ -229,6 +238,24 @@ export function SettingsView({
   const fpsShown = useFpsShown();
   const bpmShown = useBpmShown();
   const [duelRequests, setDuelRequestsShown] = useState(readDuelRequests);
+  // Band invites: the server holds it (invites arrive while you're away),
+  // so the choice shows at once and goes back if the server refuses it.
+  const [bandInvitesChosen, setBandInvitesChosen] =
+    useState<BandInvitePref | null>(null);
+  const bandInvitesSaved = state.band?.invitePref ?? "everyone";
+  const bandInvites = bandInvitesChosen ?? bandInvitesSaved;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what the server says now wins over an older choice
+  useEffect(() => {
+    setBandInvitesChosen(null);
+  }, [bandInvitesSaved]);
+  const chooseBandInvites = async (pref: BandInvitePref) => {
+    if (pref === bandInvites) return;
+    setBandInvitesChosen(pref);
+    const reply = await bandCall(herzies.bandSetInvitePref(pref));
+    if (reply.ok) return;
+    setBandInvitesChosen(null);
+    notify(reply.error);
+  };
   const pixelSize = useTownPixelSize();
   const supersample = useTownSupersample();
   const [tab, setTab] = useState<SettingsTab>("Account");
@@ -267,6 +294,9 @@ export function SettingsView({
     { key: "J", label: "Stats" },
     { key: "K", label: "Skills" },
     { key: "F", label: "Social" },
+    { key: "G", label: "Band" },
+    { key: "U", label: "Quests" },
+    { key: "L", label: "Leaderboard" },
     { key: "P", label: "Premium shop" },
     { key: "⌘,", label: "Settings" },
     { key: "C", label: "Open chat" },
@@ -481,6 +511,35 @@ export function SettingsView({
               anyone else are turned down for you, quietly.
             </div>
           </div>
+          {/* Hidden on a server from before bands. */}
+          {state.band && (
+            <div>
+              <div className="mb-1.5 text-ui">Band invites</div>
+              <div className="flex gap-1.5">
+                {BAND_INVITES.map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    className={cn(
+                      "btn",
+                      bandInvites === v
+                        ? "border-cyan text-cyan"
+                        : "border-[#555] text-text-dim",
+                    )}
+                    aria-pressed={bandInvites === v}
+                    disabled={!state.isOnline}
+                    onClick={() => chooseBandInvites(v)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-1 text-ui-sm text-text-dim">
+                Who can invite you to a band or ask you to sign a charter.
+                Anyone else is told you aren't accepting invites.
+              </div>
+            </div>
+          )}
         </div>
       )}
 

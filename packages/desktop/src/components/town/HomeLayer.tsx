@@ -6,6 +6,7 @@ import { ambient } from "./ambient";
 import { townLook } from "./depth";
 import { homeMode } from "./homeMode";
 import { townSave } from "./runtime";
+import { townLamps } from "./townLamps";
 
 /**
  * The layer Home's things are on: your herzie, what's dropped around it,
@@ -34,7 +35,6 @@ export function dropFromHome(object: THREE.Object3D): void {
 type Lit = THREE.Light & { shadow?: THREE.LightShadow };
 
 const WHITE = new THREE.Color(1, 1, 1);
-const BLACK = new THREE.Color(0, 0, 0);
 
 /** How often (seconds) the lights are looked for again: the day cycle and
  * the lamps come and go with the island. */
@@ -43,7 +43,7 @@ const LIGHTS_EVERY = 0.5;
 /**
  * Draws Home's layer over the finished frame, after the composer (which
  * draws at priority 1). Its things get their light from the world's own
- * lights (put on the layer too) and, while the world's still drawn, its
+ * lights (put on the layer too), its lamps, and, while it's still drawn, its
  * shadows: the shadow maps it already drew are kept, so nothing shades
  * differently in the second drawing. Settled at Home, the canvas is cleared
  * to see-through first (the composer's standing down: see Post), and no
@@ -81,7 +81,7 @@ export function HomeLayer() {
     () => ({
       sun: new THREE.Vector3(),
       light: new THREE.Color(),
-      lamp: new THREE.Color(),
+      lamps: 0,
       studioSun: new THREE.Vector3(),
       intensity: [] as number[],
       shadow: [] as number[],
@@ -113,7 +113,7 @@ export function HomeLayer() {
     // The herzies' own light (their bands are lit by these, not three's).
     saved.sun.copy(ambient.uSun.value);
     saved.light.copy(ambient.uLight.value);
-    saved.lamp.copy(ambient.uLampColor.value);
+    saved.lamps = townLamps.strength;
     const ws = lights.current;
     saved.intensity.length = saved.shadow.length = 0;
 
@@ -151,6 +151,7 @@ export function HomeLayer() {
         if (l.shadow) l.shadow.intensity *= 1 - k;
         if (l.castShadow && !l.shadow?.map) unmapped = true;
       }
+      townLamps.strength *= 1 - k;
       if (!full || !unmapped) gl.shadowMap.autoUpdate = false;
       // The studio's sun, turned with Home's camera (Home's view had its
       // camera on +z).
@@ -171,12 +172,11 @@ export function HomeLayer() {
       studio.sun.target.updateMatrixWorld();
       ambient.uSun.value.lerp(saved.studioSun, k).normalize();
       ambient.uLight.value.lerp(WHITE, k);
-      ambient.uLampColor.value.lerp(BLACK, k);
       gl.render(scene, camera);
     } finally {
       ambient.uSun.value.copy(saved.sun);
       ambient.uLight.value.copy(saved.light);
-      ambient.uLampColor.value.copy(saved.lamp);
+      townLamps.strength = saved.lamps;
       studio.hemi.intensity = studio.sun.intensity = 0;
       // Only those dimmed (all of them, unless it threw part way).
       for (let i = 0; i < saved.intensity.length; i++) {

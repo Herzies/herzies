@@ -1,5 +1,5 @@
 import { useFrame } from "@react-three/fiber";
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { Dock } from "./airship/Dock";
 import { Birds } from "./Birds";
@@ -12,7 +12,8 @@ import { DayLight, type ShadowFocus } from "./DayLight";
 import { HAZE_START } from "./depth";
 import { Ground } from "./Ground";
 import { DistantIslands, HomeIsland, SKY, Sky } from "./Islands";
-import { islandRadius, type TownMap } from "./map";
+import { NightLights } from "./Lamps";
+import { islandRadius, islandReach, type TownMap } from "./map";
 import { Particles } from "./Particles";
 import { Props } from "./Props";
 import { Weather } from "./Rain";
@@ -20,6 +21,7 @@ import { Room } from "./Room";
 import { HOME_MAP, TOWN_MAPS_LOCAL } from "./runtime";
 import type { Season } from "./Seasons";
 import { TowerHall } from "./TowerHall";
+import { TownHall } from "./TownHall";
 import { compileUnseen } from "./vfx/warmup";
 import { WEATHER_ON } from "./weather";
 
@@ -52,8 +54,9 @@ export function mapId(map: TownMap): number {
  * the ship is nearest: drawn in full, the others as they look from afar.
  * Every island keeps its place in the tree (keyed by id) whichever is
  * nearest, so changing which costs a few small things, not a rebuild —
- * and no shaders: every island lights as many lamps (see lightPools), and
- * everything in the sky was compiled as it came up (see Precompile).
+ * and no shaders: as many lamps cast shadows on every island (see
+ * castersOn), and everything in the sky was compiled as it came up (see
+ * Precompile).
  */
 export function World({
   map = HOME_MAP,
@@ -62,8 +65,9 @@ export function World({
   hour,
   season,
   shadows,
+  inTown,
   coarseSky = false,
-  everyLight = false,
+  lampShadows = true,
   onCompiled,
 }: {
   /** Show the world at this hour of the day (default: the local clock). */
@@ -80,15 +84,17 @@ export function World({
   /** Where the sun's shadows fall, frame by frame (default: all of the
    * island; see DayLight). Given, the light isn't remounted per island. */
   shadows?: ShadowFocus;
+  /** Who's in town, as the map's `spots` calls them: a visitor's chimney
+   * only smokes while they are (default: everyone is). */
+  inTown?: ReadonlySet<string>;
   /** The other islands' ground built coarse: for a sky that's only ever
    * seen from far off (the website's), where it's a fraction of the
    * building and looks the same. */
   coarseSky?: boolean;
-  /** Every lamp post and window on `map` alight at night, not only the
-   * ones nearest the player: for a town looked at whole, with nobody
-   * walking it (the website's). Each is paid for in the first frame (see
-   * NightLights). */
-  everyLight?: boolean;
+  /** The lamps nearest the player cast shadows at night. Not for a town
+   * looked at whole, with nobody walking it (the website's): each is the
+   * world drawn over again. */
+  lampShadows?: boolean;
   /** Told once what's here has its shaders compiled, and can be drawn
    * without stopping for them (see Precompile). */
   onCompiled?: () => void;
@@ -97,9 +103,13 @@ export function World({
   const champions = given ?? live;
   // Rooms (the boss's cave, the Tower's hall) aren't islands in anyone's
   // sky, nor are decks.
-  const rest = (others ?? [...TOWN_MAPS_LOCAL.values()]).filter(
-    (m) => m.id !== map.id && !m.room && !m.ship,
-  );
+  const islands = useMemo(() => {
+    if (map.room) return [map];
+    const rest = (others ?? [...TOWN_MAPS_LOCAL.values()]).filter(
+      (m) => m.id !== map.id && !m.room && !m.ship,
+    );
+    return [map, ...rest].sort((a, b) => (a.id < b.id ? -1 : 1));
+  }, [map, others]);
   const [ox, oy, oz] = map.origin;
   if (map.room) {
     return (
@@ -123,13 +133,13 @@ export function World({
           </>
         )}
         <Props map={map} champions={champions} />
+        <NightLights map={map} islands={islands} />
         <Particles map={map} />
         {/* (Not the light's key: they're side by side.) */}
         <Precompile key={`shaders:${map.id}`} onCompiled={onCompiled} />
       </>
     );
   }
-  const islands = [map, ...rest].sort((a, b) => (a.id < b.id ? -1 : 1));
   return (
     <>
       <color attach="background" args={[SKY.horizon]} />
@@ -142,9 +152,10 @@ export function World({
         key={shadows ? "focused" : `${map.id}:${map.size}`}
         hour={hour}
         season={season}
-        radius={islandRadius(map)}
+        radius={islandReach(map)}
         focus={shadows}
       />
+      <NightLights map={map} islands={islands} shadows={lampShadows} />
       <group position={[-ox, -oy, -oz]}>
         <DistantIslands
           avoid={islands.map((m) => ({
@@ -160,7 +171,8 @@ export function World({
             full={m.id === map.id}
             champions={champions}
             coarse={coarseSky}
-            everyLight={everyLight}
+            hour={hour}
+            inTown={inTown}
           />
         ))}
       </group>
@@ -214,43 +226,41 @@ function Precompile({ onCompiled }: { onCompiled?: () => void }) {
 const OFFSCREEN = new THREE.WebGLRenderTarget(1, 1);
 
 /** An island where it floats. `full`: the one you're on (or nearest),
- * with its lights and life; else as seen across the sky — its rock,
- * ground and what stands on it, the little things left out, nothing lit,
- * and its ground coarse until the fine one's been built ahead (see
- * Ground's `far`). */
+ * with its life; else as seen across the sky — its rock, ground and what
+ * stands on it, the little things left out, and its ground coarse until
+ * the fine one's been built ahead (see Ground's `far`). */
 function Island({
   map,
   full,
   champions,
   coarse,
-  everyLight,
+  hour,
+  inTown,
 }: {
   map: TownMap;
   full: boolean;
   champions: Champions;
   /** Its ground built coarse when it's across the sky (see World). */
   coarse: boolean;
-  /** Every lamp post and window alight at night (see World). */
-  everyLight: boolean;
+  /** The hour the World shows (see World): the Town Hall's clock tells it. */
+  hour?: Hour;
+  /** Who's in town (see World). */
+  inTown?: ReadonlySet<string>;
 }) {
   return (
     <CastsShadows.Provider value={full}>
       <group position={map.origin}>
-        <HomeIsland radius={islandRadius(map)} />
+        <HomeIsland radius={islandRadius(map)} headlands={map.headlands} />
         <Ground map={map} coarse={coarse && !full} far={!full} />
-        <Props
-          map={map}
-          champions={champions}
-          backdrop={!full}
-          everyLight={everyLight}
-        />
+        <Props map={map} champions={champions} backdrop={!full} />
         <Dock map={map} />
+        <Bunting map={map} far={!full} />
         {full && (
           <>
-            <Bunting map={map} />
+            <TownHall map={map} hour={hour} />
             <Birds map={map} />
             {WEATHER_ON && <Weather map={map} />}
-            <Particles map={map} />
+            <Particles map={map} inTown={inTown} />
           </>
         )}
       </group>

@@ -1,6 +1,6 @@
 import { type ShipIndex, WILDS_LEG_MS } from "@herzies/shared";
 import type { ShadowFocus } from "../DayLight";
-import { islandRadius, type TownMap } from "../map";
+import { islandReach, type TownMap } from "../map";
 import { berthOf } from "./berth";
 import { fleet } from "./fleet";
 
@@ -44,7 +44,7 @@ export function shadowFocusFor(
   view: TownMap,
   aboard: ShipIndex | null,
 ): ShadowFocus {
-  const island: Circle = { x: 0, z: 0, r: islandRadius(view) + RIM };
+  const island: Circle = { x: 0, z: 0, r: islandReach(view) + RIM };
   const b = berthOf(view);
   const rest = b
     ? union(island, { x: b.ship.x, z: b.ship.z, r: SHIP_REACH })

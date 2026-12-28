@@ -50,11 +50,12 @@ export function useTownRuntime(): TownRuntime {
   return rt;
 }
 
-/** Where the player was and how the camera looked, kept across visits to a
+/** Where the player is and how the camera looks, kept across visits to a
  * visitor's screen (the world unmounts while one is open): coming back from
- * George's stall puts you back at his stall. */
+ * George's stall puts you back at his stall. The app starts at Town's spawn,
+ * or where the herzie was left (see lastPlace.ts). */
 export const townSave = {
-  /** The island you're on. Home again each time the app starts. */
+  /** The island you're on. */
   map: HOME_MAP.id as MapId,
   x: HOME_MAP.spawn.at[0],
   z: HOME_MAP.spawn.at[1],
@@ -64,7 +65,8 @@ export const townSave = {
   azimuth: HOME_MAP.spawn.heading - Math.PI,
   polar: 1.2,
   /** Bumped on every arrival (another island, a respawn): the camera then
-   * swings round behind the herzie, looking the way it faces. */
+   * goes where `azimuth` and `polar` say, behind the herzie as a rule,
+   * looking the way it faces. */
   arrival: 0,
   /** On a sky ship's deck (the `airship` map): which ship. */
   ship: 0 as ShipIndex,
@@ -163,6 +165,7 @@ export function goToMap(
   }: { seamless?: boolean; going?: { vx: number; vz: number } } = {},
 ): void {
   const map = mapById(id);
+  const here = townSave.map === map.id;
   const to = at ?? {
     x: map.spawn.at[0],
     z: map.spawn.at[1],
@@ -183,9 +186,18 @@ export function goToMap(
   arriving.vx = seamless ? (going?.vx ?? 0) : 0;
   arriving.vz = seamless ? (going?.vz ?? 0) : 0;
   townLive.seat = null;
-  townLive.teleport = null;
+  // The herzie walking this island already is moved there; another
+  // island's starts there.
+  townLive.teleport = here ? { x: to.x, z: to.z, heading: to.heading } : null;
   townLive.glide = null;
   for (const l of mapListeners) l();
+}
+
+/** Calls `cb` at each arrival (goToMap), with townSave where it's to;
+ * returns its undoing. */
+export function onMapChange(cb: () => void): () => void {
+  mapListeners.add(cb);
+  return () => mapListeners.delete(cb);
 }
 
 /** How the last goToMap went: seamlessly or not, and at what velocity
@@ -195,12 +207,6 @@ export const arriving = { seamless: false, vx: 0, vz: 0 };
 
 /** The island you're on, re-rendering when you go to another. */
 export function useTownMap(): TownMap {
-  const id = useSyncExternalStore(
-    (l) => {
-      mapListeners.add(l);
-      return () => mapListeners.delete(l);
-    },
-    () => townSave.map,
-  );
+  const id = useSyncExternalStore(onMapChange, () => townSave.map);
   return mapById(id);
 }

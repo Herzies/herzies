@@ -106,6 +106,12 @@ export const VISITOR_THEMES: Record<string, VisitorTheme> = {
     dim: "#bcdaa8",
     accent: "#f6d258",
   },
+  // Pepper: her own red, ripe at the top and dark at the foot.
+  pepper: {
+    background: "linear-gradient(90deg, #240807 0%, #56120f 55%, #1b0605 100%)",
+    dim: "#e0aaa2",
+    accent: "#f0503a",
+  },
   // Plutus: dusk violet, like his coat.
   market: {
     background: "linear-gradient(90deg, #120b26 0%, #2a1c52 55%, #0d081c 100%)",

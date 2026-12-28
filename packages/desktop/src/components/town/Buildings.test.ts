@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chimneysOf, windowLightsOf } from "./Buildings";
+import { chimneysOf, keeperOf, windowLightsOf } from "./Buildings";
 import {
   CLUB_EDGE_HEIGHT,
   CLUB_EXTRA_DEPTH,
@@ -17,6 +17,7 @@ import {
   type TownMap,
   withTurn,
 } from "./map";
+import { mapById } from "./maps";
 import { towerPlace } from "./towerPlan";
 
 const MID = MAP_SIZE / 2;
@@ -36,7 +37,10 @@ describe("chimneys", () => {
     // Most homes this size have one (about two in three), not all.
     expect(chimneys.length).toBeGreaterThan(2);
     expect(chimneys.length).toBeLessThan(8);
-    for (const [x, y, z] of chimneys) {
+    for (const { at, keeper } of chimneys) {
+      const [x, y, z] = at;
+      // Nobody lives here.
+      expect(keeper).toBeNull();
       // Above the walls, over the row of homes.
       expect(y).toBeGreaterThan(4.6);
       expect(z).toBeGreaterThan(0);
@@ -98,6 +102,64 @@ describe("the auction house", () => {
     expect(lights.length).toBeGreaterThan(0);
     // Nothing looks out east, through the columns.
     expect(lights.filter(({ out }) => out[0] > 0.5)).toEqual([]);
+  });
+});
+
+describe("the Town Hall", () => {
+  /** A hall 15 by 7, north of the middle, with a 3×1 wing in front of
+   * either end: its door faces south, into town. */
+  function paintHall(map: TownMap) {
+    const col = MID - 7;
+    for (let r = MID - 30; r < MID - 22; r++) {
+      const line = map.objects[r];
+      const cells = r < MID - 23 ? "F".repeat(15) : `FFF${".".repeat(9)}FFF`;
+      map.objects[r] = `${line.slice(0, col)}${cells}${line.slice(col + 15)}`;
+    }
+  }
+
+  it("is one building, its hall the big rect and its wings the rest", () => {
+    const map = emptyMap();
+    paintHall(map);
+    const [hall, ...rest] = buildingsOf(map);
+    expect(rest).toEqual([]);
+    expect(hall.kind).toBe("hall");
+    expect(hall.door?.side).toBe("s");
+    expect(hall.rects.map((r) => [r.w, r.h])).toEqual([
+      [15, 7],
+      [3, 1],
+      [3, 1],
+    ]);
+    // Square to the grid: only the auction house leans toward town.
+    expect(hall.turn).toBe(0);
+  });
+
+  it("lights its ground windows: the back, the side without the warehouse and through the arcade's end arches", () => {
+    const map = emptyMap();
+    paintHall(map);
+    const lights = windowLightsOf(map);
+    const facing = (dx: number, dz: number) =>
+      lights.filter(({ out }) => out[0] * dx + out[1] * dz > 0.5);
+    // Six along the back, and three along the west side's whole length; on
+    // the east, the warehouse is built against the wall.
+    expect(facing(0, -1)).toHaveLength(6);
+    expect(facing(-1, 0)).toHaveLength(3);
+    expect(facing(1, 0)).toHaveLength(0);
+    // South: one through the arch at either end of the arcade, on the
+    // hall's own wall, and a pair on each wing's front, a cell further
+    // south.
+    const south = facing(0, 1);
+    expect(south.filter((l) => Math.abs(l.at[2] + 23) < 1e-9)).toHaveLength(2);
+    expect(south.filter((l) => Math.abs(l.at[2] + 22) < 1e-9)).toHaveLength(4);
+    expect(south).toHaveLength(6);
+    // Taller windows than a home's, up on the plinth: their lights sit
+    // well over a herzie's head.
+    for (const l of lights) expect(l.at[1]).toBeGreaterThan(3.5);
+  });
+
+  it("has no chimney to smoke", () => {
+    const map = emptyMap();
+    paintHall(map);
+    expect(chimneysOf(map)).toEqual([]);
   });
 });
 
@@ -201,6 +263,35 @@ describe("moving things", () => {
     const map = emptyMap();
     paint(map, "$", MID - 14, MID - 12);
     expect(moveObjects(map, MID - 14, MID - 12, -MAP_SIZE, 0)).toBeNull();
+  });
+});
+
+describe("who keeps a building", () => {
+  it("knows Boboku's shop and Orphiez's house in Town", () => {
+    const map = mapById("home");
+    const kept = buildingsOf(map).map((b) => [keeperOf(map, b), b.kind]);
+    expect(kept).toContainEqual(["boboku", "shop"]);
+    expect(kept).toContainEqual(["song_hunt", "home"]);
+    // Whose chimney it is, so it only smokes while he's in town.
+    expect(chimneysOf(map).map((c) => c.keeper)).toContain("song_hunt");
+  });
+
+  it("is whoever's nearest the door, wherever it's turned to", () => {
+    const map = emptyMap();
+    paintHome(map, MID - 20, MID - 1);
+    const [home] = buildingsOf(map);
+    expect(home.door?.side).toBe("e");
+    // Its door is at (-17, 0.5); turned right round, at (-20, 0.5).
+    const spots: TownMap["spots"] = {
+      medea: [-14, 0.5],
+      pip: [-16, 0.5],
+      skipper: [-22, 0.5],
+    };
+    expect(keeperOf({ ...map, spots }, home)).toBe("pip");
+    const round = { ...withTurn(map, ...home.anchor, 180), spots };
+    expect(keeperOf(round, buildingsOf(round)[0])).toBe("skipper");
+    const far = { ...map, spots: { pip: [-11, 0.5] } } as TownMap;
+    expect(keeperOf(far, home)).toBeNull();
   });
 });
 

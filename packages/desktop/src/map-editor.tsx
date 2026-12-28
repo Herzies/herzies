@@ -4,7 +4,14 @@
 // src/components/town/maps/<id>.json (via the dev server — see
 // vite.config.ts), which is what the app builds each island from.
 import "./globals.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import type { EventCard } from "./components/TownScene";
 import { benchFacing } from "./components/town/Benches";
@@ -14,18 +21,23 @@ import { showBossAlways } from "./components/town/combat/Boss";
 import { showCrystalAlways } from "./components/town/crystalState";
 import { localHours } from "./components/town/DayCycle";
 import {
-  BRIDGE_CHAR,
   bridgesOf,
   buildingsOf,
   CHRISTMAS_TREE,
   cellCenter,
+  EDGE_MARGIN,
   EIGHTH,
   emptyMap,
   facingAt,
+  HEDGE,
+  type Headland,
+  headlandAt,
+  headlandFault,
   inland,
+  isBridgeChar,
   isBuildingChar,
-  islandRadius,
   isSunk,
+  isWaterObject,
   levelAt,
   MAP_ID,
   MAX_LEVEL,
@@ -33,6 +45,7 @@ import {
   MIN_MAP_SIZE,
   moveObjects,
   OBJECTS,
+  type ObjectChar,
   OFF,
   objectAt,
   objectGroup,
@@ -40,16 +53,24 @@ import {
   onIsland,
   type Point,
   parseMap,
+  pavingsOf,
   portalCells,
+  pruneAfloat,
   pruneFacing,
+  prunePaving,
   pruneTurns,
   ROOM_KINDS,
   type RoomKind,
+  rimAt,
   SPOT_NAMES,
+  standsOn,
   TERRAIN,
+  type TerrainChar,
   type TownMap,
   turned,
   withFacing,
+  withHeadlands,
+  withPaving,
   withTurn,
   worldRadius,
 } from "./components/town/map";
@@ -59,10 +80,13 @@ import {
   spotsOf,
   TOWN_MAPS_LOCAL,
   type TownSpot,
+  townSave,
 } from "./components/town/runtime";
 import { dayOfYear } from "./components/town/Seasons";
 import { STAND, standFacing } from "./components/town/Stands";
 import TownCanvas, { PIXEL_SCALE } from "./components/town/TownCanvas";
+import { hedgeJoins, SOLIDS, standsAlone } from "./components/town/townProps";
+import { boatPlace } from "./components/town/waterProps";
 import { HUNT_CRYSTAL } from "./components/town/wilds/huntCrystalSpot";
 
 // The Crystal is drawn here even while the server has it off, the
@@ -80,90 +104,153 @@ type Paint = { layer: Layer; ch: string; name: string; color: string };
  * "-", "~" (flatten) or the level's digit. */
 type HeightPaint = Paint & { layer: "heights"; key: string };
 const HEIGHT_PAINTS: HeightPaint[] = [
-  { layer: "heights", ch: "+", name: "Raise", color: "#e8d9a8", key: "h" },
+  { layer: "heights", ch: "+", name: "Raise", color: "#e8d9a8", key: "+" },
   { layer: "heights", ch: "-", name: "Lower", color: "#6d6450", key: "j" },
   { layer: "heights", ch: "=", name: "Set level", color: "#b8a77a", key: "g" },
   { layer: "heights", ch: "~", name: "Flatten", color: "#8f8a7a", key: "v" },
 ];
 const SET_LEVEL = HEIGHT_PAINTS[2];
 const levelChar = (n: number) => String(Math.max(0, Math.min(MAX_LEVEL, n)));
-const PALETTE: Paint[] = [
-  ...(["g", ".", "~"] as const).map((ch) => ({
-    layer: "terrain" as const,
-    ch,
-    ...TERRAIN[ch],
-  })),
-  ...(
-    [
-      // The footbridge: painted over water, as long as it should be.
-      "#",
-      "T",
-      "R",
-      "S",
-      "v",
-      "*",
-      "m",
-      "H",
-      "$",
-      "C",
-      "A",
-      "@",
-      "B",
-      "L",
-      "_",
-      "M",
-      "N",
-      "D",
-      "O",
-      "Q",
-      "b",
-      "p",
-      "I",
-      "X",
-      "G",
-      "Y",
-      // The club: a hobbit hole in a hill.
-      "K",
-    ] as const
-  ).map((ch) => ({
-    layer: "objects" as const,
-    ch,
-    ...OBJECTS[ch],
-  })),
-  { layer: "objects", ch: ".", name: "Clear", color: "#000000" },
+type PalettePaint = Paint & { key: string };
+const ground = (ch: TerrainChar, key: string): PalettePaint => ({
+  layer: "terrain",
+  ch,
+  ...TERRAIN[ch],
+  key,
+});
+const thing = (ch: ObjectChar, key: string): PalettePaint => ({
+  layer: "objects",
+  ch,
+  ...OBJECTS[ch],
+  key,
+});
+/**
+ * What there is to paint with, by what it's for, each with its key. (Two of
+ * a kind share one where they can, the second with shift: barrel and
+ * crates, pots and bags.) Things that aren't on their own letter:
+ *
+ * - K the shop ("kiosk"), H the auction house and shift-H the bigger hall,
+ *   U the bush, T the market stand, I the bulletin board ("info") and
+ *   shift-I the signpost.
+ * - shift-O the rowboat (its oars), shift-V the ducks (the V behind them),
+ *   shift-J the hedge (it joins up), shift-U the arch (its shape, upside
+ *   down), shift-G the well (down in the ground), shift-X the handcart,
+ *   shift-M the cafe table (a meal), shift-N the piano (notes).
+ * - ' the Sky dock (it faces out of the island, the ship moored past its
+ *   pier); shift-Y a Christmas tree ("Yule": in the game only at
+ *   Christmas, here all year); shift-; the potion stall (its bubbles);
+ *   * the Lil Prince's rocket (a star, like the ones on its tail).
+ *
+ * Clear of the 3D preview's keys (WASD, arrows, E, with or without shift),
+ * the tools' (B, R, F, M, P), the elevations' (+, J, G, V, `,` and `.`) and
+ * Q, which turns what's under the pointer.
+ */
+const PALETTE: { name: string; paints: PalettePaint[] }[] = [
+  {
+    name: "Ground",
+    paints: [
+      ground("g", "1"),
+      ground("c", "!"),
+      ground(".", "2"),
+      {
+        layer: "objects",
+        ch: ".",
+        name: "Clear",
+        color: "#000000",
+        key: "x",
+      },
+    ],
+  },
+  {
+    name: "Water",
+    paints: [
+      ground("~", "3"),
+      // The bridges: painted over water, as long as they should be.
+      thing("#", "4"),
+      thing("^", "B"),
+      thing("l", "L"),
+      thing("r", "R"),
+      thing("w", "O"),
+      thing("d", "V"),
+    ],
+  },
+  {
+    name: "Nature",
+    paints: [
+      thing("T", "5"),
+      thing("R", "6"),
+      thing("S", "7"),
+      thing("v", "8"),
+      thing("*", "9"),
+      thing("m", "0"),
+      thing("B", "u"),
+    ],
+  },
+  {
+    name: "Garden",
+    paints: [
+      thing("h", "J"),
+      thing("y", "T"),
+      thing("P", "P"),
+      thing("a", "U"),
+      thing("p", "/"),
+      thing("_", "n"),
+    ],
+  },
+  {
+    name: "Square",
+    paints: [
+      thing("L", "l"),
+      thing("f", "F"),
+      thing("W", "G"),
+      thing("u", "M"),
+      thing("n", "N"),
+      thing("i", "I"),
+      thing("M", "t"),
+      thing("V", ":"),
+      thing("E", "*"),
+      thing("t", "X"),
+      thing("N", "i"),
+      thing("@", "="),
+      thing("b", "z"),
+      thing("x", "Z"),
+      thing("s", "?"),
+    ],
+  },
+  {
+    name: "Buildings",
+    paints: [
+      thing("H", "-"),
+      thing("$", "k"),
+      thing("C", "c"),
+      thing("A", "h"),
+      thing("I", ";"),
+      thing("K", "K"),
+      thing("F", "H"),
+    ],
+  },
+  {
+    name: "Special",
+    paints: [
+      thing("O", "o"),
+      thing("Q", "C"),
+      thing("G", "`"),
+      thing("X", "'"),
+      thing("D", "y"),
+      thing("Y", "Y"),
+    ],
+  },
 ];
-/** Each palette entry's key, in order (clear last): the number row, then
- * K (shop, "kiosk"), C (cave), H (auction house, "hall"), U (bush), L (lamp post), N (bench), T
- * (market stand), I (bulletin board, "info"), Y (training dummy), O
- * (portal), Q (Crystal), Z (barrel), / (pots), ; (the Tower), ' (the
- * Sky dock: it faces out of the island, the ship moored past its pier),
- * ` (a Hunt crystal), shift-Y (a Christmas tree, "Yule": in the game
- * only at Christmas, here all year) and shift-K (the club).
- * Clear of the 3D preview's keys (WASD, arrows, E) and the tools' (B, R,
- * F, M, P). */
-const KEYS = [
-  ..."1234567890-",
-  "k",
-  "c",
-  "h",
-  "=",
-  "u",
-  "l",
-  "n",
-  "t",
-  "i",
-  "y",
-  "o",
-  "q",
-  "z",
-  "/",
-  ";",
-  "'",
-  "`",
-  "Y",
-  "K",
-  "x",
-];
+/** Every paint a key picks. */
+const PAINT_KEYS = new Map<string, Paint>(
+  [...PALETTE.flatMap((g) => g.paints), ...HEIGHT_PAINTS].map((p) => [
+    p.key,
+    p,
+  ]),
+);
+/** A key as its button shows it: a capital's is shift and the letter. */
+const keyLabel = (key: string) =>
+  /^[A-Z]$/.test(key) ? `⇧${key}` : key.toUpperCase();
 type Tool = "brush" | "rect" | "fill" | "move";
 const TOOLS: { tool: Tool; key: string; name: string }[] = [
   { tool: "brush", key: "b", name: "Brush" },
@@ -186,6 +273,7 @@ type MarkerId =
  * stroke has already raised or lowered (once a stroke each). */
 type Draft = {
   size: number;
+  headlands?: Headland[];
   terrain: string[][];
   objects: string[][];
   heights: string[][];
@@ -193,6 +281,7 @@ type Draft = {
 };
 const toDraft = (m: TownMap): Draft => ({
   size: m.size,
+  headlands: m.headlands,
   terrain: m.terrain.map((r) => [...r]),
   objects: m.objects.map((r) => [...r]),
   heights: (m.heights ?? m.terrain.map((r) => r.replace(/[^ ]/g, "0"))).map(
@@ -206,13 +295,17 @@ const fromDraft = (m: TownMap, d: Draft): TownMap => {
   // No hills: no heights layer at all, so a flat map's file is unchanged.
   const hills = heights.some((r) => /[1-9]/.test(r));
   return syncPortals(
-    pruneTurns(
-      pruneFacing({
-        ...rest,
-        terrain: d.terrain.map((r) => r.join("")),
-        objects: d.objects.map((r) => r.join("")),
-        ...(hills ? { heights } : {}),
-      }),
+    prunePaving(
+      pruneTurns(
+        pruneFacing(
+          pruneAfloat({
+            ...rest,
+            terrain: d.terrain.map((r) => r.join("")),
+            objects: d.objects.map((r) => r.join("")),
+            ...(hills ? { heights } : {}),
+          }),
+        ),
+      ),
     ),
   );
 };
@@ -237,28 +330,44 @@ function syncPortals(m: TownMap): TownMap {
   };
 }
 
+/** The map with its headlands changed (see withHeadlands): its portals
+ * kept in step, and anyone left standing past the new edge brought back
+ * inside it. */
+function reshaped(m: TownMap, headlands: Headland[]): TownMap {
+  let next = syncPortals(pruneFacing(pruneAfloat(withHeadlands(m, headlands))));
+  for (const { id, at } of markers(next)) {
+    const reach = worldRadius(next) + headlandAt(next, at[0], at[1]);
+    if (Math.hypot(at[0], at[1]) > reach) {
+      next = withMarker(next, id, clampToWorld(next, at));
+    }
+  }
+  return next;
+}
+
 /** Which way an object faces now, in eighths of a turn: as turned, else
- * its own way (a bench toward the path, a statue toward town, anything
- * else as it fell), to the nearest eighth. */
+ * its own way (a bench or a planter toward the path, a statue toward town,
+ * anything else as it fell), to the nearest eighth. */
 function eighthsAt(map: TownMap, col: number, row: number): number {
   const o = objectAt(map, col, row);
   const [x, z] = cellCenter(map, col, row);
   const yaw =
     facingAt(map, col, row) ??
-    (o === "_"
-      ? benchFacing(map, col, row)
-      : o === STAND
-        ? standFacing(map, col, row)
-        : o === BOARD
-          ? boardFacing(map, col, row)
-          : o === "@"
-            ? Math.atan2(-x, -z)
-            : objectJitter(map, col, row).yaw);
+    (o === "w"
+      ? boatPlace(map, col, row).yaw
+      : o === "_" || SOLIDS[o]
+        ? benchFacing(map, col, row)
+        : o === STAND
+          ? standFacing(map, col, row)
+          : o === BOARD
+            ? boardFacing(map, col, row)
+            : o === "@"
+              ? Math.atan2(-x, -z)
+              : objectJitter(map, col, row).yaw);
   return Math.round(yaw / EIGHTH);
 }
 
 /** Paint one cell, keeping the map valid: water only inland, nothing
- * standing in water. */
+ * standing in water but what belongs there (and that nowhere else). */
 function paintCell(d: Draft, col: number, row: number, p: Paint): void {
   if (!onIsland(d, col, row)) return;
   if (p.layer === "heights") {
@@ -274,13 +383,8 @@ function paintCell(d: Draft, col: number, row: number, p: Paint): void {
   if (p.layer === "terrain") {
     if (isSunk(p.ch) && !inland(d, col, row)) return;
     d.terrain[row][col] = p.ch;
-    if (isSunk(p.ch) && d.objects[row][col] !== BRIDGE_CHAR)
-      d.objects[row][col] = ".";
-  } else {
-    if (p.ch !== "." && p.ch !== BRIDGE_CHAR && isSunk(d.terrain[row][col]))
-      return;
-    d.objects[row][col] = p.ch;
-  }
+    if (!standsOn(d.objects[row][col], p.ch)) d.objects[row][col] = ".";
+  } else if (standsOn(p.ch, d.terrain[row][col])) d.objects[row][col] = p.ch;
 }
 
 function eraser(layer: Layer): Paint {
@@ -307,7 +411,7 @@ function strokePaint(
 }
 
 /** Flood-fill the region of same-char cells around (col, row) on the
- * paint's layer. */
+ * paint's layer: for what floats, no further than the water it's in. */
 function fill(d: Draft, col: number, row: number, p: Paint): void {
   const grid = d[p.layer];
   const from = grid[row]?.[col];
@@ -319,6 +423,9 @@ function fill(d: Draft, col: number, row: number, p: Paint): void {
     const k = r * d.size + c;
     if (seen.has(k) || grid[r]?.[c] !== from) continue;
     seen.add(k);
+    if (p.layer === "objects" && isWaterObject(p.ch)) {
+      if (!isSunk(d.terrain[r][c])) continue;
+    }
     paintCell(d, c, r, p);
     stack.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]);
   }
@@ -327,7 +434,7 @@ function fill(d: Draft, col: number, row: number, p: Paint): void {
 const snap = (v: number) => Math.round(v * 2) / 2;
 function clampToWorld(m: TownMap, [x, z]: Point): Point {
   const r = Math.hypot(x, z);
-  const reach = worldRadius(m);
+  const reach = worldRadius(m) + headlandAt(m, x, z);
   if (r <= reach) return [snap(x), snap(z)];
   const s = (reach - 0.5) / r;
   return [snap(x * s), snap(z * s)];
@@ -340,6 +447,7 @@ function withMarker(m: TownMap, id: MarkerId, at: Point): TownMap {
   }
   return { ...m, spawn: { ...m.spawn, at } };
 }
+
 function markers(m: TownMap): { id: MarkerId; label: string; at: Point }[] {
   return [
     ...Object.entries(m.spots).map(([key, at]) => ({
@@ -407,14 +515,7 @@ function drawMap(
             zoom * 0.66,
             zoom * 0.56,
           );
-        else if (
-          o === "H" ||
-          o === "$" ||
-          o === "C" ||
-          o === "A" ||
-          o === "I" ||
-          o === "K"
-        ) {
+        else if (isBuildingChar(o)) {
           // Whole cells, so a patch reads as one building.
           ctx.rect(c * zoom, r * zoom, zoom, zoom);
         } else if (o === "v") {
@@ -485,6 +586,57 @@ function drawMap(
           ctx.rect(cx - zoom * 0.08, cy - zoom * 0.1, zoom * 0.16, zoom * 0.5);
           ctx.moveTo(cx + zoom * 0.28, cy - zoom * 0.18);
           ctx.arc(cx, cy - zoom * 0.18, zoom * 0.28, 0, Math.PI * 2);
+        } else if (o === HEDGE) {
+          // A block, with an arm out to each hedge beside it.
+          const j = hedgeJoins(map, c, r);
+          const [x0, x1] = [j.w ? 0 : 0.17, j.e ? 1 : 0.83];
+          const [y0, y1] = [j.n ? 0 : 0.17, j.s ? 1 : 0.83];
+          ctx.rect(
+            (c + x0) * zoom,
+            (r + 0.17) * zoom,
+            (x1 - x0) * zoom,
+            0.66 * zoom,
+          );
+          ctx.rect(
+            (c + 0.17) * zoom,
+            (r + y0) * zoom,
+            0.66 * zoom,
+            (y1 - y0) * zoom,
+          );
+        } else if (o === "l") {
+          // Pads.
+          for (const [dx, dy, s] of [
+            [-0.18, -0.12, 0.24],
+            [0.22, 0.02, 0.19],
+            [-0.05, 0.27, 0.16],
+          ]) {
+            ctx.moveTo(cx + dx * zoom, cy + dy * zoom);
+            ctx.arc(cx + dx * zoom, cy + dy * zoom, zoom * s, 0, Math.PI * 2);
+          }
+        } else if (o === "r") {
+          // Stalks, their heads at the top.
+          for (const [dx, h] of [
+            [-0.24, 0.55],
+            [0, 0.75],
+            [0.24, 0.6],
+          ]) {
+            ctx.rect(
+              cx + (dx - 0.05) * zoom,
+              cy + (0.38 - h) * zoom,
+              Math.max(1, zoom * 0.1),
+              h * zoom,
+            );
+          }
+        } else if (o === "d") {
+          // A line astern.
+          for (const [dx, s] of [
+            [-0.24, 0.19],
+            [0.1, 0.1],
+            [0.34, 0.1],
+          ]) {
+            ctx.moveTo(cx + dx * zoom, cy);
+            ctx.arc(cx + dx * zoom, cy, zoom * s, 0, Math.PI * 2);
+          }
         } else if (o === "O") {
           // A ring.
           ctx.arc(cx, cy, zoom * 0.45, 0, Math.PI * 2);
@@ -494,14 +646,7 @@ function drawMap(
           ctx.arc(cx, cy, zoom * 0.25, 0, Math.PI * 2);
         } else ctx.arc(cx, cy, zoom * 0.26, 0, Math.PI * 2);
         ctx.fill();
-        if (
-          o === "H" ||
-          o === "$" ||
-          o === "C" ||
-          o === "A" ||
-          o === "I" ||
-          o === "K"
-        ) {
+        if (isBuildingChar(o)) {
           // A darker edge where the building meets open ground.
           ctx.fillStyle = {
             H: "#8a3b2e",
@@ -510,6 +655,7 @@ function drawMap(
             A: "#8a7a5a",
             I: "#6a5a8a",
             K: "#2f6a2a",
+            F: "#5e2a22",
           }[o];
           const edge = Math.max(1, zoom * 0.15);
           if (map.objects[r - 1]?.[c] !== o)
@@ -570,17 +716,25 @@ function drawMap(
     }
     ctx.stroke();
   }
-  // The island's edge, and how far you can walk.
+  // The island's edge, and how far you can walk: `inset` in from it, all
+  // the way round (a degree at a time: a headland isn't an arc).
   const mid = HALF * zoom;
+  const ring = (inset: number) => {
+    ctx.beginPath();
+    for (let deg = 0; deg < 360; deg++) {
+      const a = (deg * Math.PI) / 180;
+      const [x, z] = [Math.sin(a), -Math.cos(a)];
+      const r = (rimAt(map, x, z) - inset) * zoom;
+      ctx.lineTo(mid + x * r, mid + z * r);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  };
   ctx.strokeStyle = "#ffffff50";
-  ctx.beginPath();
-  ctx.arc(mid, mid, islandRadius(map) * zoom, 0, Math.PI * 2);
-  ctx.stroke();
+  ring(0);
   ctx.setLineDash([4, 4]);
   ctx.strokeStyle = "#ffffff30";
-  ctx.beginPath();
-  ctx.arc(mid, mid, worldRadius(map) * zoom, 0, Math.PI * 2);
-  ctx.stroke();
+  ring(EDGE_MARGIN);
   ctx.setLineDash([]);
 
   // What a click would paint.
@@ -629,39 +783,95 @@ function drawMap(
   }
   ctx.lineWidth = 1;
 
+  // What's solid of the things bigger than a dot (a fountain's basin, a
+  // cart), and how a boat lies: outlined as they stand.
+  ctx.lineWidth = Math.max(1, zoom / 10);
+  for (let r = 0; r < map.size; r++) {
+    for (let c = 0; c < map.size; c++) {
+      const o = map.objects[r][c];
+      const solids = SOLIDS[o];
+      if (!solids) continue;
+      const at =
+        o === "w"
+          ? boatPlace(map, c, r)
+          : {
+              x: c - HALF + 0.5,
+              z: r - HALF + 0.5,
+              yaw: benchFacing(map, c, r),
+            };
+      ctx.strokeStyle = OBJECTS[o as keyof typeof OBJECTS].color;
+      ctx.save();
+      ctx.translate((at.x + HALF) * zoom, (at.z + HALF) * zoom);
+      // A yaw turns the other way seen from above, z being down here.
+      ctx.rotate(-at.yaw);
+      for (const s of solids) {
+        ctx.beginPath();
+        if ("r" in s)
+          ctx.arc(s.x * zoom, s.z * zoom, s.r * zoom, 0, Math.PI * 2);
+        else
+          ctx.rect(
+            (s.x - s.w / 2) * zoom,
+            (s.z - s.d / 2) * zoom,
+            s.w * zoom,
+            s.d * zoom,
+          );
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+  ctx.lineWidth = 1;
+
   // Turned buildings: their outline as they stand, dashed.
   ctx.strokeStyle = "#ffffffb0";
   ctx.setLineDash([Math.max(2, zoom / 2), Math.max(2, zoom / 3)]);
-  for (const b of buildingsOf(map)) {
-    if (b.turn === 0) continue;
-    for (const r of b.rects) {
-      const corners = [
-        [r.x0, r.z0],
-        [r.x0 + r.w, r.z0],
-        [r.x0 + r.w, r.z0 + r.h],
-        [r.x0, r.z0 + r.h],
-      ].map(([x, z]) => turned(b, x, z));
-      ctx.beginPath();
-      for (const [x, z] of corners) {
-        ctx.lineTo((x + HALF) * zoom, (z + HALF) * zoom);
-      }
-      ctx.closePath();
-      ctx.stroke();
-    }
-  }
-  for (const b of bridgesOf(map)) {
-    if (b.turn === 0) continue;
-    const corners = [
-      [b.x0, b.z0],
-      [b.x1, b.z0],
-      [b.x1, b.z1],
-      [b.x0, b.z1],
-    ].map(([x, z]) => turned(b, x, z));
+  /** A rect's outline, turned as what it's part of is. */
+  const outline = (
+    b: Parameters<typeof turned>[0],
+    [x0, x1, z0, z1]: [number, number, number, number],
+  ) => {
     ctx.beginPath();
-    for (const [x, z] of corners) {
+    for (const [cx, cz] of [
+      [x0, z0],
+      [x1, z0],
+      [x1, z1],
+      [x0, z1],
+    ]) {
+      const [x, z] = turned(b, cx, cz);
       ctx.lineTo((x + HALF) * zoom, (z + HALF) * zoom);
     }
     ctx.closePath();
+    ctx.stroke();
+  };
+  for (const b of buildingsOf(map)) {
+    if (b.turn === 0) continue;
+    for (const r of b.rects) {
+      outline(b, [r.x0, r.x0 + r.w, r.z0, r.z0 + r.h]);
+    }
+  }
+  for (const b of bridgesOf(map)) {
+    if (b.turn !== 0) outline(b, [b.x0, b.x1, b.z0, b.z1]);
+  }
+  // Laid pavings: their edges where they lie.
+  for (const p of pavingsOf(map)) {
+    if (p.turn === null) continue;
+    const lie = { turn: p.turn, pivot: p.pivot };
+    const mine = new Set(p.cells.map(([c, r]) => `${c},${r}`));
+    ctx.beginPath();
+    for (const [c, r] of p.cells) {
+      for (const [dc, dr, c0, r0, c1, r1] of [
+        [0, -1, c, r, c + 1, r],
+        [1, 0, c + 1, r, c + 1, r + 1],
+        [0, 1, c, r + 1, c + 1, r + 1],
+        [-1, 0, c, r, c, r + 1],
+      ]) {
+        if (mine.has(`${c + dc},${r + dr}`)) continue;
+        const [ax, az] = turned(lie, c0 - HALF, r0 - HALF);
+        const [bx, bz] = turned(lie, c1 - HALF, r1 - HALF);
+        ctx.moveTo((ax + HALF) * zoom, (az + HALF) * zoom);
+        ctx.lineTo((bx + HALF) * zoom, (bz + HALF) * zoom);
+      }
+    }
     ctx.stroke();
   }
   ctx.setLineDash([]);
@@ -673,11 +883,7 @@ function drawMap(
     const x = (m.at[0] + HALF) * zoom;
     const y = (m.at[1] + HALF) * zoom;
     const spawn = m.id.kind === "spawn";
-    ctx.fillStyle = spawn
-      ? "#ffd84a"
-      : m.id.kind === "spare"
-        ? "#9aa3c0"
-        : "#ff7ad9";
+    ctx.fillStyle = MARKER_COLORS[m.id.kind];
     ctx.strokeStyle = "#000";
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -711,6 +917,12 @@ function drawMap(
   }
   ctx.lineWidth = 1;
 }
+
+const MARKER_COLORS: Record<MarkerId["kind"], string> = {
+  spot: "#ff7ad9",
+  spare: "#9aa3c0",
+  spawn: "#ffd84a",
+};
 
 const card = (type: string, title: string): EventCard => ({
   type,
@@ -764,7 +976,7 @@ function MapEditor() {
   const [redo, setRedo] = useState<TownMap[]>([]);
   const [saved, setSaved] = useState<TownMap>(map);
   const [status, setStatus] = useState("");
-  const [paint, setPaint] = useState<Paint>(PALETTE[0]);
+  const [paint, setPaint] = useState<Paint>(PALETTE[0].paints[0]);
   const [tool, setTool] = useState<Tool>("brush");
   const [brush, setBrush] = useState(3);
   /** The level "Set level" paints. */
@@ -862,11 +1074,21 @@ function MapEditor() {
 
   // The 3D preview follows the map a beat behind, so painting a stroke
   // doesn't rebuild the world on every cell.
-  const [preview, setPreview] = useState(map);
+  const [preview, setPreview] = useState(() => {
+    // The player starts where the map has it.
+    const { at, heading } = map.spawn;
+    const azimuth = heading - Math.PI;
+    Object.assign(townSave, { x: at[0], z: at[1], heading, azimuth });
+    return map;
+  });
   useEffect(() => {
     const t = setTimeout(() => setPreview(map), 250);
     return () => clearTimeout(t);
   }, [map]);
+  const sky = useMemo(
+    () => Object.values({ ...islands, [preview.id]: preview }),
+    [islands, preview],
+  );
   const spots = useMemo<TownSpot[]>(() => {
     const { spots: at } = spotsOf(preview);
     return Object.entries(at).map(([type, p]) => ({
@@ -1081,6 +1303,19 @@ function MapEditor() {
     checkpoint();
     setMap((m) => ({ ...m, ...change }));
   };
+  /** Reshape the island: only to headlands there's room for. */
+  const editHeadlands = (headlands: Headland[]) => {
+    const fault = headlands
+      .map((h) => headlandFault(map.size, h))
+      .find((f) => f !== null);
+    if (fault) {
+      setStatus(`Headland ${fault}`);
+      return;
+    }
+    checkpoint();
+    setMap((m) => reshaped(m, headlands));
+    setStatus(headlands.length ? "Island reshaped" : "A round island again");
+  };
 
   const doUndo = useCallback(() => {
     setUndo((u) => {
@@ -1111,12 +1346,10 @@ function MapEditor() {
         e.preventDefault();
         if (e.shiftKey) doRedo();
         else doUndo();
-      } else if (mod) {
+      } else if (mod || typedInto(e.target)) {
         return;
-      } else if (KEYS.includes(e.key) && e.key !== "") {
-        setPaint(PALETTE[KEYS.indexOf(e.key)]);
-      } else if (HEIGHT_PAINTS.some((h) => h.key === e.key)) {
-        setPaint(HEIGHT_PAINTS.find((h) => h.key === e.key) as HeightPaint);
+      } else if (PAINT_KEYS.has(e.key)) {
+        setPaint(PAINT_KEYS.get(e.key) as Paint);
       } else if (e.key === "," || e.key === ".") {
         setLevel((n) =>
           Math.max(0, Math.min(MAX_LEVEL, n + (e.key === "." ? 1 : -1))),
@@ -1134,16 +1367,39 @@ function MapEditor() {
         // shift.
         const at = hoverRef.current;
         const m = mapRef.current;
-        if (
-          !at ||
-          objectAt(m, at[0], at[1]) === "." ||
-          objectAt(m, at[0], at[1]) === OFF
-        )
+        if (!at || objectAt(m, at[0], at[1]) === OFF) return;
+        if (objectAt(m, at[0], at[1]) === ".") {
+          // Bare cobblestone: its whole patch is laid, turned a few
+          // degrees round its middle.
+          const p = pavingsOf(m).find((p) =>
+            p.cells.some(([c, r]) => c === at[0] && r === at[1]),
+          );
+          if (!p) return;
+          checkpoint();
+          const now =
+            p.turn === null ? 0 : Math.round((p.turn * 180) / Math.PI);
+          const next = now + (e.shiftKey ? 1 : -1) * BUILDING_TURN_STEP;
+          setMap(withPaving(m, p.anchor[0], p.anchor[1], next));
+          setStatus(
+            next === 0
+              ? "Paving laid square to the grid"
+              : `Paving laid, turned ${Math.abs(next)}° ${next < 0 ? "clockwise" : "anticlockwise"}`,
+          );
           return;
+        }
+        if (
+          objectAt(m, at[0], at[1]) === HEDGE &&
+          !standsAlone(hedgeJoins(m, at[0], at[1]))
+        ) {
+          setStatus(
+            "A hedge runs the way its neighbours do: only one alone turns",
+          );
+          return;
+        }
         checkpoint();
         if (
           isBuildingChar(objectAt(m, at[0], at[1])) ||
-          objectAt(m, at[0], at[1]) === BRIDGE_CHAR
+          isBridgeChar(objectAt(m, at[0], at[1]))
         ) {
           // A building or a bridge turns a few degrees round its middle.
           const group = new Set(
@@ -1155,7 +1411,11 @@ function MapEditor() {
           if (!b) return;
           const now = Math.round((b.turn * 180) / Math.PI);
           const next = now + (e.shiftKey ? 1 : -1) * BUILDING_TURN_STEP;
-          setMap(withTurn(m, b.anchor[0], b.anchor[1], next));
+          setMap(
+            pruneFacing(
+              pruneAfloat(withTurn(m, b.anchor[0], b.anchor[1], next)),
+            ),
+          );
           setStatus(
             next === 0
               ? "Square to the grid"
@@ -1221,44 +1481,52 @@ function MapEditor() {
           onOpen={open}
           onCreate={create}
           onEdit={edit}
+          onHeadlands={editHeadlands}
         />
         <div
           style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 6,
+            display: "grid",
+            gridTemplateColumns: "auto 1fr",
+            columnGap: 8,
+            rowGap: 4,
             padding: 8,
+            fontSize: 11,
             borderBottom: "1px solid #2a2d3a",
-            alignItems: "center",
           }}
         >
-          {PALETTE.map((p, i) => (
-            <button
-              key={`${p.layer}${p.ch}`}
-              type="button"
-              style={btn(p === paint)}
-              onClick={() => setPaint(p)}
-              title={`${p.name} (${KEYS[i]})`}
-            >
-              <span
-                style={{
-                  display: "inline-block",
-                  width: 10,
-                  height: 10,
-                  marginRight: 5,
-                  background: p.color,
-                  border: "1px solid #0006",
-                  verticalAlign: -1,
-                }}
-              />
-              {p.name}
-              <span style={{ color: "#6b7090", marginLeft: 4 }}>
-                {KEYS[i] === KEYS[i].toUpperCase() &&
-                KEYS[i] !== KEYS[i].toLowerCase()
-                  ? `⇧${KEYS[i]}`
-                  : KEYS[i].toUpperCase()}
+          {PALETTE.map((group) => (
+            <Fragment key={group.name}>
+              <span style={{ color: "#8b8fa3", paddingTop: 3 }}>
+                {group.name}
               </span>
-            </button>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
+                {group.paints.map((p) => (
+                  <button
+                    key={`${p.layer}${p.ch}`}
+                    type="button"
+                    style={{ ...btn(p === paint), padding: "2px 5px" }}
+                    onClick={() => setPaint(p)}
+                    title={`${p.name} (${keyLabel(p.key)})`}
+                  >
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 8,
+                        height: 8,
+                        marginRight: 4,
+                        background: p.color,
+                        border: "1px solid #0006",
+                        verticalAlign: -1,
+                      }}
+                    />
+                    {p.name}
+                    <span style={{ color: "#6b7090", marginLeft: 3 }}>
+                      {keyLabel(p.key)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Fragment>
           ))}
         </div>
         <div
@@ -1334,7 +1602,7 @@ function MapEditor() {
             </button>
           ))}
           <span style={{ marginLeft: 6, color: "#8b8fa3" }}>
-            Q turn (shift: back; buildings by 5°)
+            Q turn (shift: back; buildings and cobblestone by 5°)
           </span>
           <span style={{ marginLeft: 6, color: "#8b8fa3" }}>size [ ]</span>
           {BRUSH_SIZES.map((b) => (
@@ -1491,7 +1759,7 @@ function MapEditor() {
       >
         <TownCanvas
           map={preview}
-          others={Object.values({ ...islands, [preview.id]: preview })}
+          others={sky}
           spots={spots}
           player={PLAYER}
           paused={false}
@@ -1619,6 +1887,7 @@ function IslandBar({
   onOpen,
   onCreate,
   onEdit,
+  onHeadlands,
 }: {
   map: TownMap;
   islands: Islands;
@@ -1626,7 +1895,10 @@ function IslandBar({
   onOpen: (m: TownMap) => void;
   onCreate: () => void;
   onEdit: (change: Partial<TownMap>) => void;
+  /** Reshape the island: all its headlands, as they should be. */
+  onHeadlands: (headlands: Headland[]) => void;
 }) {
+  const headlands = map.headlands ?? [];
   const field: React.CSSProperties = {
     ...btn(false),
     width: 56,
@@ -1673,17 +1945,16 @@ function IslandBar({
         at
       </span>
       {(["x", "y", "z"] as const).map((axis, i) => (
-        <input
+        <NumberField
           key={axis}
-          type="number"
           step={5}
           style={field}
           title={axis}
           value={map.origin[i]}
           disabled={map.id === "home"}
-          onChange={(e) => {
+          onNumber={(n) => {
             const origin = [...map.origin] as TownMap["origin"];
-            origin[i] = Number(e.target.value) || 0;
+            origin[i] = n;
             onEdit({ origin });
           }}
         />
@@ -1713,6 +1984,46 @@ function IslandBar({
           </option>
         ))}
       </select>
+      {headlands.map((h, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a list edited in place
+        <span key={i} style={{ color: "#8b8fa3" }}>
+          headland{" "}
+          {HEADLAND_FIELDS.map((f) => (
+            <NumberField
+              key={f.key}
+              step={f.step}
+              style={field}
+              title={f.title}
+              value={h[f.key]}
+              onNumber={(n) =>
+                onHeadlands(
+                  headlands.map((was, j) =>
+                    j === i ? { ...was, [f.key]: n } : was,
+                  ),
+                )
+              }
+            />
+          ))}
+          <button
+            type="button"
+            style={btn(false)}
+            title="Remove this headland: what stands on it goes with it"
+            onClick={() => onHeadlands(headlands.filter((_, j) => j !== i))}
+          >
+            ✕
+          </button>
+        </span>
+      ))}
+      {!map.room && !map.ship && (
+        <button
+          type="button"
+          style={btn(false)}
+          title="Land past the round edge, out toward a corner of the grid"
+          onClick={() => onHeadlands([...headlands, NEW_HEADLAND])}
+        >
+          + headland
+        </button>
+      )}
       {links.map(([k, link]) => (
         <span key={k} style={{ color: "#d6b8ff" }}>
           portal {k} →{" "}
@@ -1746,6 +2057,55 @@ function IslandBar({
     </div>
   );
 }
+
+/** A number in the island bar. The island follows as soon as what's typed
+ * is one; till then (just a minus sign, say) it's left as it was typed. */
+function NumberField({
+  value,
+  onNumber,
+  ...input
+}: {
+  value: number;
+  onNumber: (n: number) => void;
+} & Pick<
+  React.ComponentProps<"input">,
+  "step" | "style" | "title" | "disabled"
+>) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const asTyped = typed === "" || (typed !== null && Number(typed) === value);
+  return (
+    <input
+      {...input}
+      type="number"
+      value={asTyped ? typed : value}
+      onChange={(e) => {
+        setTyped(e.target.value);
+        const n = e.target.valueAsNumber;
+        if (!Number.isNaN(n)) onNumber(n);
+      }}
+      onBlur={() => setTyped(null)}
+    />
+  );
+}
+
+/** Whether keys are going into a field you write in (a slider isn't one). */
+const typedInto = (at: EventTarget | null) =>
+  at instanceof HTMLInputElement &&
+  (at.type === "text" || at.type === "number");
+
+/** A headland's numbers, as the island bar edits them. */
+const HEADLAND_FIELDS: {
+  key: keyof Headland;
+  step: number;
+  title: string;
+}[] = [
+  { key: "at", step: 1, title: "Bearing of its middle: degrees from north" },
+  { key: "width", step: 2, title: "How wide it is, in degrees" },
+  { key: "out", step: 0.5, title: "How far past the round edge it reaches" },
+];
+/** A headland as it's added: small, toward the north-west corner (there's
+ * room for it on an island of any size). */
+const NEW_HEADLAND: Headland = { at: 315, width: 40, out: 3 };
 
 /** The portal-target choice for "this island's next floor" (the Tower). */
 const NEXT_FLOOR = "@next";

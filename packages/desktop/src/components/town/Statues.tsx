@@ -10,9 +10,19 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { ambient } from "./ambient";
 import type { Champion, Champions } from "./champion";
 import { homeMode } from "./homeMode";
-import { cellCenter, facingAt, groundY, objectAt, type TownMap } from "./map";
+import { ironMaterial, Lanterns } from "./Lamps";
+import type { TownMap } from "./map";
 import { nameOpacity } from "./nameFade";
 import { townSave } from "./runtime";
+import {
+  CAP_WIDTH,
+  FENCE_HALF,
+  FENCE_HEIGHT,
+  PLINTH_WIDTH,
+  type StatueSpot,
+  statueLanterns,
+  statueSpots,
+} from "./statuePlan";
 
 export type { Champion, Champions } from "./champion";
 
@@ -21,18 +31,12 @@ const STATUE_SCALE = 1.4;
 /** From the middle of the plinth to each winner: three at the corners of
  * a triangle, a good stride apart. */
 const RING = 1.3;
-/** The plinth: a square with room for the triangle; its cap a little
- * bigger. */
-const PLINTH_WIDTH = 3.5;
-const PLINTH_DEPTH = PLINTH_WIDTH;
-const CAP_WIDTH = PLINTH_WIDTH + 0.15;
-const CAP_DEPTH = PLINTH_DEPTH + 0.15;
 const plinthGeometry = new THREE.BoxGeometry(
   PLINTH_WIDTH,
   PLINTH_HEIGHT,
-  PLINTH_DEPTH,
+  PLINTH_WIDTH,
 );
-const capGeometry = new THREE.BoxGeometry(CAP_WIDTH, 0.12, CAP_DEPTH);
+const capGeometry = new THREE.BoxGeometry(CAP_WIDTH, 0.12, CAP_WIDTH);
 // Plinths stay solid: low, and the statues on top never go see-through.
 const plinthMaterial = new THREE.MeshLambertMaterial({
   color: "#8f8a82",
@@ -43,24 +47,16 @@ const capMaterial = new THREE.MeshLambertMaterial({
   flatShading: true,
 });
 
-/** The chain fence round the plinth: this far out from its middle, a
- * little way out from the cap. */
-const FENCE_HALF = CAP_WIDTH / 2 + 0.55;
-const POST_HEIGHT = 0.75;
-/** Where the chain hangs from a post, and how far it sags mid-span. */
+/** Where the fence's chain hangs from a post, and how far it sags mid-span. */
 const CHAIN_Y = 0.62;
 const CHAIN_SAG = 0.14;
 /** One link's length along the chain. */
 const LINK_LENGTH = 0.1;
-const fenceMaterial = new THREE.MeshLambertMaterial({
-  color: "#34343a",
-  flatShading: true,
-});
 
-/** The fence, in the statue's own space: iron posts at the corners and the
- * middle of each side, each on a little foot with a ball on top, and a
- * chain sagging from one to the next, its links turned alternately flat
- * and upright. One geometry, one draw. */
+/** The fence, in the statue's own space: iron posts at the corners (each
+ * with a lantern on top: statueLanterns) and the middle of each side (a
+ * ball), each on a little foot, and a chain sagging from one to the next,
+ * its links turned alternately flat and upright. One geometry, one draw. */
 function fenceGeometry(): THREE.BufferGeometry {
   const f = FENCE_HALF;
   const posts: [number, number][] = [
@@ -77,12 +73,19 @@ function fenceGeometry(): THREE.BufferGeometry {
   for (const [x, z] of posts) {
     parts.push(
       new THREE.CylinderGeometry(0.11, 0.13, 0.06, 6).translate(x, 0.03, z),
-      new THREE.CylinderGeometry(0.04, 0.05, POST_HEIGHT, 6).translate(
+      new THREE.CylinderGeometry(0.04, 0.05, FENCE_HEIGHT, 6).translate(
         x,
-        POST_HEIGHT / 2,
+        FENCE_HEIGHT / 2,
         z,
       ),
-      new THREE.SphereGeometry(0.065, 8, 6).translate(x, POST_HEIGHT + 0.03, z),
+    );
+    if (x && z) continue;
+    parts.push(
+      new THREE.SphereGeometry(0.065, 8, 6).translate(
+        x,
+        FENCE_HEIGHT + 0.03,
+        z,
+      ),
     );
   }
   const link = new THREE.TorusGeometry(0.032, 0.01, 4, 8).scale(1.4, 1, 1);
@@ -118,37 +121,15 @@ function fenceGeometry(): THREE.BufferGeometry {
 }
 const fence = fenceGeometry();
 
-/** Every statue: [x, z, heading, the ground it stands on]. */
-export function statueSpots(map: TownMap): [number, number, number, number][] {
-  const spots: [number, number, number, number][] = [];
-  for (let row = 0; row < map.size; row++) {
-    for (let col = 0; col < map.size; col++) {
-      if (objectAt(map, col, row) !== "@") continue;
-      const [x, z] = cellCenter(map, col, row);
-      // The way it was turned in the editor, else the middle of town.
-      spots.push([
-        x,
-        z,
-        facingAt(map, col, row) ?? Math.atan2(-x, -z),
-        groundY(map, x, z),
-      ]);
-    }
-  }
-  return spots;
-}
-
 /** One statue: the three award winners in stone on one square plinth,
  * back to back in a triangle, each facing its own way, roped off with a
- * chain. Soundproof faces the middle of town (or the way it was turned);
- * Big Hitter stands back on the left as you face it, Lifesaver back on the
- * right; each with a plaque. A role with nobody leaves its place empty. */
-function Statue({
-  at: [x, z, heading, y],
-  champions,
-}: {
-  at: [number, number, number, number];
-  champions: Champions;
-}) {
+ * chain, a lantern at each corner of it. Soundproof faces the middle of town
+ * (or the way it was turned); Big Hitter stands back on the left as you face
+ * it, Lifesaver back on the right; each with a plaque. A role with nobody
+ * leaves its place empty. */
+function Statue({ at, champions }: { at: StatueSpot; champions: Champions }) {
+  const [x, z, heading, y] = at;
+  const lanterns = useMemo(() => statueLanterns(at), [at]);
   return (
     <>
       <group position={[x, y, z]} rotation-y={heading}>
@@ -166,8 +147,9 @@ function Statue({
           castShadow
           receiveShadow
         />
-        <mesh geometry={fence} material={fenceMaterial} castShadow />
+        <mesh geometry={fence} material={ironMaterial} castShadow />
       </group>
+      <Lanterns things={lanterns} />
       {AWARD_ROLES.map((role, i) => {
         const champion = champions[role];
         // A third of a turn apart, each facing out from the middle: Big
@@ -201,7 +183,7 @@ function Winner({
 }: {
   role: ClassRole;
   champion: Champion;
-  at: [number, number, number, number];
+  at: StatueSpot;
 }) {
   const lookKey = JSON.stringify(champion.look);
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the look's content

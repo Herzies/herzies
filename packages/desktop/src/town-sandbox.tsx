@@ -3,6 +3,8 @@
 // /town-sandbox.html. `?shadows=0` turns the sun's shadows off, `?ao=0`
 // the ambient occlusion, and `?bench=1` times the renderer (`?bench=frame`
 // whole frames, composer included; see bench).
+// `?away=song_hunt,nakata` leaves those out of Town (as the map's spots
+// call them).
 // `?time=` sets the hour, and `&speed=` runs the clock on from there,
 // that many hours a second (to watch the light and shadows move);
 // `?day=` the day of the year (0–365). The sliders top right set both.
@@ -303,6 +305,7 @@ const card = (type: string, title: string): EventCard => ({
   prompt: type === VOID_KEY ? VOID_PROMPT : undefined,
 });
 
+const away = (params.get("away") ?? "").split(",");
 const spots: TownSpot[] = [
   ["merchant", "Good ol' George"],
   ["treat_trader", "Nandor"],
@@ -318,9 +321,10 @@ const spots: TownSpot[] = [
   // Grass, or Snow on a winter's day (the one it opened on: ?day=).
   ["touch_grass", touchGrassName(groundOn(sandboxSeason()))],
   [VOID_KEY, VOID_NAME],
+  ["pepper", "Pepper"],
 ]
   // Only those the map has a spot for (the boss lives in its cave now).
-  .filter(([type]) => SPOTS[type])
+  .filter(([type]) => SPOTS[type] && !away.includes(type))
   .map(([type, title]) => ({
     key: type,
     card: card(type, title),

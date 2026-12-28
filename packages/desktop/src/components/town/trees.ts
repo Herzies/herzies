@@ -9,7 +9,13 @@ import {
   seeThrough,
   swayInWind,
 } from "./ambient";
-import { isBuildingChar, objectAt, type TownMap, terrainAt } from "./map";
+import {
+  isBuildingChar,
+  isPaved,
+  objectAt,
+  type TownMap,
+  terrainAt,
+} from "./map";
 
 // The town's trees: pines and oaks, a few shapes of each, every
 // one leaning, stretched and tinted a little its own way — and which kind
@@ -141,7 +147,7 @@ export function treeSpecies(map: TownMap, col: number, row: number): Species {
     row,
     5,
     (c, r) =>
-      terrainAt(map, c, r) === "g" || isBuildingChar(objectAt(map, c, r)),
+      isPaved(terrainAt(map, c, r)) || isBuildingChar(objectAt(map, c, r)),
   );
   const drift = noise(col, row, 9, 0x51ed);
   const jitter = mulberry32(col * 92821 + row * 68917 + 7)();

@@ -82,6 +82,7 @@ export function headlandOut(
 export const TOWN_MAPS = {
   home: {
     radius: 40,
+    headlands: [{ at: 312, width: 72, out: 7.5 }],
     spawn: { x: 13.5, z: 12 },
     gangplank: { from: [39.42, -3.78], to: [44.42, -4.26], half: 0.5 },
   },

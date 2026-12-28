@@ -44,17 +44,18 @@ export const VOID = {
   /** The Einstein radius, in radii: asleep (inside the dark, so only a
    * faint pull shows round it) and awake (well outside it: the ring shows,
    * and the far side inside out within it). */
-  einstein: [0.6, 1.9],
+  einstein: [0.5, 1.6],
   /** ...and how much more while it's working on something. */
-  einsteinWork: 0.35,
-  /** Where the bending has faded to nothing, in radii. */
-  reach: 7.5,
+  einsteinWork: 0.3,
+  /** Where the bending has faded to nothing, in radii: near enough that
+   * what stands beside it stands straight. */
+  reach: 5.5,
   /** How far in front of it (world units) something has to stand to be
    * out of the bending altogether: light from in front never passes it.
    * Eased, so the ground doesn't tear where it crosses under the hole. */
   soft: 1.1,
   /** How far the colours part along the bend, as a share of it. */
-  chroma: 0.045,
+  chroma: 0.035,
 
   /** Fed: it works, its rim running through the rarities, quicker and
    * quicker (as the little holes do while they decide). */

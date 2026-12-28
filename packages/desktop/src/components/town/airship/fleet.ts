@@ -1,4 +1,10 @@
-import { type ShipIndex, SKY_SHIPS } from "@herzies/shared";
+import {
+  type ShipIndex,
+  type ShipState,
+  SKY_SHIPS,
+  type SkyDock,
+  WILDS_LEG_MS,
+} from "@herzies/shared";
 import * as THREE from "three";
 import { islandRadius, type TownMap } from "../map";
 import { mapById, TOWN_MAPS_LOCAL } from "../maps";
@@ -92,6 +98,13 @@ export function poseMatrix(p: ShipPose, out: THREE.Matrix4): THREE.Matrix4 {
 const quat = new THREE.Quaternion();
 const pos = new THREE.Vector3();
 const ONE = new THREE.Vector3(1, 1, 1);
+
+/** Which island a ship in this state is nearest: the one it's at, or
+ * the one it left until half way, then the one it's making for. */
+export function nearDock(st: ShipState, now: number): SkyDock {
+  if (st.kind === "docked") return st.at;
+  return now - st.departedAt < WILDS_LEG_MS / 2 ? st.from : st.to;
+}
 
 /** This frame's ships. */
 export const fleet = {

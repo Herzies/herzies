@@ -29,7 +29,7 @@ const IDLE_WAIT_MS = 1000;
 
 /**
  * The live Town behind the front page: the home island, the camera
- * circling its statue, and whoever is in Town right now walking about. A
+ * circling its Crystal, and whoever is in Town right now walking about. A
  * still of it shows first (and stays, without WebGL or the build). The
  * Town downloads straight away, at low priority, and is built once the
  * page has loaded, a progress bar showing how far it's got; it fades in

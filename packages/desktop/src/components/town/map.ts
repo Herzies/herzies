@@ -1,4 +1,6 @@
-import { mulberry32 } from "@herzies/shared";
+import { type Headland, headlandOut, mulberry32 } from "@herzies/shared";
+
+export type { Headland };
 
 /**
  * An island as a map: two layers of characters on a square grid of 1-unit
@@ -10,6 +12,8 @@ import { mulberry32 } from "@herzies/shared";
  * Every island is round and fills its grid: its radius is half the grid's
  * size. Cell (col, row) covers x in [col - size/2, col - size/2 + 1], z
  * likewise with the row: row 0 is the north edge (-z), col 0 the west (-x).
+ * A headland is land past the round edge, out toward a corner of the grid,
+ * where there's room for it.
  */
 
 /** How far short of an island's edge you can walk: you can look over the
@@ -21,12 +25,67 @@ export const MAP_SIZE = 86;
 export const MIN_MAP_SIZE = 24;
 export const MAX_MAP_SIZE = 180;
 
-/** Anything with a grid: a map, or just its size. */
-export type Grid = { size: number };
+/** Anything with a grid: a map, or just its size (and its headlands, if
+ * it's to be more than round). */
+export type Grid = { size: number; headlands?: readonly Headland[] };
 
-/** How far an island reaches from its middle. */
+/** How far an island's round edge is from its middle. */
 export function islandRadius(g: Grid): number {
   return g.size / 2;
+}
+
+/** How far past its round edge an island reaches toward (x, z): 0, but on
+ * a headland. */
+export function headlandAt(g: Grid, x: number, z: number): number {
+  return headlandOut(g.headlands, x, z);
+}
+
+/** How far an island reaches from its middle toward (x, z): its edge. */
+export function rimAt(g: Grid, x: number, z: number): number {
+  return islandRadius(g) + headlandAt(g, x, z);
+}
+
+/** The furthest an island reaches from its middle, any way. */
+export function islandReach(g: Grid): number {
+  return (
+    islandRadius(g) + Math.max(0, ...(g.headlands ?? []).map((h) => h.out))
+  );
+}
+
+/** How far in from the island's edge a point is: less than 0 off it. */
+export function inFromRim(g: Grid, x: number, z: number): number {
+  return rimAt(g, x, z) - Math.hypot(x, z);
+}
+
+/** A point brought in to at least `inset` from the island's edge. */
+export function ontoLand(g: Grid, x: number, z: number, inset = 0): Point {
+  const r = Math.hypot(x, z);
+  const edge = rimAt(g, x, z) - inset;
+  return r > edge ? [(x / r) * edge, (z / r) * edge] : [x, z];
+}
+
+/** What's wrong with a headland on an island `size` across, if anything.
+ * The grid is a square round the round island, so there's room past the
+ * round edge only toward its corners. */
+export function headlandFault(size: number, h: unknown): string | null {
+  if (!h || typeof h !== "object") return "expected { at, width, out }";
+  const { at, width, out } = h as Headland;
+  if (![at, width, out].every((n) => Number.isFinite(n))) {
+    return "expected { at, width, out }";
+  }
+  if (at < 0 || at >= 360) return "at: expected degrees, 0 up to 360";
+  if (!(width > 0 && width <= 180)) return "width: expected degrees, to 180";
+  if (!(out > 0)) return "out: expected more than 0";
+  const r = size / 2;
+  for (let d = -width / 2; d <= width / 2; d += 0.5) {
+    const a = ((at + d) * Math.PI) / 180;
+    const [x, z] = [Math.sin(a), -Math.cos(a)];
+    const edge = r + headlandOut([{ at, width, out }], x, z);
+    if (edge * Math.max(Math.abs(x), Math.abs(z)) > r + 1e-6) {
+      return "reaches past the grid: there's room only toward its corners";
+    }
+  }
+  return null;
 }
 
 /** A steady 0–1 from two numbers, the same every run: the shader-style
@@ -36,10 +95,19 @@ export function hash01(a: number, b: number): number {
   return Math.abs(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453) % 1;
 }
 
-/** How far you can walk from an island's middle. */
+/** How far you can walk from an island's middle — and as much further on
+ * a headland as it reaches (see headlandAt). */
 export function worldRadius(g: Grid): number {
-  return g.size / 2 - EDGE_MARGIN;
+  return islandRadius(g) - EDGE_MARGIN;
 }
+
+/** Whether a herzie may stand at a point, as far as the island's edge goes:
+ * back from it. (What stands there, and the water, are the physics' to
+ * say.) */
+export function walkableAt(g: Grid, x: number, z: number): boolean {
+  return inFromRim(g, x, z) >= EDGE_MARGIN - 1e-3;
+}
+
 /** The home island's walkable radius (the town server checks moves
  * against it). */
 export const WORLD_RADIUS = worldRadius({ size: MAP_SIZE });
@@ -48,6 +116,7 @@ export const ISLAND_RADIUS = islandRadius({ size: MAP_SIZE });
 export const TERRAIN = {
   ".": { name: "Grass", color: "#2f5233" },
   g: { name: "Gravel", color: "#6b6155" },
+  c: { name: "Cobblestone", color: "#8f887c" },
   "~": { name: "Water", color: "#2e6a9a" },
 } as const;
 export type TerrainChar = keyof typeof TERRAIN;
@@ -66,6 +135,8 @@ export const OBJECTS = {
   L: { name: "Lamp post", color: "#ffd98a" },
   b: { name: "Barrel", color: "#9a6a3a" },
   p: { name: "Pots", color: "#c0663a" },
+  x: { name: "Crates", color: "#c79a5e" },
+  s: { name: "Bags", color: "#d8c08a" },
   _: { name: "Bench", color: "#a8743f" },
   M: { name: "Stand", color: "#e8667f" },
   N: { name: "Bulletin board", color: "#f2e3b8" },
@@ -91,9 +162,87 @@ export const OBJECTS = {
   K: { name: "Club", color: "#5fae4a" },
   // A footbridge: painted over water, as long as it should be.
   "#": { name: "Bridge", color: "#8a6a48" },
+  // A humpbacked bridge of brick, painted the same way: wider than its
+  // cells, and arching up over the water (see Bridges.tsx).
+  "^": { name: "Brick bridge", color: "#96443a" },
+  // The Town Hall (see Buildings' hallGeometry): the biggest building
+  // there is, so paint it a big patch, a cell or more further forward at
+  // either end for its wings.
+  F: { name: "Town Hall", color: "#a04a3a" },
+  // On the water, and nowhere else (see isWaterObject).
+  l: { name: "Water lilies", color: "#5fae5a" },
+  r: { name: "Reeds", color: "#a5a04a" },
+  w: { name: "Rowboat", color: "#b0523c" },
+  d: { name: "Ducks", color: "#f4efe2" },
+  // The garden's. Hedges join up with the ones beside them.
+  h: { name: "Hedge", color: "#3a7a3a" },
+  y: { name: "Topiary", color: "#5c9a48" },
+  P: { name: "Planter", color: "#e86fa8" },
+  a: { name: "Flower arch", color: "#f2a6c4" },
+  // The square's.
+  f: { name: "Fountain", color: "#8fc4dc" },
+  W: { name: "Well", color: "#9c9588" },
+  t: { name: "Handcart", color: "#c98a4a" },
+  u: { name: "Cafe table", color: "#e2604a" },
+  n: { name: "Street piano", color: "#2f9a96" },
+  i: { name: "Signpost", color: "#c79a5e" },
+  // A market stand's bigger cousin: a witch's, all bottles (see
+  // PotionStall.ts).
+  V: { name: "Potion stall", color: "#b04fc0" },
+  // The rocket the Lil Prince crashed and lives in, his volcano and his
+  // chair round it (see PrinceHouse.ts).
+  E: { name: "Prince's rocket", color: "#4353ad" },
 } as const;
 export type ObjectChar = keyof typeof OBJECTS;
 export const CHRISTMAS_TREE = "Y";
+export const HEDGE = "h";
+
+/** What floats or grows on the water: it stands there and nowhere else,
+ * clear of the bridges. */
+const WATER_OBJECTS: ReadonlySet<string> = new Set(["l", "r", "w", "d"]);
+export const isWaterObject = (ch: string): boolean => WATER_OBJECTS.has(ch);
+
+/** Whether an object can stand on this terrain: a bridge on any, what
+ * belongs on the water only there, and everything else only on land. */
+export function standsOn(ch: string, terrain: string): boolean {
+  if (ch === "." || isBridgeChar(ch)) return true;
+  return isWaterObject(ch) === isSunk(terrain);
+}
+
+/** How far the things too big for their own cell reach from its middle:
+ * nobody should be put down that close to one. */
+const REACHES: Record<string, number> = {
+  f: 1.25,
+  W: 0.75,
+  t: 1.05,
+  u: 1.1,
+  n: 1,
+  a: 1.1,
+  V: 2.05,
+  E: 4.2,
+};
+const FURTHEST_REACH = Math.ceil(Math.max(...Object.values(REACHES)));
+
+/** Whether a point is within `room` of one of the things that reach out of
+ * their own cell (a fountain, a cart). */
+export function besideBigThing(
+  map: TownMap,
+  x: number,
+  z: number,
+  room: number,
+): boolean {
+  const [col, row] = cellAt(map, x, z);
+  const cells = FURTHEST_REACH + Math.ceil(room);
+  for (let r = row - cells; r <= row + cells; r++) {
+    for (let c = col - cells; c <= col + cells; c++) {
+      const reach = REACHES[objectAt(map, c, r)];
+      if (reach === undefined) continue;
+      const [ox, oz] = cellCenter(map, c, r);
+      if (Math.hypot(ox - x, oz - z) < reach + room) return true;
+    }
+  }
+  return false;
+}
 
 export type Point = [x: number, z: number];
 
@@ -119,6 +268,9 @@ export type TownMap = {
    * island you're on is drawn at the origin, the others where they float
    * relative to it. Home is at [0, 0, 0]. */
   origin: [x: number, y: number, z: number];
+  /** Land past the island's round edge (see Headland): its grids hold
+   * that land's cells too. Not for a room or a deck. */
+  headlands?: Headland[];
   /** Whether you can fight here (the boss's cave, the Tower). */
   combat?: boolean;
   /** An enclosed room instead of an island in the sky: no sky, clouds or
@@ -156,6 +308,10 @@ export type TownMap = {
    * negative turns clockwise, seen from above). A building not listed is
    * square to the grid, or, the auction house, leans toward town. */
   turns?: Record<string, number>;
+  /** Cobblestone laid by hand in the editor: a patch's anchor cell → the
+   * degrees it's turned, as `turns`. A patch not listed is left as
+   * painted (see Paving). */
+  paving?: Record<string, number>;
 };
 
 /** An eighth of a turn: the steps objects are turned in. */
@@ -196,12 +352,42 @@ export function withTurn(
 ): TownMap {
   const turns = { ...map.turns };
   if (degrees === undefined) delete turns[`${col},${row}`];
-  else {
-    // Kept in (−180, 180], and whole: the file stays readable.
-    const d = ((((Math.round(degrees) + 180) % 360) + 360) % 360) - 180;
-    turns[`${col},${row}`] = d === -180 ? 180 : d;
-  }
+  else turns[`${col},${row}`] = wholeDegrees(degrees);
   return { ...map, turns };
+}
+
+/** Degrees kept in (−180, 180], and whole: the file stays readable. */
+function wholeDegrees(degrees: number): number {
+  const d = ((((Math.round(degrees) + 180) % 360) + 360) % 360) - 180;
+  return d === -180 ? 180 : d;
+}
+
+/** The map with the cobblestone patch anchored at (col, row) laid, turned
+ * to `degrees` (undefined: left as painted). */
+export function withPaving(
+  map: TownMap,
+  col: number,
+  row: number,
+  degrees: number | undefined,
+): TownMap {
+  const paving = { ...map.paving };
+  if (degrees === undefined) delete paving[`${col},${row}`];
+  else paving[`${col},${row}`] = wholeDegrees(degrees);
+  return { ...map, paving };
+}
+
+/** Pavings only for patches still anchored where they were: painting one
+ * away (or over its first cell, or more of it up and to the left) leaves
+ * it as painted. */
+export function prunePaving(map: TownMap): TownMap {
+  if (!map.paving) return map;
+  const anchors = new Set(pavingsOf(map).map((p) => p.anchor.join(",")));
+  const paving = Object.fromEntries(
+    Object.entries(map.paving).filter(([k]) => anchors.has(k)),
+  );
+  return Object.keys(paving).length === Object.keys(map.paving).length
+    ? map
+    : { ...map, paving };
 }
 
 /** Turns only for buildings still anchored where they were: painting a
@@ -247,7 +433,8 @@ export function objectGroup(
  * The map with what's at (col, row) — a whole building, or one object —
  * moved `dc` columns and `dr` rows, along with which way it's turned and
  * where a portal leads. Null when it won't fit there: off the island, in
- * water, or on top of something else.
+ * water (or out of it, for what floats), on top of something else, or a
+ * bridge over something afloat.
  */
 export function moveObjects(
   map: TownMap,
@@ -266,7 +453,7 @@ export function moveObjects(
     const [nc, nr] = [c + dc, r + dr];
     if (
       !onIsland(map, nc, nr) ||
-      (isSunk(map.terrain[nr][nc]) && chars[i] !== BRIDGE_CHAR) ||
+      !standsOn(chars[i], map.terrain[nr][nc]) ||
       objects[nr][nc] !== "."
     ) {
       return null;
@@ -291,7 +478,23 @@ export function moveObjects(
   if (map.facing) out.facing = shift(map.facing);
   if (map.turns) out.turns = shift(map.turns);
   if (map.portals) out.portals = shift(map.portals);
-  return out;
+  return pruneAfloat(out) === out ? out : null;
+}
+
+/** What's on the water, only where there's still open water under it:
+ * a bridge laid (or turned) over some lilies takes their place, and a pond
+ * filled in takes them with it. */
+export function pruneAfloat(map: TownMap): TownMap {
+  let changed = false;
+  const objects = map.objects.map((line, row) => {
+    if (!Array.from(line).some(isWaterObject)) return line;
+    return Array.from(line, (ch, col) => {
+      if (!isWaterObject(ch) || isOpenWater(map, col, row)) return ch;
+      changed = true;
+      return ".";
+    }).join("");
+  });
+  return changed ? { ...map, objects } : map;
 }
 
 /** Turns only on cells that still have something on them: painting an
@@ -301,12 +504,42 @@ export function pruneFacing(map: TownMap): TownMap {
   const facing = Object.fromEntries(
     Object.entries(map.facing).filter(([k]) => {
       const [c, r] = k.split(",").map(Number);
-      return objectAt(map, c, r) !== ".";
+      const o = objectAt(map, c, r);
+      return o !== "." && o !== OFF;
     }),
   );
   return Object.keys(facing).length === Object.keys(map.facing).length
     ? map
     : { ...map, facing };
+}
+
+/** The map with its headlands changed, and its grids fitted to the new
+ * edge: land that's new is bare grass at level 0, and what was where
+ * there's none now is gone (a pond left on the rim, too). */
+export function withHeadlands(map: TownMap, headlands: Headland[]): TownMap {
+  const g: Grid = { size: map.size, headlands };
+  const fitted = (rows: string[], fill: string) =>
+    rows.map((row, r) =>
+      Array.from(row, (ch, c) =>
+        !onIsland(g, c, r)
+          ? OFF
+          : ch === OFF || (isSunk(ch) && !inland(g, c, r))
+            ? fill
+            : ch,
+      ).join(""),
+    );
+  const { headlands: _, ...rest } = map;
+  return prunePaving(
+    pruneTurns(
+      pruneFacing({
+        ...rest,
+        ...(headlands.length ? { headlands } : {}),
+        terrain: fitted(map.terrain, "."),
+        objects: fitted(map.objects, "."),
+        ...(map.heights ? { heights: fitted(map.heights, "0") } : {}),
+      }),
+    ),
+  );
 }
 
 /** Visitor kinds with a spot of their own, as the editor names them. (The
@@ -326,6 +559,7 @@ export const SPOT_NAMES: Record<string, string> = {
   lil_prince: "The Lil Prince",
   touch_grass: "Grass",
   void: "The Void",
+  pepper: "Pepper",
 };
 
 /** The centre of a cell, in world (x, z). */
@@ -363,20 +597,29 @@ export function onIsland(g: Grid, col: number, row: number): boolean {
   // The cell's nearest point to the island's middle.
   const nx = Math.max(x0, Math.min(0, x0 + 1));
   const nz = Math.max(z0, Math.min(0, z0 + 1));
-  return Math.hypot(nx, nz) < islandRadius(g);
+  if (Math.hypot(nx, nz) < islandRadius(g)) return true;
+  // Past the round edge: on a headland, where its edge may cut a corner
+  // off the cell that isn't its nearest.
+  if (!g.headlands?.length) return false;
+  return [[nx, nz] as Point, ...cellCorners(g, col, row)].some(
+    ([x, z]) => inFromRim(g, x, z) > 0,
+  );
 }
 
 /** Whether the whole cell is on the island — only those can hold water
  * (a pond cut into the rim would open a hole in the island's side). */
 export function inland(g: Grid, col: number, row: number): boolean {
-  return cellCorners(g, col, row).every(
-    ([x, z]) => Math.hypot(x, z) <= islandRadius(g),
-  );
+  return cellCorners(g, col, row).every(([x, z]) => inFromRim(g, x, z) >= 0);
 }
 
 /** Water: the ground there is sunk. */
 export function isSunk(t: string): boolean {
   return t === "~";
+}
+
+/** Trodden ground, a path or a square: gravel or cobblestone. */
+export function isPaved(t: string): boolean {
+  return t === "g" || t === "c";
 }
 
 export function terrainAt(map: TownMap, col: number, row: number): string {
@@ -481,7 +724,21 @@ export function parseMap(json: unknown): TownMap {
     );
     throw new Error(`map: ${errors.join("; ")}`);
   }
-  const g = { size };
+  // The grids are checked against the island's edge: its headlands first.
+  if (m.headlands !== undefined) {
+    const faults = !Array.isArray(m.headlands)
+      ? ["headlands: expected [{ at, width, out }]"]
+      : m.room || m.ship
+        ? ["headlands: only an island in the sky has them"]
+        : m.headlands.flatMap((h, i) => {
+            const fault = headlandFault(size, h);
+            return fault ? [`headlands[${i}]: ${fault}`] : [];
+          });
+    if (faults.length > 0) {
+      throw new Error(`map: ${[...errors, ...faults].join("; ")}`);
+    }
+  }
+  const g: Grid = { size, headlands: m.headlands };
 
   const grid = (name: "terrain" | "objects" | "heights", chars: string) => {
     const rows = m[name];
@@ -516,12 +773,17 @@ export function parseMap(json: unknown): TownMap {
         if (isSunk(t) && !inland(g, c, r)) {
           errors.push(`terrain (${c}, ${r}): water on the rim`);
         }
-        if (
-          isSunk(t) &&
-          objectAt(map, c, r) !== "." &&
-          objectAt(map, c, r) !== BRIDGE_CHAR
-        ) {
-          errors.push(`objects (${c}, ${r}): standing in water`);
+        if (t === OFF) continue;
+        const o = objectAt(map, c, r) as ObjectChar;
+        const fault = !standsOn(o, t)
+          ? isSunk(t)
+            ? "standing in water"
+            : "on land: only stands on water"
+          : isWaterObject(o) && !isOpenWater(map, c, r)
+            ? "under a bridge"
+            : null;
+        if (fault) {
+          errors.push(`objects (${c}, ${r}): ${OBJECTS[o].name} ${fault}`);
         }
       }
     }
@@ -556,7 +818,7 @@ export function parseMap(json: unknown): TownMap {
   const reach = worldRadius(g);
   const where = (label: string, p: unknown) => {
     if (!isPoint(p)) errors.push(`${label}: expected [x, z]`);
-    else if (Math.hypot(p[0], p[1]) > reach) {
+    else if (Math.hypot(p[0], p[1]) > reach + headlandAt(g, p[0], p[1])) {
       errors.push(`${label}: past the edge`);
     }
   };
@@ -607,6 +869,22 @@ export function parseMap(json: unknown): TownMap {
       }
     }
   }
+  if (m.paving !== undefined && errors.length === 0) {
+    if (!m.paving || typeof m.paving !== "object") {
+      errors.push('paving: expected { "col,row": degrees }');
+    } else {
+      const anchors = new Set(
+        pavingsOf(m as TownMap).map((p) => p.anchor.join(",")),
+      );
+      for (const [k, d] of Object.entries(m.paving)) {
+        if (!anchors.has(k)) {
+          errors.push(`paving.${k}: not the first cell of a cobblestone patch`);
+        } else if (typeof d !== "number" || !(d > -180 && d <= 180)) {
+          errors.push(`paving.${k}: expected degrees, −180 to 180`);
+        }
+      }
+    }
+  }
 
   if (errors.length > 0) {
     const shown = errors.slice(0, 8).join("; ");
@@ -632,12 +910,14 @@ export function serializeMap(map: TownMap): string {
       .map((i) => `    ${i}`)
       .join(",\n")}\n  ${close},`;
   };
-  // Turned objects, top row first.
-  const turned = Object.entries(map.facing ?? {}).sort(([a], [b]) => {
-    const [ac, ar] = a.split(",").map(Number);
-    const [bc, br] = b.split(",").map(Number);
-    return ar - br || ac - bc;
-  });
+  /** A "col,row" table's entries, top row first. */
+  const cells = (table: Record<string, number> | undefined) =>
+    Object.entries(table ?? {}).sort(([a], [b]) => {
+      const [ac, ar] = a.split(",").map(Number);
+      const [bc, br] = b.split(",").map(Number);
+      return ar - br || ac - bc;
+    });
+  const turned = cells(map.facing);
   const facing = turned.length
     ? field(
         "facing",
@@ -645,16 +925,20 @@ export function serializeMap(map: TownMap): string {
         turned.map(([k, n]) => `${JSON.stringify(k)}: ${n}`),
       )
     : "";
-  const buildingTurns = Object.entries(map.turns ?? {}).sort(([a], [b]) => {
-    const [ac, ar] = a.split(",").map(Number);
-    const [bc, br] = b.split(",").map(Number);
-    return ar - br || ac - bc;
-  });
+  const buildingTurns = cells(map.turns);
   const turns = buildingTurns.length
     ? field(
         "turns",
         "{}",
         buildingTurns.map(([k, d]) => `${JSON.stringify(k)}: ${d}`),
+      )
+    : "";
+  const laid = cells(map.paving);
+  const paving = laid.length
+    ? field(
+        "paving",
+        "{}",
+        laid.map(([k, d]) => `${JSON.stringify(k)}: ${d}`),
       )
     : "";
   const spots = Object.entries(map.spots)
@@ -673,6 +957,15 @@ export function serializeMap(map: TownMap): string {
         ),
       )
     : "";
+  const headlands = map.headlands?.length
+    ? field(
+        "headlands",
+        "[]",
+        map.headlands.map(
+          (h) => `{ "at": ${h.at}, "width": ${h.width}, "out": ${h.out} }`,
+        ),
+      )
+    : "";
   const combat = map.combat ? `\n  "combat": true,` : "";
   const room = map.room ? `\n  "room": ${JSON.stringify(map.room)},` : "";
   const ship = map.ship ? `\n  "ship": true,` : "";
@@ -681,9 +974,9 @@ export function serializeMap(map: TownMap): string {
   "id": ${JSON.stringify(map.id)},
   "name": ${JSON.stringify(map.name)},
   "size": ${map.size},
-  "origin": [${map.origin.join(", ")}],${combat}${room}${ship}${portals}
+  "origin": [${map.origin.join(", ")}],${headlands}${combat}${room}${ship}${portals}
   "spawn": { "at": ${pt(map.spawn.at)}, "heading": ${map.spawn.heading} },
-  "spots": {${spots ? `\n${spots}\n  ` : ""}},${field("spare", "[]", map.spare.map(pt))}${facing}${turns}
+  "spots": {${spots ? `\n${spots}\n  ` : ""}},${field("spare", "[]", map.spare.map(pt))}${facing}${turns}${paving}
   "terrain": ${rows(map.terrain)},
   "objects": ${rows(map.objects)}${
     hasHills(map) ? `,\n  "heights": ${rows(map.heights as string[])}` : ""
@@ -692,29 +985,15 @@ export function serializeMap(map: TownMap): string {
 `;
 }
 
-/** Where a pet on foot (the cat spirit) may walk: within `reach` of the
- * island's middle, and not on open water. Cached per map and reach. */
-const petWalkCache = new WeakMap<
-  TownMap,
-  Map<number, (x: number, z: number) => boolean>
->();
-export function petWalkable(
-  map: TownMap,
-  reach: number,
-): (x: number, z: number) => boolean {
-  let byReach = petWalkCache.get(map);
-  if (!byReach) {
-    byReach = new Map();
-    petWalkCache.set(map, byReach);
-  }
-  let fn = byReach.get(reach);
+/** Where a pet on foot (the cat spirit) may walk: wherever a herzie may
+ * (see walkableAt), but on open water. Cached per map. */
+const petWalkCache = new WeakMap<TownMap, (x: number, z: number) => boolean>();
+export function petWalkable(map: TownMap): (x: number, z: number) => boolean {
+  let fn = petWalkCache.get(map);
   if (!fn) {
-    fn = (x, z) => {
-      if (Math.hypot(x, z) > reach) return false;
-      const [col, row] = cellAt(map, x, z);
-      return !isOpenWater(map, col, row);
-    };
-    byReach.set(reach, fn);
+    fn = (x, z) =>
+      walkableAt(map, x, z) && !isOpenWater(map, ...cellAt(map, x, z));
+    petWalkCache.set(map, fn);
   }
   return fn;
 }
@@ -722,21 +1001,33 @@ export function petWalkable(
 /** How far water's colliders stand back from a bridge's sides: a herzie
  * (1.1 across) has to fit across a 1-cell bridge. */
 export const BRIDGE_CLEARANCE = 0.3;
+/** How thick a brick bridge's parapets are: they stand along its roadway,
+ * outside it. */
+export const BRIDGE_PARAPET = 0.34;
 
 /** A box of open water, for one collider: world extents on the ground. */
 export type WaterBox = { x0: number; x1: number; z0: number; z1: number };
 
-/** The footbridges' char. */
-export const BRIDGE_CHAR = "#";
-export const isBridgeChar = (ch: string): boolean => ch === BRIDGE_CHAR;
+/** The bridges' chars: a plank footbridge, level with its banks, and a
+ * humpbacked bridge of brick. */
+export const BRIDGE_KINDS = { "#": "wood", "^": "brick" } as const;
+export type BridgeKind = (typeof BRIDGE_KINDS)[keyof typeof BRIDGE_KINDS];
+export const isBridgeChar = (ch: string): ch is keyof typeof BRIDGE_KINDS =>
+  ch in BRIDGE_KINDS;
+
+/** How far a brick bridge's crown stands over its ends, for each unit of
+ * its length, and the most it does. */
+const BRIDGE_CROWN_PER_LENGTH = 0.11;
+const BRIDGE_MAX_CROWN = 1;
 
 /**
- * A footbridge: a rectangle of cells painted over water, long one way. Its
+ * A bridge: a rectangle of cells painted over water, long one way. Its
  * deck runs along the longer side (along x when it's square), turned about
  * the rectangle's middle like a building (TownMap.turns, by its first
  * cell).
  */
 export type Bridge = {
+  kind: BridgeKind;
   /** The cells' rectangle, in the world (before it's turned). */
   x0: number;
   z0: number;
@@ -759,8 +1050,8 @@ export type Bridge = {
 
 const bridgeCache = new WeakMap<TownMap, Bridge[]>();
 
-/** Every footbridge on the map: touching bridge cells are one, whose deck
- * is their bounding rectangle. Cached per map. */
+/** Every bridge on the map: touching bridge cells of a kind are one, whose
+ * deck is their bounding rectangle. Cached per map. */
 export function bridgesOf(map: TownMap): Bridge[] {
   const cached = bridgeCache.get(map);
   if (cached) return cached;
@@ -770,14 +1061,13 @@ export function bridgesOf(map: TownMap): Bridge[] {
   const out: Bridge[] = [];
   for (let row = 0; row < size; row++) {
     for (let col = 0; col < size; col++) {
-      if (objectAt(map, col, row) !== BRIDGE_CHAR || seen.has(row * size + col))
-        continue;
+      const ch = objectAt(map, col, row);
+      if (!isBridgeChar(ch) || seen.has(row * size + col)) continue;
       let [c0, c1, r0, r1] = [col, col, row, row];
       const stack: [number, number][] = [[col, row]];
       while (stack.length > 0) {
         const [c, r] = stack.pop() as [number, number];
-        if (seen.has(r * size + c) || objectAt(map, c, r) !== BRIDGE_CHAR)
-          continue;
+        if (seen.has(r * size + c) || objectAt(map, c, r) !== ch) continue;
         seen.add(r * size + c);
         [c0, c1, r0, r1] = [
           Math.min(c0, c),
@@ -804,6 +1094,7 @@ export function bridgesOf(map: TownMap): Bridge[] {
       const along = x1 - x0 >= z1 - z0 ? "x" : "z";
       const deg = map.turns?.[`${col},${row}`];
       out.push({
+        kind: BRIDGE_KINDS[ch],
         x0,
         z0,
         x1,
@@ -826,6 +1117,40 @@ export function bridgesOf(map: TownMap): Bridge[] {
 /** A world point in a bridge's own frame (as if it weren't turned). */
 function inBridgeFrame(b: Bridge, x: number, z: number): [number, number] {
   return turned({ turn: -b.turn, pivot: b.pivot }, x, z);
+}
+
+/** How high a bridge's deck stands over its ends, `along` its length from
+ * its middle: nothing on a footbridge; on a brick one an arch from bank to
+ * bank, highest in the middle. */
+export function bridgeRise(b: Bridge, along: number): number {
+  if (b.kind !== "brick") return 0;
+  const crown = Math.min(BRIDGE_MAX_CROWN, b.length * BRIDGE_CROWN_PER_LENGTH);
+  const u = (2 * along) / b.length;
+  return Math.max(0, crown * (1 - u * u));
+}
+
+const humpbackCache = new WeakMap<TownMap, Bridge[]>();
+
+/** How far over the land you stand at a point: a brick bridge's rise
+ * there, across its roadway (which reaches as far past its cells as the
+ * water's colliders stand back from them). */
+function deckRise(map: TownMap, x: number, z: number): number {
+  let humpbacks = humpbackCache.get(map);
+  if (!humpbacks) {
+    humpbacks = bridgesOf(map).filter((b) => b.kind === "brick");
+    humpbackCache.set(map, humpbacks);
+  }
+  for (const b of humpbacks) {
+    const [px, pz] = inBridgeFrame(b, x, z);
+    const [dx, dz] = [px - b.pivot[0], pz - b.pivot[1]];
+    const [len, lat] = b.along === "x" ? [dx, dz] : [dz, dx];
+    if (
+      Math.abs(len) <= b.length / 2 &&
+      Math.abs(lat) <= b.width / 2 + BRIDGE_CLEARANCE
+    )
+      return bridgeRise(b, len);
+  }
+  return 0;
 }
 
 /** Whether a point is over a bridge's deck, `side` beyond its long edges. */
@@ -1057,6 +1382,7 @@ export const BUILDING_KINDS = {
   A: "auction",
   I: "tower",
   K: "club",
+  F: "hall",
 } as const;
 export type BuildingKind = (typeof BUILDING_KINDS)[keyof typeof BUILDING_KINDS];
 export const isBuildingChar = (ch: string): ch is keyof typeof BUILDING_KINDS =>
@@ -1132,7 +1458,8 @@ const buildingsCache = new WeakMap<TownMap, Building[]>();
  * Every building on the map — homes, shops, caves and the auction house. Painted cells of
  * the same kind that touch are one building; an L or T shape is split into rectangles, largest first.
  * The door goes in the middle of the biggest rectangle's side that faces
- * the middle of town (or the next best side that's an outside wall).
+ * the middle of town (or the next best side that's an outside wall); the
+ * Town Hall's goes where its wings are (hallDoorOf).
  * Worked out once per map (maps aren't changed in place: the editor makes
  * a new one), as many things on the island read them.
  */
@@ -1205,7 +1532,10 @@ export function buildingsOf(map: TownMap): Building[] {
         }
       }
       const kind = BUILDING_KINDS[ch];
-      const door = doorOf(map, rects[0], isH);
+      const door =
+        kind === "hall"
+          ? hallDoorOf(map, rects, isH)
+          : doorOf(map, rects[0], isH);
       const c0 = Math.min(...rects.map((r) => r.col)) - half;
       const c1 = Math.max(...rects.map((r) => r.col + r.w)) - half;
       const r0 = Math.min(...rects.map((r) => r.row)) - half;
@@ -1232,18 +1562,21 @@ export function buildingsOf(map: TownMap): Building[] {
   return out;
 }
 
-function doorOf(
+/** The sides of `rect` a door could go in (outside walls: the cell out
+ * from the side's middle isn't the building's), the one facing the middle
+ * of town most first. */
+function doorSides(
   g: Grid,
   rect: CellRect,
   isH: (c: number, r: number) => boolean,
-): Building["door"] {
+): { side: "n" | "s" | "e" | "w"; facing: number }[] {
   const midC = rect.col + Math.floor(rect.w / 2);
   const midR = rect.row + Math.floor(rect.h / 2);
   // Toward the middle of town, from the rect's centre.
   const [cx, cz] = cellCenter(g, rect.col, rect.row).map(
     (v, i) => v - 0.5 + (i === 0 ? rect.w : rect.h) / 2,
   );
-  const sides = (
+  return (
     [
       ["n", 0, -1, midC, rect.row - 1],
       ["s", 0, 1, midC, rect.row + rect.h],
@@ -1254,6 +1587,50 @@ function doorOf(
     .filter(([, , , c, r]) => !isH(c, r))
     .map(([side, dx, dz]) => ({ side, facing: -(dx * cx + dz * cz) }))
     .sort((a, b) => b.facing - a.facing);
+}
+
+function doorOf(
+  g: Grid,
+  rect: CellRect,
+  isH: (c: number, r: number) => boolean,
+): Building["door"] {
+  const sides = doorSides(g, rect, isH);
+  return sides.length > 0 ? { rect: 0, side: sides[0].side } : null;
+}
+
+/** A Town Hall's door: on the side of its hall (the biggest rectangle) its
+ * wings stand out from, wherever the middle of town is. It's painted with
+ * a wing in front of either end, then moved and turned in the editor as
+ * one piece, so its front is the patch's own: facing town is the turn's
+ * job. Painted with no wings, it faces town from a long side, never from
+ * an end. */
+function hallDoorOf(
+  g: Grid,
+  rects: CellRect[],
+  isH: (c: number, r: number) => boolean,
+): Building["door"] {
+  const [hall] = rects;
+  /** How many of the patch's cells lie along a side of the hall, just
+   * outside it: its wings there. */
+  const wings = (side: "n" | "s" | "e" | "w"): number => {
+    let n = 0;
+    if (side === "n" || side === "s") {
+      const r = side === "n" ? hall.row - 1 : hall.row + hall.h;
+      for (let c = hall.col; c < hall.col + hall.w; c++) if (isH(c, r)) n++;
+    } else {
+      const c = side === "w" ? hall.col - 1 : hall.col + hall.w;
+      for (let r = hall.row; r < hall.row + hall.h; r++) if (isH(c, r)) n++;
+    }
+    return n;
+  };
+  const long = (side: "n" | "s" | "e" | "w"): boolean =>
+    side === "n" || side === "s" ? hall.w >= hall.h : hall.h >= hall.w;
+  // Already in order of facing town: the sort keeps that among equals.
+  const sides = doorSides(g, hall, isH).sort(
+    (a, b) =>
+      wings(b.side) - wings(a.side) ||
+      Number(long(b.side)) - Number(long(a.side)),
+  );
   return sides.length > 0 ? { rect: 0, side: sides[0].side } : null;
 }
 
@@ -1263,100 +1640,111 @@ export function cellShade(col: number, row: number): number {
   return mulberry32(col * 31 + row * 1009 + 7)() * 2 - 1;
 }
 
-/** How far round a point the ground blends what's there: the half-width
- * of the square the terrain is averaged over. Under a cell, so a 1-wide
- * stream still reads as water down its middle. */
-export const BLEND_RADIUS = 0.6;
+/**
+ * A paving: touching cobblestone cells. Left as painted, it blends at its
+ * edges like any ground. Laid in the editor (TownMap.paving, by its first
+ * cell), its edges are ruled straight, and the whole of it — the rows of
+ * its stones too — is turned about the middle of its cells like a
+ * building. Water stays water where it's turned over some.
+ */
+export type Paving = {
+  /** Its first cell, top row first: what TownMap.paving keys it by. */
+  anchor: [col: number, row: number];
+  cells: [col: number, row: number][];
+  /** How far it's turned off the grid (a yaw), and the point it turns
+   * about. Null: left as painted. */
+  turn: number | null;
+  pivot: [x: number, z: number];
+};
 
-/** What the ground at a point is, blended: how much of the square round it
- * is grass, gravel and water (bridges count as water — they're over it).
- * Edges between them blur into slopes and soft borders, and a corner's
- * blend curves round it rather than squaring off. Sums to 1. */
-export type GroundBlend = { grass: number; gravel: number; wet: number };
+/** A laid paving, as the ground's blend reads it (see groundBlend.ts). */
+export type LaidPaving = {
+  turn: number;
+  cos: number;
+  sin: number;
+  pivot: [x: number, z: number];
+  /** How far its cells reach from its pivot. */
+  reach: number;
+  /** What's left where it was painted but, turned, doesn't lie: the dry
+   * ground most of what's round it is. */
+  under: "." | "g";
+};
+export type Pavings = {
+  all: Paving[];
+  laid: LaidPaving[];
+  /** Which laid paving each cell was painted as (-1: none). Empty when
+   * none's laid. */
+  of: Int16Array;
+};
 
-export function groundBlend(map: TownMap, x: number, z: number): GroundBlend {
-  // The spot nudged by noise, so edges wander: the same noise for both
-  // blurs, only scaled differently.
-  const coarseX = wobble(x * 0.22, z * 0.22, 1);
-  const fineX = wobble(x * 0.9, z * 0.9, 2);
-  const coarseZ = wobble(x * 0.22, z * 0.22, 3);
-  const fineZ = wobble(x * 0.9, z * 0.9, 4);
-  // Grass and gravel keep a tight look (a 1-wide path must survive); the
-  // water's edge is taken from a much wider blur, so a painted staircase
-  // of cells becomes one long, gently wandering curve.
-  const tight = kernel(
-    map,
-    x + 0.15 * coarseX + 0.05 * fineX,
-    z + 0.15 * coarseZ + 0.05 * fineZ,
-    1.2,
-  );
-  const wide = kernel(
-    map,
-    x + 0.3 * coarseX + 0.08 * fineX,
-    z + 0.3 * coarseZ + 0.08 * fineZ,
-    WIDE_REACH,
-  );
-  // Steepen the wide field back to the usual bank width, around its 0.5
-  // contour (where the painted shore is).
-  const wet = Math.min(1, Math.max(0, 0.5 + (wide.wet - 0.5) * WIDE_GAIN));
-  const dry = tight.grass + tight.gravel;
-  const k = dry > 0 ? (1 - wet) / dry : 0;
-  return { grass: tight.grass * k, gravel: tight.gravel * k, wet };
-}
+const NO_CELLS = new Int16Array(0);
+const pavingCache = new WeakMap<TownMap, Pavings>();
 
-/** How far the water's edge blurs (a 1-wide stream still peaks past 0.5),
- * and how much that is steepened to keep the bank's width. */
-export const WIDE_REACH = 2;
-const WIDE_GAIN = 1.65;
-
-/** The terrain round a point averaged by a round, smooth kernel over the
- * cell centres. */
-function kernel(
-  map: TownMap,
-  wx: number,
-  wz: number,
-  reach: number,
-): GroundBlend {
-  const out = { grass: 0, gravel: 0, wet: 0 };
-  const half = map.size / 2;
-  const [c0, r0] = cellAt(map, wx - reach, wz - reach);
-  const [c1, r1] = cellAt(map, wx + reach, wz + reach);
-  let total = 0;
-  for (let row = r0; row <= r1; row++) {
-    const dz = row - half + 0.5 - wz;
-    for (let col = c0; col <= c1; col++) {
-      const dx = col - half + 0.5 - wx;
-      const u = (dx * dx + dz * dz) / (reach * reach);
-      if (u >= 1) continue;
-      const w = (1 - u) * (1 - u);
-      const t = terrainAt(map, col, row);
-      const key = isSunk(t) ? "wet" : t === "g" ? "gravel" : "grass";
-      out[key] += w;
-      total += w;
+/** Every cobblestone patch on the map, and the laid ones as the ground's
+ * blend reads them. Cached per map. */
+export function laidPavings(map: TownMap): Pavings {
+  const cached = pavingCache.get(map);
+  if (cached) return cached;
+  const size = map.size;
+  const half = size / 2;
+  const all: Paving[] = [];
+  const laid: LaidPaving[] = [];
+  let of = NO_CELLS;
+  const seen = new Uint8Array(size * size);
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      if (seen[row * size + col] || terrainAt(map, col, row) !== "c") continue;
+      const cells: [number, number][] = [];
+      let [c0, c1, r0, r1] = [col, col, row, row];
+      // How much more of its border is grass than gravel.
+      let grass = 0;
+      const stack: [number, number][] = [[col, row]];
+      while (stack.length > 0) {
+        const [c, r] = stack.pop() as [number, number];
+        const t = terrainAt(map, c, r);
+        if (t !== "c") {
+          grass += t === "." ? 1 : t === "g" ? -1 : 0;
+          continue;
+        }
+        if (seen[r * size + c]) continue;
+        seen[r * size + c] = 1;
+        cells.push([c, r]);
+        [c0, c1, r0, r1] = [
+          Math.min(c0, c),
+          Math.max(c1, c),
+          Math.min(r0, r),
+          Math.max(r1, r),
+        ];
+        stack.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]);
+      }
+      const deg = map.paving?.[`${col},${row}`];
+      const turn = deg === undefined ? null : (deg * Math.PI) / 180;
+      const pivot: [number, number] = [
+        (c0 + c1 + 1) / 2 - half,
+        (r0 + r1 + 1) / 2 - half,
+      ];
+      all.push({ anchor: [col, row], cells, turn, pivot });
+      if (turn === null) continue;
+      if (of === NO_CELLS) of = new Int16Array(size * size).fill(-1);
+      for (const [c, r] of cells) of[r * size + c] = laid.length;
+      laid.push({
+        turn,
+        cos: Math.cos(turn),
+        sin: Math.sin(turn),
+        pivot,
+        reach: Math.hypot(c1 + 1 - c0, r1 + 1 - r0) / 2,
+        under: grass < 0 ? "g" : ".",
+      });
     }
   }
-  if (total > 0) {
-    out.grass /= total;
-    out.gravel /= total;
-    out.wet /= total;
-  }
+  const out = { all, laid, of };
+  pavingCache.set(map, out);
   return out;
 }
 
-/** Smooth value noise in -1..1, for nudging edges. */
-function wobble(x: number, z: number, seed: number): number {
-  const i = Math.floor(x);
-  const j = Math.floor(z);
-  const fx = x - i;
-  const fz = z - j;
-  const h = (a: number, b: number) =>
-    mulberry32(a * 73856093 + b * 19349663 + seed * 83492791)() * 2 - 1;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uz = fz * fz * (3 - 2 * fz);
-  return (
-    (h(i, j) * (1 - ux) + h(i + 1, j) * ux) * (1 - uz) +
-    (h(i, j + 1) * (1 - ux) + h(i + 1, j + 1) * ux) * uz
-  );
+/** Every cobblestone patch on the map, laid or not. Cached per map. */
+export function pavingsOf(map: TownMap): Paving[] {
+  return laidPavings(map).all;
 }
 
 /** Names a point on a grid of 1/`per` steps over the map, as one number.
@@ -1377,20 +1765,6 @@ export function gridKey(
 export function gridPoints(map: Grid, per: number): number {
   const stride = map.size * per + 1;
   return stride * stride;
-}
-
-/** Whether a cell's ground is the same all over: it and every cell round
- * it (within the blend) are one kind, so it needs no finer mesh. */
-export function blendsFlat(map: TownMap, col: number, row: number): boolean {
-  const kind = (t: string) => (isSunk(t) ? "~" : t === "g" ? "g" : ".");
-  const k = kind(terrainAt(map, col, row));
-  // The wide blur reaches two cells out.
-  for (let r = row - 2; r <= row + 2; r++) {
-    for (let c = col - 2; c <= col + 2; c++) {
-      if (kind(terrainAt(map, c, r)) !== k) return false;
-    }
-  }
-  return true;
 }
 
 /** How deep a pond's bed sits under the ground (at 0). */
@@ -1478,7 +1852,6 @@ function cornerHeights(map: TownMap): Float32Array | null {
   if (hasHills(map)) {
     const n = map.size + 1;
     const half = map.size / 2;
-    const edge = islandRadius(map);
     out = new Float32Array(n * n);
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
@@ -1487,8 +1860,8 @@ function cornerHeights(map: TownMap): Float32Array | null {
           levelAt(map, i, j - 1) +
           levelAt(map, i - 1, j) +
           levelAt(map, i, j);
-        const inFromEdge = edge - Math.hypot(i - half, j - half);
-        const fade = smooth(0, RIM_FADE, inFromEdge);
+        const [x, z] = [i - half, j - half];
+        const fade = sum > 0 ? smooth(0, RIM_FADE, inFromRim(map, x, z)) : 0;
         out[j * n + i] = (sum / 4) * LEVEL_HEIGHT * fade;
       }
     }
@@ -1529,9 +1902,10 @@ export function levelCell(map: TownMap, col: number, row: number): boolean {
   );
 }
 
-/** Where you walk and things stand at a point: the land's height. (Not
- * the pond beds the ground mesh dips into: nothing stands in water, and a
- * bridge's deck is at the land's height, over the dip.) */
+/** Where you walk and things stand at a point: the land's height, and on
+ * a brick bridge its arch over that. (Not the pond beds the ground mesh
+ * dips into: nothing stands in water, and a footbridge's deck is at the
+ * land's height, over the dip.) */
 export function groundY(map: TownMap, x: number, z: number): number {
-  return elevation(map, x, z);
+  return elevation(map, x, z) + deckRise(map, x, z);
 }

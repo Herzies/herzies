@@ -43,11 +43,23 @@ export function setWildsService(
   next: WildsService | null,
   now = Date.now(),
 ): void {
+  // One only picked up from before a restart (resumeWildsService) and not
+  // on the feed was called off, unless its time was up.
+  const heard = known || (current !== null && now >= current.endsAt);
   known = true;
-  const keep = !next && current !== null && now < tailEnd(current);
+  const keep = !next && heard && current !== null && now < tailEnd(current);
   const value = keep ? current : next;
   if (same(value, current)) return;
   current = value;
+  for (const l of listeners) l();
+}
+
+/** The service as it was before the app restarted, for a herzie put back
+ * where only its ship goes: the ship's where it was straight away, till the
+ * events feed has its say. */
+export function resumeWildsService(before: WildsService): void {
+  if (known) return;
+  current = before;
   for (const l of listeners) l();
 }
 

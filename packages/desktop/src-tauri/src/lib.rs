@@ -1339,10 +1339,18 @@ fn apply_purchase(
     state: &SharedState,
     issued_at: Instant,
 ) {
-    let mut s = state.lock().unwrap();
+    let changed = apply_purchase_to(&mut state.lock().unwrap(), data, issued_at);
+    if changed {
+        emit_state_update(app);
+    }
+}
+
+/// `apply_purchase` on a state already locked, for a caller with more to
+/// apply before the state goes out. Says whether anything changed.
+fn apply_purchase_to(s: &mut ManagedState, data: &serde_json::Value, issued_at: Instant) -> bool {
     let mut changed = false;
-    if let Some(snapshot) = snapshot_from_response(data, &s, issued_at) {
-        apply_inventory(&mut s, snapshot, None);
+    if let Some(snapshot) = snapshot_from_response(data, s, issued_at) {
+        apply_inventory(s, snapshot, None);
         changed = true;
     }
     // Both balances, so the bag (which reads `inventory_currency` first) shows
@@ -1351,10 +1359,62 @@ fn apply_purchase(
         s.set_currency(new_currency as u32);
         changed = true;
     }
-    drop(s);
-    if changed {
-        emit_state_update(app);
+    changed
+}
+
+/// Reads one of the band's views: the band (`""`), its log (`"/log"`,
+/// `"/log?warehouse=1"`) or its warehouse (`"/warehouse"`).
+#[tauri::command]
+async fn band_get(path: String) -> Result<serde_json::Value, String> {
+    let client = api::http();
+    api::api_band_get(&client, &path).await
+}
+
+/// Takes a band action (the paths are listed in api.rs). What a success
+/// carries is in the app's state by the time it returns: the band, the
+/// coins a fee or a donation left, and the items a warehouse move changed,
+/// which land like a purchase. A refusal comes back as `{ ok: false, error,
+/// reason }` for the UI to show.
+#[tauri::command]
+async fn band_post(
+    path: String,
+    body: serde_json::Value,
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<serde_json::Value, String> {
+    let client = api::http();
+    // Before the request: the response's item state is at least this new.
+    let issued_at = Instant::now();
+    let data = api::api_band_post(&client, &path, body).await?;
+    if data["ok"].as_bool() != Some(true) {
+        return Ok(data);
     }
+    let changed = {
+        let mut s = state.lock().unwrap();
+        let mut changed = apply_purchase_to(&mut s, &data, issued_at);
+        if data["band"].is_object() {
+            changed |= s.accept_band(&data["band"]);
+            // A sync already in flight predates this and mustn't put the
+            // old band back.
+            s.bump_band_epoch();
+        }
+        changed
+    };
+    if changed {
+        emit_state_update(&app);
+    }
+    Ok(data)
+}
+
+/// The UI has shown that the herzie's band is gone: the word leaves the
+/// state.
+#[tauri::command]
+fn ack_band_gone(app: AppHandle, state: tauri::State<'_, SharedState>) -> Result<(), String> {
+    let changed = state.lock().unwrap().ack_band_gone();
+    if changed {
+        emit_state_update(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2911,6 +2971,7 @@ async fn sync_tick_with(
         currency_epoch_before,
         crystal_epoch_before,
         title_epoch_before,
+        band_epoch_before,
     ) = {
         let s = state.lock().unwrap();
         let has = s.herzie.is_some();
@@ -2934,6 +2995,7 @@ async fn sync_tick_with(
             s.currency_epoch,
             s.crystal_epoch,
             s.title_epoch,
+            s.band_epoch,
         )
     };
 
@@ -3147,6 +3209,16 @@ async fn sync_tick_with(
             let before = s.crystal.clone();
             if s.accept_crystal(crystal) {
                 crystal_filled = state::crystal_became_full(before.as_ref(), crystal);
+            }
+        }
+        if let Some(band) = &sync_resp.band {
+            if s.band_epoch == band_epoch_before {
+                s.accept_band(band);
+            } else {
+                // A band action answered while this sync was in flight, so
+                // its band is the older picture. The server says `gone` only
+                // once, though, and this was that once.
+                s.keep_band_gone(band);
             }
         }
 
@@ -3495,6 +3567,9 @@ pub fn run() {
             wear_title,
             mark_titles_seen,
             ack_new_titles,
+            band_get,
+            band_post,
+            ack_band_gone,
             fetch_store_products,
             fetch_premium_items,
             start_purchase,

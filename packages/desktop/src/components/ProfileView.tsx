@@ -1,14 +1,20 @@
 import {
+  BAND_ROLE_LABELS,
+  type BandMembership,
+  bandLevel,
   formatStat,
   getHerzieStats,
   type HerzieProfile,
+  isBandOfficer,
   STAT_LABELS,
   shownStatKeys,
 } from "@herzies/shared";
 import { useEffect, useState } from "react";
 import { useHomeStageOffset } from "../hooks/useStageAlignment";
+import { bandCall } from "../lib/band";
 import { useHerzieStage } from "../lib/overlayStage";
 import { cn } from "../lib/utils";
+import { herzies } from "../tauri-bridge";
 import { BackButton } from "./BackButton";
 import { HERZIE_STAGE_HEIGHT, HerzieWithSky } from "./HerzieWithSky";
 import { List } from "./List";
@@ -49,6 +55,7 @@ export function ProfileView({
   isFriend,
   isSelf,
   requestPending,
+  myBand,
   stageOverride,
   active = true,
 }: {
@@ -69,6 +76,9 @@ export function ProfileView({
   isSelf?: boolean;
   /** A friend request to this herzie is already pending (sent or received). */
   requestPending?: boolean;
+  /** The viewer's own band: its tag is drawn green on a band-mate, and
+   * its Kingpin and Executives can invite from here. */
+  myBand?: BandMembership | null;
   stageOverride?: number | null;
   /**
    * This profile is on the visible view. Views are only hidden with a CSS
@@ -79,6 +89,20 @@ export function ProfileView({
 }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [tab, setTab] = useState<ProfileTab>("music");
+  /** "Invite to band": not pressed, in flight, sent, or the refusal. */
+  const [bandInvite, setBandInvite] = useState<
+    "idle" | "busy" | "sent" | { refused: string }
+  >("idle");
+  const canInviteToBand =
+    !isSelf && !profile.band && !!myBand?.founded && isBandOfficer(myBand.role);
+  const inviteToBand = async () => {
+    if (bandInvite === "busy") return;
+    setBandInvite("busy");
+    const reply = await bandCall(
+      herzies.bandInvite({ friendCode: profile.friendCode }),
+    );
+    setBandInvite(reply.ok ? "sent" : { refused: reply.error });
+  };
 
   // The same ProfileView instance is reused as the viewer walks from one
   // herzie to the next, so the tab has to fall back to the default with the
@@ -87,6 +111,7 @@ export function ProfileView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: resets on profile change, not on tab state
   useEffect(() => {
     setTab("music");
+    setBandInvite("idle");
   }, [profile.friendCode]);
 
   // Drop recently played artists that came through without a name — they'd
@@ -154,56 +179,97 @@ export function ProfileView({
           </div>
           {/* The title worn, under the name (as on the duel's cards). */}
           <TitleLabel id={profile.title} className="text-ui-sm font-bold" />
+          {profile.band && (
+            <div className="mt-0.5 text-ui-sm">
+              <span
+                className={cn(
+                  "font-bold tracking-[0.08em]",
+                  myBand?.founded && myBand.tag === profile.band.tag
+                    ? "text-green"
+                    : "text-text/80",
+                )}
+              >
+                {profile.band.tag}
+              </span>{" "}
+              <span className="text-text-dim">
+                {profile.band.name} · Lv. {bandLevel(profile.band.xp)} ·{" "}
+                {BAND_ROLE_LABELS[profile.band.role]}
+              </span>
+            </div>
+          )}
         </div>
 
         {!isSelf && (
-          <div className="mb-2 flex shrink-0 gap-1.5">
-            {/* Trading needs a friendship: the server refuses otherwise. */}
-            {isFriend && (
-              <button
-                type="button"
-                className="btn text-purple"
-                onClick={onTrade}
-              >
-                Trade
-              </button>
-            )}
-            {!canRemove && requestPending && (
-              <button type="button" className="btn text-text-dim" disabled>
-                Request sent
-              </button>
-            )}
-            {!canRemove && !requestPending && (
-              <button type="button" className="btn text-green" onClick={onAdd}>
-                Add friend
-              </button>
-            )}
-            {canRemove && confirmRemove ? (
-              <>
+          <div className="mb-2 shrink-0">
+            <div className="flex flex-wrap gap-1.5">
+              {/* Trading needs a friendship: the server refuses otherwise. */}
+              {isFriend && (
+                <button
+                  type="button"
+                  className="btn text-purple"
+                  onClick={onTrade}
+                >
+                  Trade
+                </button>
+              )}
+              {!canRemove && requestPending && (
+                <button type="button" className="btn text-text-dim" disabled>
+                  Request sent
+                </button>
+              )}
+              {!canRemove && !requestPending && (
+                <button
+                  type="button"
+                  className="btn text-green"
+                  onClick={onAdd}
+                >
+                  Add friend
+                </button>
+              )}
+              {canRemove && confirmRemove ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn text-red"
+                    onClick={onRemove}
+                  >
+                    Yes, remove
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setConfirmRemove(false)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : canRemove ? (
                 <button
                   type="button"
                   className="btn text-red"
-                  onClick={onRemove}
+                  onClick={() => setConfirmRemove(true)}
                 >
-                  Yes, remove
+                  Remove friend
                 </button>
+              ) : null}
+              {canInviteToBand && (
                 <button
                   type="button"
-                  className="btn"
-                  onClick={() => setConfirmRemove(false)}
+                  className="btn text-green"
+                  disabled={bandInvite === "busy" || bandInvite === "sent"}
+                  onClick={inviteToBand}
                 >
-                  Cancel
+                  {bandInvite === "busy"
+                    ? "Inviting…"
+                    : bandInvite === "sent"
+                      ? "Invited"
+                      : "Invite to band"}
                 </button>
-              </>
-            ) : canRemove ? (
-              <button
-                type="button"
-                className="btn text-red"
-                onClick={() => setConfirmRemove(true)}
-              >
-                Remove friend
-              </button>
-            ) : null}
+              )}
+            </div>
+            {typeof bandInvite === "object" && (
+              <div className="mt-1 text-ui text-red">{bandInvite.refused}</div>
+            )}
           </div>
         )}
         <div className="mb-2 flex gap-1 border-b border-white/15 text-ui">

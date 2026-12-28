@@ -1,9 +1,10 @@
 import { VIEW_CAMERA_DISTANCE, VIEW_FRAME_HEIGHT } from "@herzies/shared/gl";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
+import { crystalsOf } from "./Crystal";
 import { HATCH } from "./hatch";
 import {
-  azimuthWithOnLeft,
+  azimuthToCrystal,
   blendPose,
   type FramedMiddle,
   frameMiddle,
@@ -12,7 +13,6 @@ import {
   homePose,
   lerpAngle,
 } from "./homeCamera";
-import { cellCenter, objectAt } from "./map";
 import { HOME_MAP } from "./maps";
 
 const pose = (): HomePose => ({
@@ -169,95 +169,53 @@ describe("blendPose", () => {
   });
 });
 
-describe("azimuthWithOnLeft", () => {
+describe("azimuthToCrystal", () => {
   // The Town's follow camera (CameraRig): its distance, tilt and lens.
   const ORBIT = 12;
   const POLAR = 1.2;
   const FOV = 55;
+  /** How far across the window the player's cards reach (px). */
+  const CARDS = 12 + 174;
 
-  /** Where `spot` lands across the picture (-1 the left edge, 1 the
-   * right) for a camera orbiting `target` at `azimuth`. */
-  function across(
-    target: THREE.Vector3,
-    spot: THREE.Vector3,
-    azimuth: number,
-    aspect: number,
-  ): THREE.Vector3 {
-    const cam = new THREE.PerspectiveCamera(FOV, aspect, 0.1, 400);
-    cam.position.setFromSphericalCoords(ORBIT, POLAR, azimuth).add(target);
-    cam.lookAt(target);
+  // The tutorial sends a new herzie out of Home to it: small window or big,
+  // it has to be there to see, and straight on to walk to.
+  it.each([
+    [380, 548],
+    [1280, 800],
+  ])("has it in sight, and ahead, from the spawn (%i × %i)", (w, h) => {
+    const [crystal] = crystalsOf(HOME_MAP);
+    const [x, z] = HOME_MAP.spawn.at;
+    const dx = crystal.x - x;
+    const dz = crystal.z - z;
+    const azimuth = azimuthToCrystal(dx, dz);
+
+    const cam = new THREE.PerspectiveCamera(FOV, w / h, 0.1, 400);
+    const eyes = new THREE.Vector3(x, 1, z);
+    cam.position.setFromSphericalCoords(ORBIT, POLAR, azimuth).add(eyes);
+    cam.lookAt(eyes);
     cam.updateMatrixWorld();
-    return spot.clone().project(cam);
-  }
-  const lens = (aspect: number) =>
-    Math.tan(THREE.MathUtils.degToRad(FOV) / 2) * aspect;
-
-  it("puts the spot that far toward the left edge, wherever it is", () => {
-    const target = new THREE.Vector3(4, 1, -2);
-    for (const aspect of [380 / 548, 16 / 10]) {
-      for (const bearing of [-2.5, -0.4, 0.9, 3]) {
-        const spot = target
-          .clone()
-          .add(
-            new THREE.Vector3(Math.sin(bearing) * 7, 0, Math.cos(bearing) * 7),
-          );
-        const azimuth = azimuthWithOnLeft(
-          bearing,
-          7,
-          0.55,
-          ORBIT,
-          POLAR,
-          lens(aspect),
-        );
-        const seen = across(target, spot, azimuth, aspect);
-        expect(seen.x).toBeCloseTo(-0.55, 4);
-        // In front of the camera, not behind it.
-        expect(seen.z).toBeLessThan(1);
-      }
-    }
-  });
-
-  it("puts a spot too near for that square to the left", () => {
-    const target = new THREE.Vector3(0, 1, 0);
-    const spot = new THREE.Vector3(0, 1, 1.5);
-    const azimuth = azimuthWithOnLeft(0, 1.5, 0.9, ORBIT, POLAR, lens(1.6));
-    const seen = across(target, spot, azimuth, 1.6);
-    expect(seen.x).toBeLessThan(-0.1);
-    expect(seen.x).toBeGreaterThan(-0.9);
-  });
-
-  it("shows the Crystal on the left from where Home stands, small window and big", () => {
-    const spawn = new THREE.Vector3(
-      HOME_MAP.spawn.at[0],
-      1,
-      HOME_MAP.spawn.at[1],
+    const middle = new THREE.Vector3(
+      crystal.x,
+      crystal.y + crystal.middle,
+      crystal.z,
     );
-    let crystal: THREE.Vector3 | null = null;
-    for (let row = 0; row < HOME_MAP.size; row++)
-      for (let col = 0; col < HOME_MAP.size; col++) {
-        if (objectAt(HOME_MAP, col, row) !== "Q") continue;
-        const [x, z] = cellCenter(HOME_MAP, col, row);
-        crystal = new THREE.Vector3(x, 1.75, z);
-      }
-    if (!crystal) throw new Error("Home has no Crystal");
-    const dx = crystal.x - spawn.x;
-    const dz = crystal.z - spawn.z;
-    // Within CameraRig's reach for framing it.
-    expect(Math.hypot(dx, dz)).toBeLessThan(14);
-    for (const aspect of [380 / 548, 16 / 10]) {
-      const azimuth = azimuthWithOnLeft(
-        Math.atan2(dx, dz),
-        Math.hypot(dx, dz),
-        0.55,
-        ORBIT,
-        POLAR,
-        lens(aspect),
+    const seen = (up: number, across: number) => {
+      const at = middle.clone();
+      at.y += up;
+      at.addScaledVector(
+        new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0),
+        across,
       );
-      const seen = across(spawn, crystal, azimuth, aspect);
-      expect(seen.x).toBeGreaterThan(-0.75);
-      expect(seen.x).toBeLessThan(-0.35);
-      expect(Math.abs(seen.y)).toBeLessThan(0.8);
-    }
+      const p = at.project(cam);
+      return { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h };
+    };
+    expect(seen(0, -crystal.half / 2).x).toBeGreaterThan(CARDS);
+    expect(seen(0, crystal.half / 2).x).toBeLessThan(w);
+    expect(seen(crystal.half, 0).y).toBeGreaterThan(0);
+
+    // Walking straight on (away from the camera) comes up against it.
+    const past = Math.abs(dx * Math.cos(azimuth) - dz * Math.sin(azimuth));
+    expect(past).toBeLessThan(crystal.foot);
   });
 });
 

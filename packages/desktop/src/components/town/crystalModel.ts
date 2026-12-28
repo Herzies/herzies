@@ -1,22 +1,26 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
-// The Crystal's parts — plinth, crystal, orbiting shards, halo, motes, the
-// attune ring — as plain three.js, shared by the one in Town (Crystal.tsx)
-// and its portrait in the Crystal's window (CrystalView.tsx). Each copy brings
-// its own uniforms, so the portrait never steps on the Town's.
+// The Crystal's parts, as plain three.js: its cut and its glass, shared by
+// the one in Town (Crystal.tsx) and its portrait in the Crystal's window
+// (CrystalView.tsx), and the plinth, glow and motes of the portrait. The
+// Town's own, many times the size, are crystalMonument.ts and
+// crystalLight.ts.
 
-/** What a Crystal's materials read: the clock, how full it is (fill /
- * capacity, above 1 when overcharged) and the attune flash (1 to 0). */
+/** What a Crystal's materials read: the clock, where its pulse is (radians,
+ * added up a frame at a time: a change of pace never makes it jump), how
+ * full it is (fill / capacity, above 1 when overcharged) and the attune
+ * flash (1 to 0). */
 export type CrystalUniforms = {
   uTime: { value: number };
+  uPulse: { value: number };
   uCharge: { value: number };
   uBurst: { value: number };
 };
 
 /** Where the crystal floats, over the plinth's top. */
 export const FLOAT_Y = 1.75;
-export const PLINTH_R = 0.85;
+const PLINTH_R = 0.85;
 
 /** Paint a part one colour, for merging. */
 function part(g: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
@@ -82,22 +86,25 @@ export const CRYSTAL_R = 0.42;
 export const CRYSTAL_H = CRYSTAL_R * 1.9;
 
 /** The crystal: a long octahedron, flat-faceted. */
-export const CRYSTAL_GEOMETRY = new THREE.OctahedronGeometry(CRYSTAL_R, 0)
-  .scale(1, 1.9, 1)
-  .toNonIndexed();
+export const CRYSTAL_GEOMETRY = new THREE.OctahedronGeometry(
+  CRYSTAL_R,
+  0,
+).scale(1, 1.9, 1);
 /** The same, turned an eighth so a facet faces the front (+z) instead of an
  * edge: the portrait's face sits on it. */
 export const FACING_CRYSTAL_GEOMETRY = CRYSTAL_GEOMETRY.clone().rotateY(
   Math.PI / 4,
 );
 /** Small shards that orbit it. */
-export const SHARD_GEOMETRY = new THREE.OctahedronGeometry(0.11, 0)
-  .scale(1, 1.8, 1)
-  .toNonIndexed();
+export const SHARD_GEOMETRY = new THREE.OctahedronGeometry(0.11, 0).scale(
+  1,
+  1.8,
+  1,
+);
 
-const DIM = new THREE.Color("#3a5f8a");
-const LIT = new THREE.Color("#7fe8ff");
-const HOT = new THREE.Color("#f2fbff");
+export const DIM = new THREE.Color("#3a5f8a");
+export const LIT = new THREE.Color("#7fe8ff");
+export const HOT = new THREE.Color("#f2fbff");
 
 /** The portrait's face, read by crystalMaterial({ face: true }). */
 export type CrystalFaceUniforms = {
@@ -147,10 +154,16 @@ export function crystalMaterial(
       varying vec3 vPos;
       varying float vH;
       void main() {
-        vNormal = normalize(normalMatrix * normal);
+        vec4 at = vec4(position, 1.0);
+        vec3 facing = normal;
+        #ifdef USE_INSTANCING
+          at = instanceMatrix * at;
+          facing = mat3(instanceMatrix) * facing;
+        #endif
+        vNormal = normalize(normalMatrix * facing);
         vH = position.y;
         vPos = position;
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vec4 mvPosition = modelViewMatrix * at;
         vView = normalize(-mvPosition.xyz);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
@@ -160,6 +173,7 @@ export function crystalMaterial(
       #include <common>
       #include <fog_pars_fragment>
       uniform float uTime;
+      uniform float uPulse;
       uniform float uCharge;
       uniform float uBurst;
       uniform vec3 uDim;
@@ -176,10 +190,10 @@ export function crystalMaterial(
       varying vec3 vPos;
       varying float vH;
       void main() {
+        #include <clipping_planes_fragment>
         float fill = clamp(uCharge, 0.0, 1.0);
         float over = clamp(uCharge - 1.0, 0.0, 1.0);
-        // Faster pulse the fuller it is.
-        float pulse = 0.5 + 0.5 * sin(uTime * mix(1.2, 3.6, fill));
+        float pulse = 0.5 + 0.5 * sin(uPulse);
         vec3 base = mix(uDim, uLit, fill);
         // Facet shading: a fixed key light so the facets read.
         float facet = 0.55 + 0.45 * max(0.0, dot(vNormal, normalize(vec3(0.4, 0.8, 0.5))));
@@ -188,7 +202,7 @@ export function crystalMaterial(
         float band = smoothstep(-0.8, 0.8, vH) * (0.25 + 0.75 * fill);
         col += uLit * band * (0.25 + 0.35 * pulse) * fill;
         // Overcharged: a slow white shimmer.
-        col = mix(col, uHot, over * (0.25 + 0.25 * sin(uTime * 5.0 + vH * 6.0)));
+        col = mix(col, uHot, over * (0.25 + 0.25 * sin(uPulse * 1.4 + vH * 6.0)));
         // Rim.
         float rim = pow(1.0 - max(0.0, dot(vNormal, vView)), 2.0);
         col += uLit * rim * (0.35 + 0.65 * fill);
@@ -241,33 +255,22 @@ export function crystalMaterial(
   });
 }
 
-/**
- * How the glow's colour lands. In Town, added onto the opaque scene. On the
- * portrait's transparent canvas, additive with alpha 1 would leave an opaque
- * black square round every glow, so there it's premultiplied colour and
- * alpha, drawn over what's behind.
- */
-function glowBlending(
-  premultiplied: boolean,
-): Partial<THREE.ShaderMaterialParameters> {
-  return premultiplied
-    ? {
-        blending: THREE.CustomBlending,
-        blendSrc: THREE.OneFactor,
-        blendDst: THREE.OneMinusSrcAlphaFactor,
-        blendSrcAlpha: THREE.OneFactor,
-        blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-        defines: { PREMULTIPLIED: "" },
-      }
-    : { blending: THREE.AdditiveBlending };
-}
+/** How the glow's colour lands: premultiplied colour and alpha, drawn over
+ * what's behind. (The portrait's canvas is transparent: added on with alpha
+ * 1, every glow would leave an opaque black square round it.) */
+const GLOW_BLENDING: Partial<THREE.ShaderMaterialParameters> = {
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.OneFactor,
+  blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: THREE.OneFactor,
+  blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+};
 
-/** A soft glow behind it, always facing the camera. Premultiplied (the
- * portrait): in three hard steps, a pixel-art glow. */
-export function haloMaterial(
-  u: CrystalUniforms,
-  premultiplied = false,
-): THREE.ShaderMaterial {
+/** A soft glow behind it, always facing the camera: in three hard steps, a
+ * pixel-art glow. */
+export function haloMaterial(u: CrystalUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { ...u, uLit: { value: LIT } },
     vertexShader: /* glsl */ `
@@ -281,7 +284,7 @@ export function haloMaterial(
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
+      uniform float uPulse;
       uniform float uCharge;
       uniform float uBurst;
       uniform vec3 uLit;
@@ -289,33 +292,24 @@ export function haloMaterial(
       void main() {
         float r = length(vUv - 0.5) * 2.0;
         float fill = clamp(uCharge, 0.0, 1.3);
-        float pulse = 0.85 + 0.15 * sin(uTime * mix(1.2, 3.6, min(fill, 1.0)));
+        float pulse = 0.85 + 0.15 * sin(uPulse);
         float a = (1.0 - smoothstep(0.0, 1.0, r));
         a = a * a * (0.08 + 0.5 * fill * pulse) + uBurst * (1.0 - r);
         a = max(a, 0.0);
-        #ifdef PREMULTIPLIED
         // Hard steps, faint: a ring of glow round it, not a wash over it.
         a = floor(min(a, 1.0) * 3.0) / 3.0 * 0.3;
         gl_FragColor = vec4(uLit * a, a);
-        #else
-        gl_FragColor = vec4(uLit * a, 1.0);
-        #endif
         #include <colorspace_fragment>
       }
     `,
-    transparent: true,
-    depthWrite: false,
-    ...glowBlending(premultiplied),
+    ...GLOW_BLENDING,
   });
 }
 export const HALO_GEOMETRY = new THREE.PlaneGeometry(3.2, 3.2);
 
 /** Motes drifting up and round it. More of them, and quicker, the fuller it
  * is: a mote only shows if its seed is under the charge. */
-export function motesMaterial(
-  u: CrystalUniforms,
-  premultiplied = false,
-): THREE.ShaderMaterial {
+export function motesMaterial(u: CrystalUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { ...u, uLit: { value: LIT } },
     vertexShader: /* glsl */ `
@@ -341,24 +335,16 @@ export function motesMaterial(
       uniform vec3 uLit;
       varying float vAlpha;
       void main() {
-        vec2 c = gl_PointCoord - 0.5;
-        float a = (1.0 - smoothstep(0.15, 0.5, length(c))) * vAlpha;
-        #ifdef PREMULTIPLIED
         // One crisp pixel, on or off: a sparkle, not a smudge.
-        a = step(0.6, vAlpha);
+        float a = step(0.6, vAlpha);
         gl_FragColor = vec4(mix(uLit, vec3(1.0), 0.6) * a, a);
-        #else
-        gl_FragColor = vec4(mix(uLit, vec3(1.0), 0.5) * a, 1.0);
-        #endif
         #include <colorspace_fragment>
       }
     `,
-    transparent: true,
-    depthWrite: false,
-    ...glowBlending(premultiplied),
+    ...GLOW_BLENDING,
   });
 }
-export const MOTES = 64;
+const MOTES = 64;
 export const MOTE_GEOMETRY = (() => {
   const g = new THREE.BufferGeometry();
   g.setAttribute(
@@ -370,37 +356,6 @@ export const MOTE_GEOMETRY = (() => {
   g.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
   return g;
 })();
-
-/** The ring that rolls out along the ground when you attune. */
-export function ringMaterial(u: CrystalUniforms): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { uBurst: u.uBurst, uLit: { value: LIT } },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uBurst;
-      uniform vec3 uLit;
-      varying vec2 vUv;
-      void main() {
-        float r = length(vUv - 0.5) * 2.0;
-        float band = smoothstep(0.75, 0.95, r) * (1.0 - smoothstep(0.95, 1.0, r));
-        gl_FragColor = vec4(uLit * band * uBurst, 1.0);
-        #include <colorspace_fragment>
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-}
-export const RING_GEOMETRY = new THREE.PlaneGeometry(2, 2).rotateX(
-  -Math.PI / 2,
-);
 
 /** Where the three orbiting shards sit, round the crystal. */
 export const SHARD_SPOTS = [0, 1, 2].map((i) => {

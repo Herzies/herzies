@@ -27,17 +27,16 @@ export function onIce(map: TownMap, x: number, z: number, ice: number) {
 }
 
 /** Where a pet on foot (the cat spirit) may walk on an island, and where
- * its feet slip: dry land within `reach` (petWalkable), and the water too
- * while it's frozen over (`ice()`, read as it goes: see onIce). */
+ * its feet slip: dry land (petWalkable), and the water too while it's
+ * frozen over (`ice()`, read as it goes: see onIce). */
 export function petFooting(
   map: TownMap,
-  reach: number,
   ice: () => number,
 ): {
   walkable: (x: number, z: number) => boolean;
   icy: (x: number, z: number) => boolean;
 } {
-  const dry = petWalkable(map, reach);
+  const dry = petWalkable(map);
   const icy = (x: number, z: number) => onIce(map, x, z, ice());
   return { walkable: (x, z) => dry(x, z) || icy(x, z), icy };
 }

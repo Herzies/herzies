@@ -5,6 +5,7 @@ import {
   MARKET_KEY,
   MEDEA_KEY,
   NAKATA_KEY,
+  PEPPER_KEY,
   PIP_KEY,
   SKIPPER_KEY,
   TOUCH_GRASS_KEY,
@@ -23,7 +24,9 @@ import {
   useState,
 } from "react";
 import { ambient } from "../components/town/ambient";
+import { crystalsOf } from "../components/town/Crystal";
 import type { Champions } from "../components/town/champion";
+import { showCrystalAlways } from "../components/town/crystalState";
 import { driftClouds } from "../components/town/depth";
 import { groundY, SPOT_NAMES, type TownMap } from "../components/town/map";
 import { Post } from "../components/town/Post";
@@ -38,7 +41,6 @@ import {
 import { dayOfYear, groundOn } from "../components/town/Seasons";
 import { Supersample } from "../components/town/Supersample";
 import "../components/town/shadows";
-import { statueSpots } from "../components/town/Statues";
 import { useSteadyClock } from "../components/town/steadyClock";
 import { Visitor } from "../components/town/Visitor";
 import { World } from "../components/town/World";
@@ -63,16 +65,22 @@ export type ShowcaseProps = {
  * (cheap there: no ambient occlusion). */
 const PHONE_PIXEL_SCALE = 0.8;
 
-/** One lap around the statue, in seconds. */
+// Nobody's listening here: the Crystal's lit all the same.
+showCrystalAlways();
+
+/** One lap around the Crystal, in seconds. */
 const LAP_S = 120;
-/** How far out the camera circles, how high, and how far above the statue's
- * foot it looks. */
+/** How far out the camera circles, how high, and how far above the
+ * Crystal's foot it looks. */
 const ORBIT_RADIUS = 30;
 const ORBIT_HEIGHT = 24;
-const LOOK_HEIGHT = 1.5;
+const LOOK_HEIGHT = 2.5;
+/** How far past its foot the Crystal goes, its diamonds and all: what's
+ * nearer the camera than that is in its way. */
+const CRYSTAL_ROOM = 0.3;
 
 /**
- * The home island for the website: the camera circling the statue for
+ * The home island for the website: the camera circling the Crystal for
  * ever, and whoever is in Town right now walking about. Nothing to steer,
  * nothing to bump into (see rapier-stub.ts).
  */
@@ -133,8 +141,14 @@ export function Showcase({
         <Suspense fallback={null}>
           <Physics paused>
             {/* The other islands are only ever seen far off here; this one
-                whole, with nobody on it for its lamps to be near. */}
-            <World map={HOME_MAP} champions={champions} coarseSky everyLight />
+                whole, with nobody on it for lamps to cast shadows round. */}
+            <World
+              map={HOME_MAP}
+              champions={champions}
+              coarseSky
+              lampShadows={false}
+              inTown={IN_TOWN}
+            />
             <Built onBuilt={build} />
             {drawn &&
               residentSpots(HOME_MAP).map((s) => (
@@ -167,6 +181,7 @@ const RESIDENTS = [
   MEDEA_KEY,
   MARKET_KEY,
   PIP_KEY,
+  PEPPER_KEY,
   NAKATA_KEY,
   SKIPPER_KEY,
   MADAS_KEY,
@@ -175,6 +190,8 @@ const RESIDENTS = [
   TOUCH_GRASS_KEY,
   VOID_KEY,
 ];
+
+const IN_TOWN: ReadonlySet<string> = new Set(RESIDENTS);
 
 const noop = () => {};
 
@@ -209,13 +226,13 @@ function residentSpots(map: TownMap): TownSpot[] {
   });
 }
 
-/** The middle of the orbit: the statue (the middle of town if there's
- * none). */
-function orbitCentre(): [number, number, number] {
-  const [first] = statueSpots(HOME_MAP);
-  if (!first) return [0, 0, 0];
-  const [x, z, , y] = first;
-  return [x, y, z];
+/** The middle of the orbit: the Crystal (the middle of town if there's
+ * none), and how much room it takes up. */
+function orbitCentre(): { x: number; y: number; z: number; room: number } {
+  const [crystal] = crystalsOf(HOME_MAP);
+  if (!crystal) return { x: 0, y: 0, z: 0, room: 0 };
+  const { x, y, z, foot } = crystal;
+  return { x, y, z, room: foot + CRYSTAL_ROOM };
 }
 
 function Orbit({ still }: { still?: boolean }) {
@@ -223,7 +240,7 @@ function Orbit({ still }: { still?: boolean }) {
   const angle = useRef(Math.random() * Math.PI * 2);
   useFrame(({ camera, size }, dt) => {
     if (!still) angle.current += (Math.min(dt, 0.1) * Math.PI * 2) / LAP_S;
-    const [x, y, z] = centre;
+    const { x, y, z, room } = centre;
     // A tall, narrow screen (a phone) sees less across: back off a little,
     // but stay close enough for the herzies to read.
     const back = Math.min(1.1, Math.max(1, 1.3 / (size.width / size.height)));
@@ -234,11 +251,12 @@ function Orbit({ still }: { still?: boolean }) {
     );
     camera.lookAt(x, y + LOOK_HEIGHT, z);
     camera.updateMatrixWorld();
-    // Whatever stands between the camera and the statue turns see-through,
+    // Whatever stands between the camera and the Crystal turns see-through,
     // as it does in front of the player in the app (see `seeThrough`).
-    ambient.uPlayerView.value
+    const view = ambient.uPlayerView.value
       .set(x, y + LOOK_HEIGHT, z)
       .applyMatrix4(camera.matrixWorldInverse);
+    view.setLength(view.length() - room);
   });
   return null;
 }

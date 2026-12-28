@@ -1,8 +1,10 @@
-import type { QuestPeriod } from "@herzies/shared";
+import { BAND, type BandSync, type QuestPeriod } from "@herzies/shared";
 import { useState } from "react";
+import { charterLapses } from "../lib/band";
 import { useQuestBoard } from "../lib/quests";
 import type { Quest } from "../tauri-bridge";
 import { List } from "./List";
+import { BAND_QUEST, type HeldBandQuest, heldBandQuest } from "./pepper";
 import { QuestPeriodTabs, QuestResetsIn } from "./QuestPeriodTabs";
 import { SegmentBar } from "./SegmentBar";
 import { View } from "./View";
@@ -40,14 +42,54 @@ function QuestRow({ quest }: { quest: Quest }) {
   );
 }
 
+/** Pepper's quest, as the rows of the board's: the charter it's for, its
+ * signatures, and that it's hers to turn in to once they're all on. */
+function BandQuestRow({ quest }: { quest: HeldBandQuest }) {
+  return (
+    <div className="flex flex-col gap-1 rounded px-2.5 py-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-ui font-bold text-text">{BAND_QUEST.title}</span>
+        <span className="shrink-0 text-ui-sm text-green">
+          {BAND_QUEST.giver}
+        </span>
+      </div>
+      <div className="text-ui-sm text-text-dim">
+        {BAND_QUEST.description(quest.charter.name)}
+      </div>
+      <div className="flex items-center gap-2">
+        <SegmentBar
+          className="flex-1"
+          progress={quest.signed / BAND.signers}
+          colour={quest.ready ? "bg-yellow" : "bg-green"}
+        />
+        <span className="shrink-0 text-ui-sm text-text-dim">
+          {quest.signed}/{BAND.signers}
+        </span>
+      </div>
+      {quest.ready ? (
+        <div className="text-ui-sm text-yellow">{BAND_QUEST.seeGiver}</div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * The Quests window: the dailies and weeklies from folks in Town, on two
  * tabs, and how far along each is. Finished ones wait here until you turn
  * them in to whoever gave them. Shares its board with the givers
- * (lib/quests.ts).
+ * (lib/quests.ts). Pepper's quest to found a band is above the tabs while
+ * the herzie holds its charter: it belongs to no day and no week, and is
+ * read off the band sync (pepper.ts), not the board.
  */
-export function QuestsView({ active }: { active: boolean }) {
+export function QuestsView({
+  active,
+  band,
+}: {
+  active: boolean;
+  band: BandSync | null | undefined;
+}) {
   const board = useQuestBoard(active);
+  const founding = heldBandQuest(band);
   const [period, setPeriod] = useState<QuestPeriod>("daily");
   const all = board?.quests ?? [];
   const shown = all.filter((q) => q.period === period);
@@ -60,6 +102,15 @@ export function QuestsView({ active }: { active: boolean }) {
 
   return (
     <View colour="cyan" childrenClassName="flex min-h-0 flex-col">
+      {founding ? (
+        <section className="mb-3 shrink-0 px-3">
+          <h3 className="mb-1.5 flex justify-between text-[10px] tracking-wider text-text-dim uppercase">
+            <span>Band</span>
+            <span>{charterLapses(founding.charter.lapsesAt, Date.now())}</span>
+          </h3>
+          <BandQuestRow quest={founding} />
+        </section>
+      ) : null}
       <QuestPeriodTabs
         className="mb-2"
         period={period}

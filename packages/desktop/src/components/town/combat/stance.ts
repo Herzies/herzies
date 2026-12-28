@@ -1,7 +1,9 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { notify } from "../../../lib/notices";
+import { myTownBand } from "../band";
 import { townNet } from "../net/townNet";
 import { sfxStance } from "../sfx";
+import { wilds } from "../wilds/store";
 import { bossFight } from "./fight";
 import { skills } from "./skills";
 import { combat } from "./state";
@@ -9,9 +11,11 @@ import { combat } from "./state";
 /**
  * A Bard's lute has two stances: attacking (sonic waves at the boss) and
  * healing (bolts at the ally you aim at, no cooldown, the same pace). R
- * switches; the choice is remembered. The cave is told on every switch and
- * every arrival (as the music is, tune.ts), and tells everyone else, so
- * other Bards' bolts are drawn green.
+ * switches; the choice is remembered. The fight is told on every switch
+ * and every arrival (as the music is, tune.ts), and tells everyone else,
+ * so other Bards' bolts are drawn green: the cave, the Tower, and the
+ * Wilds for a Bard in a band (its band-mates are its allies there; in
+ * no band a lute only attacks on the Wilds, and the room isn't told).
  */
 
 const KEY = "town.lute.stance";
@@ -73,10 +77,18 @@ export function setHealer(id: number, heal: boolean): void {
   else stance.healers.delete(id);
 }
 
-/** Out of the room: nobody's known to be healing. */
+/** A margin under the room's own limit (100 ms), for jitter. */
+const SEND_EVERY_MS = 200;
+/** What the fight you're in was last told of your stance, and when (see
+ * useStanceSender); null: it hasn't been told. */
+let sent: { heal: boolean; room: string; at: number } | null = null;
+
+/** Out of the room: nobody's known to be healing, and the next room
+ * hasn't heard your stance. */
 export function resetHealers(): void {
   stance.healers.clear();
   stance.lock = null;
+  sent = null;
 }
 
 /** Re-renders on a switch (the hotbar's stance button). */
@@ -90,20 +102,26 @@ export function useStance(): boolean {
   );
 }
 
-/** A margin under the room's own limit (100 ms), for jitter. */
-const SEND_EVERY_MS = 200;
-let sent: { heal: boolean; room: string; at: number } | null = null;
+/** The fight that judges your casts by your stance, named so that every
+ * arrival is a new one: a boss fight, or the Wilds while you're in a
+ * band. Null: nowhere does. */
+function stanceRoom(): string | null {
+  if (bossFight.on && bossFight.you !== null)
+    return `${bossFight.event}:${bossFight.you}`;
+  if (wilds.you !== null && myTownBand()) return `wilds:${wilds.you}`;
+  return null;
+}
 
 /** Keeps a fight told of your stance: only the latest, on every change and
  * every arrival, never faster than the room takes them. */
 export function useStanceSender() {
   useEffect(() => {
     const t = setInterval(() => {
-      if (!bossFight.on || bossFight.you === null) {
+      const room = stanceRoom();
+      if (room === null) {
         sent = null;
         return;
       }
-      const room = `${bossFight.event}:${bossFight.you}`;
       const now = performance.now();
       const wanted = healing();
       if (sent?.room === room && sent.heal === wanted) return;

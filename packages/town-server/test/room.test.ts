@@ -178,6 +178,29 @@ describe("rules", () => {
     expect(checkMove(g, x1, z1 + 2, 3000, "home")).toBe(false);
   });
 
+  it("lets you out on the headland behind the Town Hall, and no further", () => {
+    const [{ at, out }] = TOWN_MAPS.home.headlands;
+    const a = (at * Math.PI) / 180;
+    /** A spot toward its middle, `r` from the island's. */
+    const toward = (r: number) => ({ x: Math.sin(a) * r, z: -Math.cos(a) * r });
+    const rim = toward(TOWN_MAPS.home.radius);
+    const tip = toward(TOWN_MAPS.home.radius + out - 0.1);
+    const past = toward(TOWN_MAPS.home.radius + out + 1);
+    const g = newGuard(rim.x, rim.z, 0);
+    expect(checkMove(g, tip.x, tip.z, 2_000, "home")).toBe(true);
+    // Come back there after a reload.
+    expect(startingPoint("home", tip.x, tip.z)).toEqual(tip);
+    expect(checkMove(g, past.x, past.z, 4_000, "home")).toBe(false);
+  });
+
+  it("has you where you were left right at the rim, however that's rounded", () => {
+    expect(startingPoint("home", 39.9988, 0.3141)).toEqual({
+      x: 39.9988,
+      z: 0.3141,
+    });
+    expect(startingPoint("home", 0.01, 40.004)).toEqual({ x: 0.01, z: 40.004 });
+  });
+
   it("holds the Wilds to its own island and spawn", () => {
     const g = newGuard(81.5, 0, 0);
     expect(checkMove(g, 84, 0, 1000, "wilds")).toBe(false);

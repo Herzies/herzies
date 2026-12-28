@@ -43,6 +43,7 @@ import { useRapier } from "@react-three/rapier";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { notify } from "../../../lib/notices";
+import { myTownBand } from "../band";
 import { entityDown, youDown } from "../downed";
 import { duelFighting, duelHeld, inDuel, myDuelHp } from "../duel/store";
 import { groundY, type TownMap } from "../map";
@@ -76,7 +77,14 @@ import {
   sfxTaunt,
 } from "../sfx";
 import { getVitals, useVitals } from "../vitals";
-import { myWildsHp, wildsHeld, wildsOn } from "../wilds/store";
+import {
+  myWildsHp,
+  wildsAlly,
+  wildsHeld,
+  wildsHurt,
+  wildsOn,
+  wildsRaisable,
+} from "../wilds/store";
 import { type BleedSkill, bleedDummy, bleeds } from "./bleeds";
 import {
   pushBleedNumber,
@@ -92,7 +100,7 @@ import {
   nextHand,
 } from "./discs";
 import { DUMMY, type DummyState, hitDummy, meterDps } from "./dummy";
-import { bossFight, bossNow, useBossFight } from "./fight";
+import { bossFight, bossNow, REFUSALS, useBossFight } from "./fight";
 import { enterMouseLook, exitMouseLook } from "./mouseLook";
 import {
   attackSpeedOf,
@@ -138,6 +146,10 @@ const bossScratch = { x: 0, z: 0, yaw: 0 };
  * into: kept, so aiming a heal makes nothing new. */
 const allies: { id: number; x: number; z: number }[] = [];
 const allyPool: { id: number; x: number; z: number }[] = [];
+/** On the Wilds, how far past a skill's reach a band-mate still counts
+ * as in it here: the room's picture of where everyone stands is a moment
+ * off this one, and it has the last word. */
+const MATE_REACH_SLACK = 0.5;
 const HIT_STOP_MS = 65;
 const HANDS: readonly DiscHand[] = ["held-l", "held-r"];
 /** A Rimshot's hold on the slam (a plain strike holds 70 ms): the
@@ -703,12 +715,22 @@ export function Combat({
       ((mine.id === "taunt" && !raidOn) ||
         (mine.id === "resurrect" && bossFight.on && !raidOn));
     const unarmed = !!mine && !skills.armed;
-    // Taunt and Resurrect have no place in a duel or the Wilds; Soothing
-    // Drones heal only you there, so at full health they'd be spent on
-    // nothing.
+    // Taunt has no place in a duel or the Wilds, nor Resurrect in a duel.
+    // On the Wilds your band-mates are your allies (as the room judges
+    // it: wilds/store): a Resurrect is for one of them down within reach,
+    // and Soothing Drones heal those near you too. With no band there,
+    // as in a duel, Resurrect means nothing and Drones heal only you, so
+    // at full health they'd be spent on nothing.
     const versus = inDuel() || brawl;
+    const allied = brawl && myTownBand() !== null;
     const notInDuel =
-      !!mine && (mine.id === "taunt" || mine.id === "resurrect") && versus;
+      !!mine &&
+      (mine.id === "taunt" || (mine.id === "resurrect" && !allied)) &&
+      versus;
+    const nobodyDown =
+      mine?.id === "resurrect" &&
+      allied &&
+      !mateNear(SKILL_DEFS.resurrect.radius ?? 0, wildsRaisable);
     const duelHp =
       mine?.id === "soothing-drones"
         ? inDuel()
@@ -717,7 +739,12 @@ export function Combat({
             ? myWildsHp()
             : null
         : null;
-    const nothingToHeal = !!duelHp && duelHp.hp >= duelHp.maxHp;
+    const nothingToHeal =
+      !!duelHp &&
+      duelHp.hp >= duelHp.maxHp &&
+      !(
+        allied && mateNear(SKILL_DEFS["soothing-drones"].radius ?? 0, hurtAlly)
+      );
     if (queued && mine && unarmed) {
       skills.queued = null;
       notify(instrumentNeeded(mine.id), { kind: "info" });
@@ -727,9 +754,14 @@ export function Combat({
         `"${SKILL_DEFS[mine.id].name}" doesn't work ${brawl ? "on other herzies" : "in a duel"}.`,
         { kind: "info" },
       );
+    } else if (queued && mine && nobodyDown) {
+      skills.queued = null;
+      notify(REFUSALS["no-target"], { kind: "info" });
     } else if (queued && mine && nothingToHeal) {
       skills.queued = null;
-      notify("You're at full health.", { kind: "info" });
+      notify(allied ? "No one near you is hurt." : "You're at full health.", {
+        kind: "info",
+      });
     } else if (queued && mine && raidOnly) {
       skills.queued = null;
       notify(
@@ -1054,18 +1086,27 @@ export function Combat({
     const blow = combat.blow;
     // A Bard's lute in its heal stance: locked onto the ally nearest the
     // aim (never yourself, never the knocked out: they need a Resurrect).
-    // In a duel or the Wilds it only ever attacks.
-    const heals = combat.on && combat.attack === "wave" && healing() && !versus;
+    // In a duel it only ever attacks, and on the Wilds too with no band:
+    // in one, your allies there are your band-mates, up and on your side
+    // of the camp's edge (wildsAlly).
+    const heals =
+      combat.on && combat.attack === "wave" && healing() && (!versus || allied);
     stance.lock = null;
     if (herzie && heals) {
       herzie.root.getWorldPosition(chest);
       chest.y += herzie.height * 0.55;
       dir.copy(a.point).sub(chest).normalize();
       const me = bossFight.you ?? -1;
+      const remotes = allied ? townNet().remotes : null;
       let n = 0;
       for (const [id, at] of entityAt) {
         if (id === me || id === -1) continue;
-        if (entityDown(id)) continue;
+        if (
+          remotes
+            ? !wildsAlly(id, remotes.get(id)?.band, at, townSave)
+            : entityDown(id)
+        )
+          continue;
         allyPool[n] ??= { id: 0, x: 0, z: 0 };
         const ally = allyPool[n];
         ally.id = id;
@@ -1322,7 +1363,7 @@ export function Combat({
         });
         // The server finds the same ally down the same line: aimed from
         // where it thinks the hand is at their chest.
-        if (bossFight.on)
+        if (judged)
           sendBossCast(herzie, boltAim.set(ally.x, HEAL_TARGET_HEIGHT, ally.z));
         a.bolt = null;
         sfxHealBolt();
@@ -1428,6 +1469,26 @@ const boltAim = new THREE.Vector3();
 /** In the boss's cave (not the Tower, which fights the same way). */
 function inBossRoom(): boolean {
   return bossFight.on && !bossFight.tower;
+}
+
+/** On the Wilds: whether one of the herzies around you that `is` so (a
+ * band-mate to raise: wildsRaisable; one to heal: hurtAlly) is within
+ * `reach` of you, give or take MATE_REACH_SLACK. */
+function mateNear(reach: number, is: typeof wildsAlly): boolean {
+  for (const r of townNet().remotes.values()) {
+    const at = entityAt.get(r.id);
+    if (!at) continue;
+    const d = Math.hypot(at.x - townSave.x, at.z - townSave.z);
+    if (d <= reach + MATE_REACH_SLACK && is(r.id, r.band, at, townSave))
+      return true;
+  }
+  return false;
+}
+
+/** A band-mate your Soothing Drones would do something for: one your
+ * help reaches (wildsAlly) that's hurt. */
+function hurtAlly(...mate: Parameters<typeof wildsAlly>): boolean {
+  return wildsAlly(...mate) && wildsHurt(mate[0]);
 }
 
 /**

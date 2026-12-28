@@ -78,6 +78,18 @@ pub struct ManagedState {
     /// the response's title if it moved, so a sync issued before the wear
     /// can't put the old title back (and refresh the Town ticket twice).
     pub title_epoch: u64,
+    /// The herzie's band as the server last sent it (BandSync in
+    /// @herzies/shared): the band, the invites waiting and who may invite.
+    /// Passed through as-is, the webview being its only reader, but for
+    /// `gone`, which the server sends once and which stays in this document
+    /// until the UI acks it (see `accept_band`). `None` until a server that
+    /// knows about bands has answered.
+    pub band: Option<serde_json::Value>,
+    /// Bumped when a band action's answer sets `band`. Same purpose as
+    /// `friend_epoch`: `sync_tick` captures it before its network call and
+    /// skips the response's band if it moved, so a sync issued before the
+    /// action can't put the old band back.
+    pub band_epoch: u64,
     /// Friend profiles keyed by friend code (persisted when codes match).
     pub friends: HashMap<String, HerzieProfile>,
     /// Latest incoming trade from `/sync` (cleared when absent on a successful sync).
@@ -199,6 +211,8 @@ impl ManagedState {
             loadouts: None,
             new_titles: Vec::new(),
             title_epoch: 0,
+            band: None,
+            band_epoch: 0,
             friends: crate::storage::load_friends_cache(&friend_codes),
             pending_trade_request: None,
             pending_friend_request: None,
@@ -268,6 +282,12 @@ impl ManagedState {
         }
         self.bump_friend_epoch();
         true
+    }
+
+    /// Mark that a band action just set `band` so any `/sync` already in
+    /// flight won't overwrite it with stale server data.
+    pub fn bump_band_epoch(&mut self) {
+        self.band_epoch = self.band_epoch.wrapping_add(1);
     }
 
     /// Mark that the local `equipped` map just changed so any `/inventory`
@@ -344,6 +364,10 @@ impl ManagedState {
         // a sync still in flight for the old account land without it.
         self.crystal = None;
         self.crystal_epoch = self.crystal_epoch.wrapping_add(1);
+        // The epoch bump makes a sync still in flight for the old account
+        // land without its band.
+        self.band = None;
+        self.bump_band_epoch();
         self.xp_floor = None;
         self.skills.clear();
         self.new_titles.clear();
@@ -439,6 +463,7 @@ impl ManagedState {
             friends: self.friends.clone(),
             pending_trade_request: self.pending_trade_request.clone(),
             pending_friend_request: self.pending_friend_request.clone(),
+            band: self.band.clone(),
             incoming_friend_requests: self.incoming_friend_requests.clone(),
             outgoing_friend_requests: self.outgoing_friend_requests.clone(),
             pending_drops: self.pending_drops.clone(),
@@ -508,9 +533,137 @@ impl ManagedState {
     }
 }
 
+/// The word that the herzie's band is gone, when a band document carries it.
+fn band_gone(band: &serde_json::Value) -> Option<&serde_json::Value> {
+    band.get("gone").filter(|gone| gone.is_object())
+}
+
+impl ManagedState {
+    /// Take a band document from the server (a sync's, or a band action's
+    /// answer). The server says `gone` once, and state pushes are coalesced in
+    /// the webview, so one that lasted a single push could be missed: the one
+    /// held is carried over into a document that has none, until the UI acks
+    /// it (`ack_band_gone`). A newer `gone` replaces it.
+    pub fn accept_band(&mut self, next: &serde_json::Value) -> bool {
+        if !next.is_object() {
+            return false;
+        }
+        let mut next = next.clone();
+        if band_gone(&next).is_none() {
+            if let Some(held) = self.band.as_ref().and_then(band_gone) {
+                next["gone"] = held.clone();
+            }
+        }
+        if self.band.as_ref() == Some(&next) {
+            return false;
+        }
+        self.band = Some(next);
+        true
+    }
+
+    /// Keep the `gone` of a band document that is otherwise not applied (a
+    /// sync that a band action overtook): the server won't say it again.
+    pub fn keep_band_gone(&mut self, stale: &serde_json::Value) -> bool {
+        let (Some(gone), Some(held)) = (band_gone(stale), self.band.as_mut()) else {
+            return false;
+        };
+        if held.get("gone") == Some(gone) {
+            return false;
+        }
+        held["gone"] = gone.clone();
+        true
+    }
+
+    /// The UI has shown that the band is gone: the word leaves the document.
+    pub fn ack_band_gone(&mut self) -> bool {
+        self.band
+            .as_mut()
+            .and_then(|band| band.as_object_mut())
+            .and_then(|band| band.remove("gone"))
+            .is_some_and(|gone| gone.is_object())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gone_band_stays_said_until_the_ui_acks_it() {
+        let mut s = ManagedState::new(None);
+        let gone = serde_json::json!({ "name": "Night Owls", "why": "kicked" });
+        assert!(s.accept_band(&serde_json::json!({
+            "membership": null, "invites": [], "invitePref": "anyone", "gone": gone
+        })));
+        // The next documents don't carry it (the server says it once), whether
+        // they leave it out or send null.
+        assert!(!s.accept_band(&serde_json::json!({
+            "membership": null, "invites": [], "invitePref": "anyone"
+        })));
+        assert_eq!(s.band.as_ref().unwrap()["gone"], gone);
+        assert!(s.accept_band(&serde_json::json!({
+            "membership": null, "invites": [], "invitePref": "friends", "gone": null
+        })));
+        let band = s.band.as_ref().unwrap();
+        assert_eq!(band["gone"], gone);
+        // The rest of the document is the new one.
+        assert_eq!(band["invitePref"], "friends");
+        // And it reaches the webview.
+        let out = serde_json::to_value(s.to_app_state("0.0.0")).unwrap();
+        assert_eq!(out["band"]["gone"], gone);
+
+        assert!(s.ack_band_gone());
+        assert!(s.band.as_ref().unwrap().get("gone").is_none());
+        // Nothing left to ack, and later documents don't bring it back.
+        assert!(!s.ack_band_gone());
+        s.accept_band(&serde_json::json!({
+            "membership": null, "invites": [], "invitePref": "anyone"
+        }));
+        assert!(s.band.as_ref().unwrap().get("gone").is_none());
+    }
+
+    #[test]
+    fn a_newer_gone_replaces_the_one_held() {
+        let mut s = ManagedState::new(None);
+        s.accept_band(&serde_json::json!({
+            "membership": null,
+            "gone": { "name": "Night Owls", "why": "kicked" }
+        }));
+        let newer = serde_json::json!({ "name": "Early Birds", "why": "disbanded" });
+        assert!(s.accept_band(&serde_json::json!({ "membership": null, "gone": newer })));
+        assert_eq!(s.band.as_ref().unwrap()["gone"], newer);
+    }
+
+    #[test]
+    fn a_stale_band_document_still_hands_over_its_gone() {
+        let mut s = ManagedState::new(None);
+        // No band document yet: nothing to keep it in.
+        let stale = serde_json::json!({
+            "membership": { "role": "rookie" },
+            "gone": { "name": "Night Owls", "why": "kicked" }
+        });
+        assert!(!s.keep_band_gone(&stale));
+        s.accept_band(&serde_json::json!({ "membership": null, "invitePref": "anyone" }));
+        assert!(s.keep_band_gone(&stale));
+        let band = s.band.as_ref().unwrap();
+        assert_eq!(band["gone"], stale["gone"]);
+        // Only the word: the rest of the stale document is not applied.
+        assert!(band["membership"].is_null());
+        assert!(!s.keep_band_gone(&stale));
+        // A stale document without one changes nothing.
+        assert!(!s.keep_band_gone(&serde_json::json!({ "membership": null })));
+    }
+
+    #[test]
+    fn not_a_band_document_is_left_alone() {
+        let mut s = ManagedState::new(None);
+        assert!(!s.accept_band(&serde_json::Value::Null));
+        assert!(s.band.is_none());
+        // Null in the app state until a server that knows bands answers.
+        let out = serde_json::to_value(s.to_app_state("0.0.0")).unwrap();
+        assert!(out["band"].is_null());
+        assert!(!s.ack_band_gone());
+    }
 
     #[test]
     fn quest_shards_show_at_once_and_hold_off_a_stale_sync() {
@@ -704,6 +857,8 @@ mod tests {
             xp_floor: None,
             skills: Vec::new(),
             loadouts: None,
+            band: None,
+            band_epoch: 0,
             new_titles: Vec::new(),
             title_epoch: 0,
             friends: HashMap::new(),

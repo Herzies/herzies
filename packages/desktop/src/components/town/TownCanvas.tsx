@@ -1,4 +1,5 @@
 import {
+  BAND_WAREHOUSE_KEY,
   blankState,
   CRYSTAL_KEY,
   type HerzieStats,
@@ -60,6 +61,7 @@ import { driftClouds } from "./depth";
 import { youDown } from "./downed";
 import { DuelScene } from "./duel/DuelScene";
 import { closePlayerMenu, duel } from "./duel/store";
+import { Footing } from "./Footing";
 import { drawn } from "./fps";
 import { GuideEntrance } from "./GuideEntrance";
 import { GuideExit } from "./GuideExit";
@@ -69,7 +71,7 @@ import { HomeDrops } from "./HomeDrops";
 import { HomeLayer } from "./HomeLayer";
 import { useHomeMode } from "./homeMode";
 import { type TownInput, useTownInput } from "./input";
-import { groundY, type TownMap, worldRadius } from "./map";
+import { groundY, type TownMap } from "./map";
 import { markMet } from "./met";
 import type { TownConnection } from "./net/TownConnection";
 import { townNet } from "./net/townNet";
@@ -91,6 +93,7 @@ import { openPlayerMenuByName, RemotePlayers } from "./RemotePlayers";
 import type { Season } from "./Seasons";
 import { sfxDoor, sfxPortal } from "./sfx";
 import "./shadows";
+import { bandWarehouseOf } from "./BandWarehouse";
 import {
   homeDpr,
   SUPERSAMPLE,
@@ -130,6 +133,7 @@ import { SonicVFX } from "./vfx/SonicVFX";
 import { StunVFX } from "./vfx/StunVFX";
 import { TuneVFX } from "./vfx/TuneVFX";
 import { mapId, World } from "./World";
+import { warehouseNear } from "./warehouseSpot";
 import { HuntCrystalColliders, HuntCrystals } from "./wilds/HuntCrystal";
 import {
   HUNT_CRYSTAL_KEY,
@@ -219,6 +223,7 @@ export type BenchPrompt =
   | "read"
   | "attune"
   | "upgrade"
+  | "warehouse"
   | "hunt"
   | "chest"
   | { pickup: string; name: string }
@@ -274,6 +279,11 @@ export default function TownCanvas(props: TownCanvasProps) {
   // Visitors stand on islands with spots for them: the island drawn, so
   // from a sky ship they're already there as you come in.
   const spots = Object.keys(view.spots).length > 0 ? props.spots : [];
+  const inTown = useMemo(
+    () =>
+      new Set(props.spots.filter((s) => s.standing).map((s) => s.card.type)),
+    [props.spots],
+  );
   // At Home nothing's aimed or cast (and aim mode ends on the way in).
   const { home } = useHomeMode();
   // Supersampled (Settings > Graphics): drawn at twice the resolution and
@@ -328,6 +338,7 @@ export default function TownCanvas(props: TownCanvasProps) {
             hour={props.hour}
             season={props.season}
             shadows={shadows}
+            inTown={inTown}
             onCompiled={onCompiled}
           />
           {!view.room && <SkyShips origin={view.origin} />}
@@ -374,7 +385,6 @@ export default function TownCanvas(props: TownCanvasProps) {
               map={map}
               look={props.player}
               spawn={map.spawn}
-              reach={worldRadius(map)}
               respawn={props.respawn}
               bubble={props.bubbles?.get(props.player.seed)}
               guide={props.coach ?? undefined}
@@ -383,6 +393,7 @@ export default function TownCanvas(props: TownCanvasProps) {
               deck={aboard}
               moveSpeed={props.stats?.moveSpeed}
             />
+            <Footing map={map} visitors={spots} />
             <HatchHole seed={props.player.seed} />
             <GuideEntrance />
             <GuideExit />
@@ -529,6 +540,12 @@ function Systems({
   const crystals = useMemo(() => (map ? crystalsOf(map) : []), [map]);
   /** The Crystal E would attune to, if any. */
   const crystal = useRef<CrystalSpot | null>(null);
+  const bandWarehouse = useMemo(
+    () => (map ? bandWarehouseOf(map) : null),
+    [map],
+  );
+  /** At the band warehouse's doors. */
+  const warehouse = useRef(false);
   const huntCrystals = useMemo(() => (map ? huntCrystalsOf(map) : []), [map]);
   /** By a Hunt Crystal (to talk to it). */
   const hunt = useRef(false);
@@ -547,7 +564,7 @@ function Systems({
   const portal = useRef<Portal | null>(null);
   /** Where the player was last frame, on which island: walking through a
    * disc is going from one side of it to the other. */
-  const last = useRef({ map: "", x: 0, z: 0 });
+  const last = useRef({ map: "", arrival: 0, x: 0, z: 0 });
   /** The other players sitting down, sampled near a bench: the first `n`
    * of `at` (kept and refilled, not made, each frame). A seat's taken if
    * one of them is on it. */
@@ -598,7 +615,10 @@ function Systems({
       if (crystalHasSomething()) startAttune();
       else if (!isAttuning()) onOpen(CRYSTAL_KEY);
     } else if (board.current) onOpen(BULLETIN_KEY);
-    else if (hunt.current) {
+    else if (warehouse.current) {
+      leaveCombat();
+      onOpen(BAND_WAREHOUSE_KEY);
+    } else if (hunt.current) {
       leaveCombat();
       onOpen(HUNT_CRYSTAL_KEY);
     } else if (seat.current) townLive.seat = seat.current;
@@ -649,7 +669,9 @@ function Systems({
     if (followsSave && map && townSave.map !== map.id) return;
     if (map) {
       const l = last.current;
-      if (l.map === map.id && !warp.active) {
+      // Put somewhere else on the island (an arrival), it walked through
+      // nothing on the way.
+      if (l.map === map.id && l.arrival === townSave.arrival && !warp.active) {
         for (const p of portals) {
           if (walkedThrough(p, l.x, l.z, townSave.x, townSave.z)) {
             enter(p);
@@ -658,6 +680,7 @@ function Systems({
         }
       }
       l.map = map.id;
+      l.arrival = townSave.arrival;
       l.x = townSave.x;
       l.z = townSave.z;
     }
@@ -690,7 +713,7 @@ function Systems({
             seeOffShip(ship);
           }
         } else laidUpSince.current = null;
-      } else seeOffPlank(map, worldRadius(map));
+      } else seeOffPlank(map);
     }
     // The Wilds' only way off is by ship: with none to come (the service is
     // over, or there's none), back to Town.
@@ -761,12 +784,21 @@ function Systems({
       !closest && !portal.current && !townLive.seat && !crystal.current
         ? boardNear(boards, townSave.x, townSave.z)
         : null;
+    warehouse.current =
+      !closest &&
+      !portal.current &&
+      !townLive.seat &&
+      !crystal.current &&
+      !board.current &&
+      bandWarehouse !== null &&
+      warehouseNear(bandWarehouse, townSave.x, townSave.z);
     hunt.current =
       !closest &&
       !portal.current &&
       !townLive.seat &&
       !crystal.current &&
       !board.current &&
+      !warehouse.current &&
       huntCrystalNear(huntCrystals, townSave.x, townSave.z);
     if (
       !closest &&
@@ -774,6 +806,7 @@ function Systems({
       !townLive.seat &&
       !crystal.current &&
       !board.current &&
+      !warehouse.current &&
       !hunt.current &&
       benches.length > 0
     ) {
@@ -801,6 +834,7 @@ function Systems({
       !pickup.current &&
       !crystal.current &&
       !board.current &&
+      !warehouse.current &&
       !hunt.current &&
       !seat.current
     ) {
@@ -838,13 +872,15 @@ function Systems({
                   : "upgrade"
               : board.current
                 ? "read"
-                : hunt.current
-                  ? "hunt"
-                  : seat.current
-                    ? "sit"
-                    : other !== null
-                      ? "herzie"
-                      : null;
+                : warehouse.current
+                  ? "warehouse"
+                  : hunt.current
+                    ? "hunt"
+                    : seat.current
+                      ? "sit"
+                      : other !== null
+                        ? "herzie"
+                        : null;
     const was = prompt.current;
     const same =
       next === "pickup"

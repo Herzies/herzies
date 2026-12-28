@@ -1,5 +1,11 @@
 import type {
   ActiveMultiplier,
+  BandBoardEntry,
+  BandInvitePref,
+  BandLogEntry,
+  BandOpenInvite,
+  BandSync,
+  BandView,
   ClassRole,
   CrystalPayoutItem,
   CrystalState,
@@ -33,6 +39,7 @@ import type {
   TradeUpdate,
   TutorialAction,
   Vitals,
+  WarehouseView,
 } from "@herzies/shared";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -97,6 +104,8 @@ export interface LeaderboardEntry {
   towerFloor?: number;
   /** Present only on the song-hunt leaderboard (fetchLeaderboard("song_hunt")). */
   songHuntWins?: number;
+  /** The tag of its band (band.ts), when it's in one. */
+  bandTag?: string;
 }
 
 export type {
@@ -142,6 +151,24 @@ export interface ListeningSources {
   /** Browsers and every other app; their songs count once MusicBrainz knows them. */
   otherApps: boolean;
 }
+
+/** A band action the server refused: `error` is the line to show, `reason`
+ * its code, and what else it takes to explain it (`until`: when it stops
+ * being refused; `need`: signatures still missing; `left`: coins that can
+ * still be given today). */
+export interface BandRefusal {
+  ok: false;
+  error: string;
+  reason: string;
+  until?: string;
+  need?: number;
+  left?: number;
+}
+
+/** What a band action answers. The band itself (AppState.band), the
+ * herzie's coins and its items are already applied to the app's state by
+ * the time an `ok` one returns. */
+export type BandReply<T = unknown> = ({ ok: true } & T) | BandRefusal;
 
 export interface AppState {
   herzie: Herzie | null;
@@ -189,6 +216,10 @@ export interface AppState {
   pendingFriendRequest?: PendingFriendRequest | null;
   incomingFriendRequests: FriendRequestSummary[];
   outgoingFriendRequests: FriendRequestSummary[];
+  /** The herzie's band, the invites waiting for it and who may invite it.
+   * Null until a server that knows about bands has answered. `gone` stays
+   * until `ackBandGone`. */
+  band?: BandSync | null;
   pendingDrops: PendingDrop[];
   /** A login was accepted and its herzie and items are still loading. */
   loggingIn: boolean;
@@ -729,6 +760,133 @@ export const herzies = {
 
   fetchLeaderboard: (board?: LeaderboardBoard) =>
     invoke<{ entries: LeaderboardEntry[] }>("fetch_leaderboard", { board }),
+
+  // --- Bands (band.ts). Every action answers a BandReply: a refusal is
+  // a value with the line to show, never a rejection. ---
+
+  /** The whole band, for its window; null when the herzie has none. */
+  bandView: () =>
+    invoke<{ view: BandView | null }>("band_get", { path: "" }).then(
+      (r) => r.view,
+    ),
+  /** The band's log, newest first; `warehouse`: only what went in and out
+   * of the warehouse. */
+  bandLog: (warehouse = false) =>
+    invoke<{ entries: BandLogEntry[] }>("band_get", {
+      path: warehouse ? "/log?warehouse=1" : "/log",
+    }).then((r) => r.entries),
+  /** What's wrong with a name and a tag, if anything: their shape, the
+   * word filter, and whether another band has them. */
+  bandCheck: (name: string, tag: string) =>
+    invoke<{ nameError: string | null; tagError: string | null }>("band_post", {
+      path: "/check",
+      body: { name, tag },
+    }),
+  /** Takes a charter from Pepper: the name and tag are reserved. */
+  bandCharter: (name: string, tag: string) =>
+    invoke<BandReply>("band_post", {
+      path: "/charter",
+      body: { name, tag },
+    }),
+  /** Founds the band the herzie holds the charter of, for the fee. */
+  bandFound: () =>
+    invoke<BandReply<{ newCurrency: number }>>("band_post", {
+      path: "/found",
+      body: {},
+    }),
+  /** Invites a herzie, by name or by friend code. */
+  bandInvite: (target: { name: string } | { friendCode: string }) =>
+    invoke<BandReply<{ invite: BandOpenInvite }>>("band_post", {
+      path: "/invite",
+      body: target,
+    }),
+  bandInviteWithdraw: (inviteId: string) =>
+    invoke<BandReply>("band_post", {
+      path: "/invite/withdraw",
+      body: { inviteId },
+    }),
+  /** Answers an invite: joins (or signs the charter), or declines. */
+  bandInviteAnswer: (inviteId: string, accept: boolean) =>
+    invoke<BandReply<{ joined: boolean }>>("band_post", {
+      path: "/invite/answer",
+      body: { inviteId, accept },
+    }),
+  /** Leaves the band. A charter's founder tears it up; a Kingpin alone
+   * disbands (`disbanded`). */
+  bandLeave: () =>
+    invoke<BandReply<{ disbanded: boolean }>>("band_post", {
+      path: "/leave",
+      body: {},
+    }),
+  bandKick: (friendCode: string) =>
+    invoke<BandReply>("band_post", { path: "/kick", body: { friendCode } }),
+  bandSetRole: (friendCode: string, role: "executive" | "rookie") =>
+    invoke<BandReply>("band_post", {
+      path: "/role",
+      body: { friendCode, role },
+    }),
+  /** The Kingpin hands the crown over, and becomes an Executive. */
+  bandHandCrown: (friendCode: string) =>
+    invoke<BandReply>("band_post", { path: "/crown", body: { friendCode } }),
+  /** Claims the crown from a Kingpin who's been away (BandView.canClaim). */
+  bandClaimCrown: () =>
+    invoke<BandReply>("band_post", { path: "/claim", body: {} }),
+  bandSetNotice: (notice: string) =>
+    invoke<BandReply>("band_post", { path: "/notice", body: { notice } }),
+  bandRename: (name: string, tag: string) =>
+    invoke<BandReply<{ newCurrency: number }>>("band_post", {
+      path: "/rename",
+      body: { name, tag },
+    }),
+  /** Disbands the band; `name` is its name as the Kingpin typed it. */
+  bandDisband: (name: string) =>
+    invoke<BandReply>("band_post", { path: "/disband", body: { name } }),
+  /** Who may invite this herzie to a band (Settings → Privacy). */
+  bandSetInvitePref: (invites: BandInvitePref) =>
+    invoke<BandReply>("band_post", { path: "/prefs", body: { invites } }),
+  /** The warehouse, for its window; null when the herzie has no band. */
+  bandWarehouse: () =>
+    invoke<{ warehouse: WarehouseView | null }>("band_get", {
+      path: "/warehouse",
+    }).then((r) => r.warehouse),
+  /** Puts copies from the bag into the warehouse: the one named, and for a
+   * stack its twins. */
+  bandDeposit: (unitId: string, quantity = 1) =>
+    invoke<BandReply<{ warehouse: WarehouseView }>>("band_post", {
+      path: "/warehouse/deposit",
+      body: { unitId, quantity },
+    }),
+  /** Takes copies out of the warehouse into the bag. */
+  bandWithdraw: (entryId: string, quantity = 1) =>
+    invoke<BandReply<{ warehouse: WarehouseView }>>("band_post", {
+      path: "/warehouse/withdraw",
+      body: { entryId, quantity },
+    }),
+  /** The Kingpin opens the warehouse to Rookies, or closes it to them. */
+  bandSetWarehouseOpen: (open: boolean) =>
+    invoke<BandReply>("band_post", {
+      path: "/warehouse/open",
+      body: { open },
+    }),
+  /** Gives coins to the Town Hall: each is one band XP. */
+  bandDonate: (amount: number) =>
+    invoke<
+      BandReply<{
+        newCurrency: number;
+        xp: number;
+        leveled: boolean;
+        donated: number;
+        donatedToday: number;
+      }>
+    >("band_post", { path: "/donate", body: { amount } }),
+  /** The Bands board: founded bands by level, the top 100. */
+  fetchBandBoard: () =>
+    invoke<{ entries: BandBoardEntry[] }>("fetch_leaderboard", {
+      board: "bands",
+    }).then((r) => r.entries),
+  /** The word that the herzie's band is gone (AppState.band.gone) has
+   * been shown. */
+  ackBandGone: () => invoke<void>("ack_band_gone"),
 
   getAuthConfig: () =>
     invoke<{

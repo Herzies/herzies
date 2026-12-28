@@ -1,7 +1,8 @@
-import type { ServerMessage } from "@herzies/shared/town-net";
+import type { ServerMessage, TownBand } from "@herzies/shared/town-net";
 import { WILDS_SAFE_CAMP } from "@herzies/shared/wilds";
 import { WILDS_PVP } from "@herzies/shared/wilds-pvp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setMyTownBand } from "../band";
 import {
   feedLine,
   handleWildsMessage,
@@ -12,10 +13,15 @@ import {
   resetWilds,
   type WildsContext,
   type WildsEvent,
+  wildsAlly,
   wildsBarOf,
   wildsFoe,
   wildsHeld,
+  wildsHelps,
+  wildsHurt,
+  wildsMate,
   wildsOn,
+  wildsRaisable,
   wildsRooted,
 } from "./store";
 
@@ -34,6 +40,10 @@ const welcome = (you = 1) => recv({ t: "welcome", you, players: [] });
 const OUT = { x: 30, z: 0 };
 const OUT2 = { x: 34, z: 0 };
 const CAMP = { x: WILDS_SAFE_CAMP.x, z: WILDS_SAFE_CAMP.z };
+const CAMP2 = { x: WILDS_SAFE_CAMP.x + 2, z: WILDS_SAFE_CAMP.z };
+/** Two bands, as the room says them. */
+const OWLS: TownBand = { id: "band-owls", tag: "OWL" };
+const LARKS: TownBand = { id: "band-larks", tag: "LRK" };
 
 beforeEach(() => {
   now = 0;
@@ -42,6 +52,7 @@ beforeEach(() => {
   vi.spyOn(performance, "now").mockImplementation(() => now);
   off = onWildsEvent((e) => events.push(e));
   resetWilds();
+  setMyTownBand(null);
 });
 
 afterEach(() => {
@@ -63,21 +74,111 @@ describe("the Wilds on the client", () => {
 
   it("aims only at herzies it may hurt, out of the camp", () => {
     welcome();
-    expect(wildsFoe(2, OUT2, OUT)).toBe(true);
-    expect(wildsFoe(2, CAMP, OUT)).toBe(false);
-    expect(wildsFoe(2, OUT2, CAMP)).toBe(false);
-    expect(wildsFoe(1, OUT, OUT)).toBe(false);
+    expect(wildsFoe(2, null, OUT2, OUT)).toBe(true);
+    expect(wildsFoe(2, null, CAMP, OUT)).toBe(false);
+    expect(wildsFoe(2, null, OUT2, CAMP)).toBe(false);
+    expect(wildsFoe(1, null, OUT, OUT)).toBe(false);
     // Protected (server ms 1 000 → here 6 000), then not.
     recv({ t: "pvp", id: 2, hp: 100, maxHp: 100, shield: 1_000 });
-    expect(wildsFoe(2, OUT2, OUT)).toBe(false);
+    expect(wildsFoe(2, null, OUT2, OUT)).toBe(false);
     now = 6_001;
-    expect(wildsFoe(2, OUT2, OUT)).toBe(true);
+    expect(wildsFoe(2, null, OUT2, OUT)).toBe(true);
     // Down: not a target; nor is anyone while you're down.
     recv({ t: "pvp", id: 2, hp: 0, maxHp: 100, down: 9_000 });
-    expect(wildsFoe(2, OUT2, OUT)).toBe(false);
+    expect(wildsFoe(2, null, OUT2, OUT)).toBe(false);
     recv({ t: "pvp", id: 3, hp: 100, maxHp: 100 });
     recv({ t: "pvp", id: 1, hp: 0, maxHp: 100, down: 9_000 });
-    expect(wildsFoe(3, OUT2, OUT)).toBe(false);
+    expect(wildsFoe(3, null, OUT2, OUT)).toBe(false);
+  });
+
+  it("never aims at a band-mate: the room would pass it by", () => {
+    welcome();
+    setMyTownBand(OWLS);
+    expect(wildsFoe(2, OWLS, OUT2, OUT)).toBe(false);
+    expect(wildsMate(OWLS)).toBe(true);
+    // Another band's herzie, or one in none, is fair game as ever.
+    expect(wildsFoe(3, LARKS, OUT2, OUT)).toBe(true);
+    expect(wildsFoe(4, null, OUT2, OUT)).toBe(true);
+    expect(wildsMate(LARKS)).toBe(false);
+    expect(wildsMate(null)).toBe(false);
+    // In no band yourself, everyone is: two bandless herzies aren't
+    // allies either.
+    setMyTownBand(null);
+    expect(wildsFoe(2, OWLS, OUT2, OUT)).toBe(true);
+    expect(wildsFoe(4, undefined, OUT2, OUT)).toBe(true);
+    expect(wildsMate(null)).toBe(false);
+    // A band-mate is only an ally (its name green) on the Wilds.
+    setMyTownBand(OWLS);
+    map = "home";
+    welcome();
+    expect(wildsMate(OWLS)).toBe(false);
+  });
+
+  it("locks heals onto band-mates who are up, on your side of the camp's edge", () => {
+    welcome();
+    setMyTownBand(OWLS);
+    // Out in the open together; protected or not makes no odds to a heal.
+    expect(wildsAlly(2, OWLS, OUT2, OUT)).toBe(true);
+    recv({ t: "pvp", id: 2, hp: 60, maxHp: 100, shield: 1_000 });
+    expect(wildsAlly(2, OWLS, OUT2, OUT)).toBe(true);
+    expect(wildsHurt(2)).toBe(true);
+    expect(wildsHurt(5)).toBe(false);
+    // Not across the camp's edge, either way; both in the camp it reaches.
+    expect(wildsAlly(2, OWLS, CAMP, OUT)).toBe(false);
+    expect(wildsAlly(2, OWLS, OUT2, CAMP)).toBe(false);
+    expect(wildsAlly(2, OWLS, CAMP2, CAMP)).toBe(true);
+    // Nobody who isn't a band-mate, and never yourself.
+    expect(wildsAlly(3, LARKS, OUT2, OUT)).toBe(false);
+    expect(wildsAlly(4, null, OUT2, OUT)).toBe(false);
+    expect(wildsAlly(1, OWLS, OUT, OUT)).toBe(false);
+    // Down, it needs a Resurrect, not a bolt: in reach of yours while it
+    // lies on your side of the edge.
+    expect(wildsRaisable(2, OWLS, OUT2, OUT)).toBe(false);
+    recv({ t: "pvp", id: 2, hp: 0, maxHp: 100, down: 9_000 });
+    expect(wildsAlly(2, OWLS, OUT2, OUT)).toBe(false);
+    expect(wildsRaisable(2, OWLS, OUT2, OUT)).toBe(true);
+    expect(wildsRaisable(2, OWLS, OUT2, CAMP)).toBe(false);
+    recv({ t: "pvp", id: 3, hp: 0, maxHp: 100, down: 9_000 });
+    expect(wildsRaisable(3, LARKS, OUT2, OUT)).toBe(false);
+    // Another Bard's bolts go by the same rule, between it and its own.
+    expect(wildsHelps(LARKS, OUT, 4, LARKS, OUT2)).toBe(true);
+    expect(wildsHelps(LARKS, OUT, 4, OWLS, OUT2)).toBe(false);
+    expect(wildsHelps(LARKS, CAMP, 4, LARKS, OUT2)).toBe(false);
+    expect(wildsHelps(LARKS, OUT, 3, LARKS, OUT2)).toBe(false);
+    // Down yourself, you help nobody; and with no band there's nobody
+    // to help.
+    recv({ t: "pvp", id: 5, hp: 50, maxHp: 100 });
+    recv({ t: "pvp", id: 1, hp: 0, maxHp: 100, down: 9_000 });
+    expect(wildsAlly(5, OWLS, OUT2, OUT)).toBe(false);
+    expect(wildsRaisable(2, OWLS, OUT2, OUT)).toBe(false);
+    welcome();
+    setMyTownBand(null);
+    expect(wildsAlly(5, OWLS, OUT2, OUT)).toBe(false);
+  });
+
+  it("stands a herzie a Bard raised up where it fell, still in its fight", () => {
+    welcome();
+    recv({ t: "pvp", id: 1, hp: 100, maxHp: 100 });
+    now = 1_000;
+    recv({ t: "pvp", id: 1, hp: 0, maxHp: 100, down: 2_000, by: 2 });
+    expect(myWildsDown()).toBe(true);
+    events = [];
+    // A band-mate's Resurrect: up (also the fight store's, for its show),
+    // then its health, a heal to show.
+    now = 4_000;
+    expect(recv({ t: "revived", id: 1, by: 3 })).toBe(false);
+    expect(myWildsDown()).toBe(false);
+    expect(wildsHeld()).toBe(false);
+    recv({ t: "pvp", id: 1, hp: 40, maxHp: 100 });
+    expect(events).toEqual([
+      { k: "up", id: 1 },
+      { k: "hp", id: 1, hp: 40, was: 0, maxHp: 100, by: null },
+    ]);
+    expect(myWildsHp()).toEqual({ hp: 40, maxHp: 100 });
+    // No trip to the camp, so the fight isn't over: no sailing out of it
+    // until the blow that felled you is 10 s old.
+    expect(inCombatUntil()).toBe(1_000 + WILDS_PVP.combatMs);
+    expect(wildsBarOf(1)).toBeDefined();
   });
 
   it("shows a herzie's bar once it's hurt, and while in a fight", () => {

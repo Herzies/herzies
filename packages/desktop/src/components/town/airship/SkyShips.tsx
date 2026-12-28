@@ -1,4 +1,4 @@
-import { type ShipIndex, type SkyDock, WILDS_LEG_MS } from "@herzies/shared";
+import type { ShipIndex, SkyDock } from "@herzies/shared";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
@@ -8,7 +8,7 @@ import { townSave } from "../runtime";
 import { shipAmbience } from "../sfx";
 import { AirshipModel, type ShipMotion } from "./AirshipModel";
 import { type Berth, berthOf } from "./berth";
-import { fleet, hasRoute, poseMatrix, updateFleet } from "./fleet";
+import { fleet, hasRoute, nearDock, poseMatrix, updateFleet } from "./fleet";
 import { setAboardNear, setShipFrame } from "./frames";
 import { emptyPose } from "./route";
 import { setListener, shipBells, stepShipSounds } from "./shipSounds";
@@ -21,14 +21,6 @@ import { setListener, shipBells, stepShipSounds } from "./shipSounds";
  * model, the deck's benches and (see Player, TownCanvas) whoever is aboard
  * inside it.
  */
-
-/** Which island a ship in this state is nearest: the one it's at, or
- * the one it left until half way, then the one it's making for. */
-export function nearDock(ship: ShipIndex, now: number): SkyDock {
-  const st = fleet.poses[ship].state;
-  if (st.kind === "docked") return st.at;
-  return now - st.departedAt < WILDS_LEG_MS / 2 ? st.from : st.to;
-}
 
 /** Island-local points by a berth, in the moored ship's deck frame. */
 function onDeckAt(
@@ -78,7 +70,7 @@ export function SkyShips({
     setListener(camera);
     updateFleet();
     if (townSave.map === "airship")
-      setAboardNear(nearDock(townSave.ship, fleet.now));
+      setAboardNear(nearDock(fleet.poses[townSave.ship].state, fleet.now));
   }, -6);
   useEffect(() => () => shipAmbience.stop(), []);
   if (!hasRoute()) return null;
@@ -137,7 +129,7 @@ function SkyShip({
     m.gust = p.gust;
     // Its plank reaches the dock it's at, or has just left, or is coming
     // in to.
-    const plankTo = plankEnds[nearDock(ship, fleet.now)];
+    const plankTo = plankEnds[nearDock(fleet.poses[ship].state, fleet.now)];
     if (plankTo) m.gangplankTo = plankTo;
     // The cues first, so a bell rung this frame swings from this frame.
     stepShipSounds(ship, g);

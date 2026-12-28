@@ -23,11 +23,12 @@ export function burstCrystal(): void {
 
 let current: CrystalState | null = null;
 
-/** The map editor draws the Crystal whatever the server says, so it can be
- * placed and seen. */
+/** The Crystal awake and full whatever the server says: in the map editor,
+ * so it can be placed and seen, and on the website. */
 export let crystalAlwaysShown = false;
 export function showCrystalAlways(): void {
   crystalAlwaysShown = true;
+  crystalLive.charge = 1;
 }
 const listeners = new Set<() => void>();
 

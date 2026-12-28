@@ -634,11 +634,13 @@ export function TownWorld({
                   ? "Attune to the Crystal"
                   : bench === "upgrade"
                     ? "Upgrade crystal"
-                    : bench === "hunt"
-                      ? "Talk to the Hunt Crystal"
-                      : bench === "chest"
-                        ? "Open the chest"
-                        : "Stand up"}{" "}
+                    : bench === "warehouse"
+                      ? "Open warehouse"
+                      : bench === "hunt"
+                        ? "Talk to the Hunt Crystal"
+                        : bench === "chest"
+                          ? "Open the chest"
+                          : "Stand up"}{" "}
           <span className="text-text-dim">[E]</span>
         </button>
       ) : null}

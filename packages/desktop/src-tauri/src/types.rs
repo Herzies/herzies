@@ -119,6 +119,11 @@ pub struct HerzieProfile {
     /// The title worn under the name (TITLES ids in @herzies/shared).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The founded band it belongs to (ProfileBand in @herzies/shared),
+    /// passed through as-is: the webview is its only reader. `None` for a
+    /// herzie without one, and from a server or a cache that predates bands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -234,6 +239,10 @@ pub struct SyncResponse {
     /// send them here, leaving the local copy alone.
     #[serde(default)]
     pub loadouts: Option<LoadoutState>,
+    /// The herzie's band (BandSync in @herzies/shared), passed through
+    /// as-is. `None` from a server older than bands.
+    #[serde(default)]
+    pub band: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -523,6 +532,11 @@ pub struct AppState {
     /// `ack_new_titles`.
     #[serde(default)]
     pub new_titles: Vec<String>,
+    /// The herzie's band — BandSync in @herzies/shared. `None` until a
+    /// server that knows about bands has answered. Its `gone` stays until
+    /// the UI calls `ack_band_gone`.
+    #[serde(default)]
+    pub band: Option<serde_json::Value>,
     pub friends: HashMap<String, HerzieProfile>,
     /// Present while the server reports an incoming trade you have not joined yet.
     pub pending_trade_request: Option<PendingTradeRequest>,

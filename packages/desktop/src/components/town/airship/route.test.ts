@@ -1,6 +1,6 @@
 import { shipState, WILDS_LEG_MS, type WildsService } from "@herzies/shared";
 import { describe, expect, it } from "vitest";
-import { islandRadius } from "../map";
+import { rimAt } from "../map";
 import { mapById } from "../maps";
 import { berthOf } from "./berth";
 import { routeOf } from "./fleet";
@@ -87,13 +87,15 @@ describe("the route between the Sky Docks", () => {
       for (const id of ["home", "wilds"]) {
         const m = mapById(id);
         const [ox, , oz] = m.origin;
+        // How far the ship is from the island's edge, where it's nearest
+        // (a headland's edge is further out than the round one).
         let nearest = Number.POSITIVE_INFINITY;
         for (let i = 0; i < leg.n; i++) {
-          const d = Math.hypot(leg.pos[i * 3] - ox, leg.pos[i * 3 + 2] - oz);
-          nearest = Math.min(nearest, d);
+          const [x, z] = [leg.pos[i * 3] - ox, leg.pos[i * 3 + 2] - oz];
+          nearest = Math.min(nearest, Math.hypot(x, z) - rimAt(m, x, z));
         }
         // The hull's half-beam past the rock, at the very least.
-        expect(nearest).toBeGreaterThan(islandRadius(m) + 4.9);
+        expect(nearest).toBeGreaterThan(4.9);
       }
     });
 

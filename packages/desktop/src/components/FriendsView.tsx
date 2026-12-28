@@ -1,4 +1,6 @@
 import type {
+  BandInvite,
+  BandSync,
   FriendRequestSummary,
   FriendSearchResult,
   Herzie,
@@ -6,9 +8,11 @@ import type {
 } from "@herzies/shared";
 import { useEffect, useRef, useState } from "react";
 import { usePoll } from "../hooks/usePoll";
+import { answerBandInvite } from "../lib/band";
 import { notify } from "../lib/notices";
 import { cn } from "../lib/utils";
 import { herzies, type OngoingTrade, useWindowFocused } from "../tauri-bridge";
+import { BandTag } from "./BandTag";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { List } from "./List";
 import { isListening, ProfileView } from "./ProfileView";
@@ -35,6 +39,7 @@ export function FriendsView({
   herzie,
   friends,
   incomingRequests,
+  band,
   outgoingRequests,
   onStartTrade,
   onResumeTrade,
@@ -53,6 +58,9 @@ export function FriendsView({
   friends: Record<string, HerzieProfile>;
   incomingRequests: FriendRequestSummary[];
   outgoingRequests: FriendRequestSummary[];
+  /** The viewer's band and the band invites waiting for it: the tag on a
+   * band-mate's row is green, and the invites wait under Requests. */
+  band?: BandSync | null;
   onStartTrade: (code: string) => void;
   onResumeTrade: (tradeId: string) => void;
   stageOverride?: number | null;
@@ -102,6 +110,24 @@ export function FriendsView({
     null,
   );
   const [friendMenu, setFriendMenu] = useState<FriendMenuTarget | null>(null);
+  const bandInvites = band?.invites ?? [];
+  /** The tag of the viewer's own band, once it's founded and worn. */
+  const myTag = band?.membership?.founded ? band.membership.tag : null;
+  const waiting = incomingRequests.length + bandInvites.length;
+  /** The band invite being answered, and how. */
+  const [answering, setAnswering] = useState<{
+    id: string;
+    accept: boolean;
+  } | null>(null);
+  /** As the prompt answers one (main.tsx): joining is said by the answer
+   * itself, a refusal here as a notice. */
+  const answerInvite = async (invite: BandInvite, accept: boolean) => {
+    if (answering) return;
+    setAnswering({ id: invite.id, accept });
+    const refused = await answerBandInvite(invite, accept);
+    setAnswering(null);
+    if (refused) notify(refused);
+  };
   // The Friends sub-tab last open, for coming back to it from Trades.
   const lastFriendsTab = useRef<Exclude<Tab, "trades">>("friends");
   if (tab !== "trades") lastFriendsTab.current = tab;
@@ -304,6 +330,7 @@ export function FriendsView({
         canRemove={herzie.friendCodes.includes(code)}
         isFriend={herzie.friendCodes.includes(code)}
         requestPending={outgoingCodes.has(code)}
+        myBand={band?.membership}
         stageOverride={stageOverride}
         active={active}
       />
@@ -326,9 +353,7 @@ export function FriendsView({
           onClick={() => onTabChange(lastFriendsTab.current)}
         >
           Friends
-          {incomingRequests.length > 0 && (
-            <span className="ml-1 text-green">({incomingRequests.length})</span>
-          )}
+          {waiting > 0 && <span className="ml-1 text-green">({waiting})</span>}
         </TabButton>
         <TabButton
           active={tab === "trades"}
@@ -353,10 +378,8 @@ export function FriendsView({
             onClick={() => onTabChange("requests")}
           >
             Requests
-            {incomingRequests.length > 0 && (
-              <span className="ml-1 text-green">
-                ({incomingRequests.length})
-              </span>
+            {waiting > 0 && (
+              <span className="ml-1 text-green">({waiting})</span>
             )}
           </TabButton>
           <TabButton active={tab === "add"} onClick={() => onTabChange("add")}>
@@ -416,6 +439,12 @@ export function FriendsView({
                             ●
                           </span>
                         )}
+                        {profile?.band && (
+                          <BandTag
+                            tag={profile.band.tag}
+                            own={profile.band.tag === myTag}
+                          />
+                        )}
                         {profile?.name ?? code}
                         {profile?.globalRank && (
                           <span
@@ -465,41 +494,95 @@ export function FriendsView({
 
       {tab === "requests" && (
         <List className="min-h-0 flex-1">
-          {incomingRequests.length === 0 ? (
-            <div className="pt-5 text-center text-ui text-text-dim">
-              No friend requests right now.
+          {bandInvites.length > 0 && (
+            <div className="mb-3">
+              <div className="mb-1 text-[10px] text-text-dim">Band invites</div>
+              {bandInvites.map((invite) => {
+                const mine = answering?.id === invite.id;
+                return (
+                  <div
+                    key={invite.id}
+                    className="flex items-center justify-between gap-2 border-b border-white/15 py-1.5 last:border-b-0"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-1.5 text-ui text-text">
+                        <BandTag tag={invite.tag} own={false} />
+                        <span className="truncate">{invite.name}</span>
+                      </div>
+                      <div className="text-[10px] text-text-dim">
+                        from {invite.from}
+                        {!invite.founded && " · a charter to sign"}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <button
+                        type="button"
+                        className="btn text-green"
+                        disabled={answering !== null}
+                        onClick={() => answerInvite(invite, true)}
+                      >
+                        {invite.founded
+                          ? mine && answering.accept
+                            ? "Joining…"
+                            : "Join"
+                          : mine && answering.accept
+                            ? "Signing…"
+                            : "Sign"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn text-text-dim"
+                        disabled={answering !== null}
+                        onClick={() => answerInvite(invite, false)}
+                      >
+                        {mine && !answering.accept ? "Declining…" : "Decline"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          ) : (
-            incomingRequests.map((req) => (
-              <div
-                key={req.requestId}
-                className="flex items-center justify-between gap-2 border-b border-white/15 py-1.5 last:border-b-0"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-ui text-text">{req.name}</div>
-                  <div className="text-[10px] text-text-dim">
-                    {req.friendCode}
+          )}
+          {bandInvites.length > 0 && incomingRequests.length > 0 && (
+            <div className="mb-1 text-[10px] text-text-dim">
+              Friend requests
+            </div>
+          )}
+          {incomingRequests.length === 0
+            ? bandInvites.length === 0 && (
+                <div className="pt-5 text-center text-ui text-text-dim">
+                  No friend requests right now.
+                </div>
+              )
+            : incomingRequests.map((req) => (
+                <div
+                  key={req.requestId}
+                  className="flex items-center justify-between gap-2 border-b border-white/15 py-1.5 last:border-b-0"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-ui text-text">{req.name}</div>
+                    <div className="text-[10px] text-text-dim">
+                      {req.friendCode}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    <button
+                      type="button"
+                      className="btn text-green"
+                      onClick={() => handleAccept(req.requestId)}
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      className="btn text-text-dim"
+                      onClick={() => handleDecline(req.requestId)}
+                    >
+                      Decline
+                    </button>
                   </div>
                 </div>
-                <div className="flex shrink-0 gap-1">
-                  <button
-                    type="button"
-                    className="btn text-green"
-                    onClick={() => handleAccept(req.requestId)}
-                  >
-                    Accept
-                  </button>
-                  <button
-                    type="button"
-                    className="btn text-text-dim"
-                    onClick={() => handleDecline(req.requestId)}
-                  >
-                    Decline
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
+              ))}
         </List>
       )}
 

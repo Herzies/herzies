@@ -2,6 +2,7 @@ import {
   cellCenter,
   facingAt,
   groundY,
+  headlandAt,
   islandRadius,
   type MapId,
   objectAt,
@@ -49,18 +50,44 @@ export type Berth = {
   ship: { x: number; y: number; z: number; yaw: number };
 };
 
-/** How far along `out` from (x, z) until `r` from the island's middle. */
-function reachAlong(x: number, z: number, out: number, r: number): number {
+/** How far along `out` from (x, z) until `r` from the island's middle —
+ * and as much further as a headland reaches there. */
+function reachAlong(
+  map: TownMap,
+  x: number,
+  z: number,
+  out: number,
+  r: number,
+): number {
   const dx = Math.sin(out);
   const dz = Math.cos(out);
-  // |p + t·d| = r, the root ahead.
   const b = x * dx + z * dz;
-  const c = x * x + z * z - r * r;
-  return -b + Math.sqrt(Math.max(0, b * b - c));
+  let t = 0;
+  // A headland's reach is the one where the last guess landed: a few
+  // guesses settle it (and on a round edge, the first).
+  for (let i = 0; i < 4; i++) {
+    const edge = r + headlandAt(map, x + dx * t, z + dz * t);
+    // |p + t·d| = edge, the root ahead.
+    const c = x * x + z * z - edge * edge;
+    t = -b + Math.sqrt(Math.max(0, b * b - c));
+  }
+  return t;
 }
 
-/** The dock on `map` and the berth beside it; null if it has none. */
+const berths = new WeakMap<TownMap, Berth | null>();
+
+/** The dock on `map` and the berth beside it; null if it has none. Worked
+ * out once a map: it's asked for every frame. */
 export function berthOf(map: TownMap): Berth | null {
+  let b = berths.get(map);
+  if (b === undefined) {
+    b = findBerth(map);
+    berths.set(map, b);
+  }
+  return b;
+}
+
+function findBerth(map: TownMap): Berth | null {
   for (let row = 0; row < map.size; row++) {
     for (let col = 0; col < map.size; col++) {
       if (objectAt(map, col, row) !== DOCK) continue;
@@ -69,8 +96,20 @@ export function berthOf(map: TownMap): Berth | null {
       const out = facingAt(map, col, row) ?? Math.atan2(cx, cz);
       const dx = Math.sin(out);
       const dz = Math.cos(out);
-      const end = reachAlong(cx, cz, out, worldRadius(map) - PIER_END_INSET);
-      const hull = reachAlong(cx, cz, out, islandRadius(map) + HULL_CLEARANCE);
+      const end = reachAlong(
+        map,
+        cx,
+        cz,
+        out,
+        worldRadius(map) - PIER_END_INSET,
+      );
+      const hull = reachAlong(
+        map,
+        cx,
+        cz,
+        out,
+        islandRadius(map) + HULL_CLEARANCE,
+      );
       const centre = hull + GANGWAY.x + RAIL_THICKNESS;
       const ground = groundY(map, cx, cz);
       const [ex, ez] = [cx + dx * end, cz + dz * end];

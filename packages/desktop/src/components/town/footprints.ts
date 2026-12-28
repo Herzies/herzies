@@ -1,5 +1,6 @@
 import { SNOW_DEPTH, SNOW_DEPTH_TRODDEN, snowCovers } from "./ambient";
-import { cellAt, groundBlend, type TownMap, terrainAt } from "./map";
+import { groundBlend } from "./groundBlend";
+import { cellAt, isPaved, type TownMap, terrainAt } from "./map";
 
 // Prints in the snow: each herzie walking through it leaves a trail (its
 // own Trail), dropped into one shared pool that's drawn in one go (see
@@ -71,12 +72,12 @@ function snowUnderfoot(
   snow: number,
 ): boolean {
   const ground = terrainAt(map, ...cellAt(map, x, z));
-  if (ground !== "." && ground !== "g") return false;
+  if (ground !== "." && !isPaved(ground)) return false;
   // The ground's colour, as its mesh paints it (Ground's groundPoint): gravel
-  // where it's most of the dry ground, earth down the banks; the shader only
-  // lays the grass's deeper snow on what's green.
-  const { grass, gravel, wet } = groundBlend(map, x, z);
-  const green = gravel > grass || wet > 0.45 ? 0 : 1;
+  // or cobblestone where it's most of the dry ground, earth down the banks;
+  // the shader only lays the grass's deeper snow on what's green.
+  const { grass, gravel, cobble, wet } = groundBlend(map, x, z);
+  const green = Math.max(gravel, cobble) > grass || wet > 0.45 ? 0 : 1;
   const depth =
     snow * (SNOW_DEPTH_TRODDEN + (SNOW_DEPTH - SNOW_DEPTH_TRODDEN) * green);
   return snowCovers(x, z, depth);

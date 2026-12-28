@@ -10,6 +10,7 @@ export * from "./gearDisplay.js";
 export * from "./HerzieModel.js";
 export * from "./HerzieView.js";
 export * from "./herzieMaterial.js";
+export * from "./lampField.js";
 export * from "./loot.js";
 export * from "./robodog.js";
 export * from "./scenery.js";

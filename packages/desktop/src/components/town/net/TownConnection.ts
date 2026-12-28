@@ -6,6 +6,7 @@ import {
   EntityBuffer,
   encodeCastFrame,
   encodeStateFrame,
+  nearestOnTownLand,
   parseServerMessage,
   quantizeState,
   ServerClock,
@@ -14,6 +15,7 @@ import {
   TOWN_CLOSE,
   TOWN_FLAG_AFK,
   TOWN_INSTANCED_MAPS,
+  TOWN_MAPS,
   TOWN_MAX_SHARDS,
   TOWN_PING,
   TOWN_PONG,
@@ -21,12 +23,15 @@ import {
   TOWN_SINGLE_SHARD,
   TOWN_TICK_MS,
   TOWN_TICKETED_MAPS,
+  type TownBand,
   type TownBeat,
+  type TownLand,
   type TownLook,
   type TownMapId,
   type TownPlayer,
   type TownState,
 } from "@herzies/shared";
+import { setMyTownBand } from "../band";
 
 /** How long after a herzie is first heard of that its casts only set the
  * count rather than play: what came before you saw it isn't replayed. */
@@ -80,6 +85,8 @@ export type RemotePlayer = {
   gm: boolean;
   /** The title it wears (titles.ts), over its name; null: none. */
   title: string | null;
+  /** The band it's in, its tag over its name; null: none. */
+  band: TownBand | null;
   /** An emote they played, not yet shown (null: none). */
   pendingEmote: string | null;
   /** The beat of their music (server time), to dance their herzie on;
@@ -134,6 +141,13 @@ const OFF_RETRY_MS = 5 * 60_000;
 /** Heading change worth sending, radians. */
 const HEADING_EPSILON = 0.02;
 
+/** The land a room has that doesn't say (an older server's): the round
+ * island and its gangplank. */
+function plainLand(map: TownMapId): TownLand {
+  const { radius, gangplank }: TownLand = TOWN_MAPS[map];
+  return { radius, gangplank };
+}
+
 /**
  * The multiplayer Town's connection: keeps a socket to the town server while
  * wanted, reports where the player's herzie is, and keeps every other
@@ -163,6 +177,10 @@ export class TownConnection {
   private ticket: TownTicket | null = null;
   /** The map the held ticket was issued for. */
   private ticketMap: TownMapId | null = null;
+  /** The land as the room has it: the app's own, till a welcome says. */
+  private land: TownLand;
+  /** Where the herzie really was as it last said hello. */
+  private greetedAt = { x: 0, z: 0 };
   private seq = 0;
   private castSeq = 0;
   private lastSent: TownState | null = null;
@@ -179,7 +197,9 @@ export class TownConnection {
   private beatTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<() => void>();
 
-  constructor(private opts: TownConnectionOptions) {}
+  constructor(private opts: TownConnectionOptions) {
+    this.land = TOWN_MAPS[opts.map];
+  }
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
@@ -214,6 +234,7 @@ export class TownConnection {
   setMap(map: TownMapId, shard?: number) {
     if (this.opts.map === map && (shard ?? null) === this.fixedShard) return;
     this.opts = { ...this.opts, map };
+    this.land = TOWN_MAPS[map];
     this.fixedShard = shard ?? null;
     this.shard = shard ?? 0;
     this.attempt = 0;
@@ -311,6 +332,8 @@ export class TownConnection {
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.lastHeard = performance.now();
+      const { x, z } = this.opts.readState();
+      this.greetedAt = { x, z };
       this.sendJson({
         t: "hello",
         v: TOWN_PROTOCOL,
@@ -442,6 +465,8 @@ export class TownConnection {
     this.sendLoop = this.pingLoop = this.renewTimer = this.beatTimer = null;
     this.beatSentAt = Number.NEGATIVE_INFINITY;
     this.you = null;
+    // No room, no band in it: the next room says again.
+    setMyTownBand(null);
     this.lastSent = null;
     this.clock.reset();
     if (this.remotes.size) {
@@ -458,7 +483,14 @@ export class TownConnection {
     if (!m) return;
     switch (m.t) {
       case "welcome":
+        if (this.misplacedBy(m.land ?? plainLand(this.opts.map))) {
+          this.teardown(1000, "misplaced");
+          this.retry(this.backoff());
+          return;
+        }
         this.you = m.you;
+        // A herzie in a band is told so in a look of its own, next.
+        setMyTownBand(null);
         this.attempt = 0;
         this.remotes.clear();
         for (const p of m.players) this.addRemote(p);
@@ -487,7 +519,11 @@ export class TownConnection {
           r.gm = !!m.player.gm;
           r.title = m.player.title ?? null;
           r.beat = m.player.beat ?? null;
+          r.band = m.player.band ?? null;
         } else if (m.player.id !== this.you) this.addRemote(m.player);
+        // The player's own herzie: only its band is the room's to say
+        // (the rest the app knows first).
+        else setMyTownBand(m.player.band);
         this.emit();
         return;
       }
@@ -648,6 +684,7 @@ export class TownConnection {
       down: !!p.down,
       gm: !!p.gm,
       title: p.title ?? null,
+      band: p.band ?? null,
       pendingEmote: existing?.pendingEmote ?? null,
       beat: p.beat ?? null,
     });
@@ -712,10 +749,25 @@ export class TownConnection {
     }, ms);
   }
 
+  /** Takes the room's word for its land. Whether that puts the herzie
+   * somewhere else than its hello did: the room has it at the spawn, or at
+   * the edge of what it had before, and it has to say hello again. */
+  private misplacedBy(land: TownLand): boolean {
+    const { x, z } = this.greetedAt;
+    const said = nearestOnTownLand(this.land, x, z);
+    const known = nearestOnTownLand(land, x, z);
+    this.land = land;
+    return said.x !== known.x || said.z !== known.z;
+  }
+
+  /** The herzie as the room's told of it. Out on land the room doesn't have
+   * (a headland newer than the server), it's at the nearest spot it does
+   * have: anywhere past that it would refuse, and put the herzie back. */
   private currentState(): TownState {
     const s = this.opts.readState();
     return quantizeState({
       ...s,
+      ...nearestOnTownLand(this.land, s.x, s.z),
       flags: (s.flags & ~TOWN_FLAG_AFK) | (this.afk ? TOWN_FLAG_AFK : 0),
     });
   }

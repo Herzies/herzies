@@ -38,6 +38,7 @@ import {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
+import { BandView } from "./components/BandView";
 import { ChatPanel } from "./components/ChatPanel";
 import {
   ClassChoiceOverlay,
@@ -53,6 +54,7 @@ import {
   STAGE_FLOOR_INSET,
 } from "./components/HerzieWithSky";
 import { HomeView } from "./components/HomeView";
+import { IncomingBandInviteOverlay } from "./components/IncomingBandInviteOverlay";
 import { IncomingFriendOverlay } from "./components/IncomingFriendOverlay";
 import { IncomingTradeOverlay } from "./components/IncomingTradeOverlay";
 import { InventoryView } from "./components/InventoryView";
@@ -97,14 +99,15 @@ import {
   useWorldSettled,
 } from "./components/town/homeMode";
 import { setHotbarOwner } from "./components/town/hotbarSlots";
+import { savePlace, setPlaceOwner } from "./components/town/lastPlace";
 import { townHerzieChanged, townNet } from "./components/town/net/townNet";
-import { goToMap, townSave } from "./components/town/runtime";
 import { UpdateAvailableOverlay } from "./components/UpdateAvailableOverlay";
 import { WhatsNewOverlay } from "./components/WhatsNewOverlay";
 import { useOptimisticUnits } from "./hooks/useOptimisticUnits";
 import { useHomeStageOffset } from "./hooks/useStageAlignment";
 import { useTradeRequests } from "./hooks/useTradeRequests";
 import { onLogActivity } from "./lib/activity";
+import { answerBandInvite, useBandNotices } from "./lib/band";
 import {
   canResizeWindow,
   toggleBigWindow,
@@ -310,6 +313,8 @@ function App() {
   // or hidden at some point. See the hook for why the Rust-side fallback poll
   // stays.
   useTradeRequests(rawState.isOnline);
+  // What happens to the band on its own (lib/band.ts), said as it does.
+  useBandNotices(rawState.band);
   // Home is where the app opens (at the player's window size, see
   // lib/bigWindow); the Town is the other screen. Herzie, Social, Premium,
   // Settings and a trade open over either as a window.
@@ -543,11 +548,13 @@ function App() {
     combat.blow = a.blow;
     setArmed(hasInstrument(attackCls, mainHand), instrumentOf(attackCls));
   }, [attackCls, attackStage, mainHand]);
-  // A new class, level, instrument or title: the Town server judges casts
-  // from the ticket (a class's attack, the instrument it needs; the Tower's
-  // level gap) and shows the title worn from it, so it gets a fresh one.
-  // After a beat, so the server has the change saved.
-  const ticketKey = `${rawState.herzie?.class ?? ""}|${rawState.herzie?.level ?? 0}|${rawState.equipped.main_hand ?? ""}|${rawState.herzie?.title ?? ""}`;
+  // A new class, level, instrument, title or band: the Town server judges
+  // casts from the ticket (a class's attack, the instrument it needs; the
+  // Tower's level gap) and shows the title worn and the band's tag from
+  // it, so it gets a fresh one. After a beat, so the server has the change
+  // saved.
+  const ticketBand = rawState.band?.membership;
+  const ticketKey = `${rawState.herzie?.class ?? ""}|${rawState.herzie?.level ?? 0}|${rawState.equipped.main_hand ?? ""}|${rawState.herzie?.title ?? ""}|${ticketBand ? `${ticketBand.id}:${ticketBand.tag}:${ticketBand.founded}` : ""}`;
   const firstTicketKey = useRef(ticketKey);
   useEffect(() => {
     if (firstTicketKey.current === ticketKey) return;
@@ -631,6 +638,21 @@ function App() {
   const [friendOverlayBusy, setFriendOverlayBusy] = useState<
     "accept" | "decline" | null
   >(null);
+  /** Band invites whose prompt was closed without an answer: they wait in
+   * Social. For this session, as the friend prompt's. */
+  const [dismissedBandInvites, setDismissedBandInvites] = useState<
+    ReadonlySet<string>
+  >(new Set());
+  const [bandInviteBusy, setBandInviteBusy] = useState<
+    "join" | "decline" | null
+  >(null);
+  /** Why the server refused an answer, and to which invite. */
+  const [bandInviteRefused, setBandInviteRefused] = useState<{
+    id: string;
+    error: string;
+  } | null>(null);
+  /** In a band, or on a charter: the Band window is there to open. */
+  const hasBand = !!state.band?.membership;
   const [friendsTab, setFriendsTab] = useState<
     "friends" | "requests" | "add" | "trades"
   >("friends");
@@ -681,14 +703,15 @@ function App() {
   // Another herzie is the one being played: switched to (here, or on another
   // device, which a sync brings) or hatched beside the one before. The Town
   // still has the last one in it, on its ticket, and whatever's open is the
-  // last one's: out, and back in as this one, at Home with nothing over it.
+  // last one's: out, and back in as this one, where it was left, at Home
+  // with nothing over it.
   const herzieId = rawState.herzie?.id ?? null;
   const playedHerzie = useRef(herzieId);
   useEffect(() => {
     const before = playedHerzie.current;
     playedHerzie.current = herzieId;
     if (before === null || herzieId === null || before === herzieId) return;
-    if (townSave.map !== "home") goToMap("home");
+    setPlaceOwner(herzieId);
     townHerzieChanged();
     setBase("home");
     setOverlay(null);
@@ -779,8 +802,14 @@ function App() {
 
   useEffect(() => {
     // Merged rather than replaced: see stableMerge for why identity matters.
-    const applyState = (next: AppState) =>
+    const applyState = (next: AppState) => {
+      // The first herzie to come (the app's start, a login): put where it
+      // was left before there's a world to see it in. Another after it is
+      // the switch's (above), once it's the one drawn.
+      if (playedHerzie.current === null && next.herzie)
+        setPlaceOwner(next.herzie.id);
       setState((prev) => stableMerge(prev, next));
+    };
     herzies.getState().then((next) => {
       applyState(next);
       setHydrated(true);
@@ -983,6 +1012,8 @@ function App() {
       }
       const predownloaded =
         downloadedVersionRef.current === availableUpdate.version;
+      // The relaunch gives the page no goodbye to save it in.
+      savePlace();
       await installUpdate(
         availableUpdate,
         (e: UpdateInstallEvent) => {
@@ -1178,6 +1209,7 @@ function App() {
       k: "skills",
       t: "events",
       f: "friends",
+      g: "band",
       l: "leaderboard",
       u: "quests",
       p: "store",
@@ -1268,6 +1300,13 @@ function App() {
       if (v === "home" && homeBlocked) return;
       // Skills once there's a class.
       if (v === "skills" && !herzie.class) return;
+      // The Band window once there's a band; until then, where to get one.
+      if (v === "band" && !hasBand) {
+        notify("You're not in a band. Pepper at the Town Hall can help.", {
+          kind: "info",
+        });
+        return;
+      }
       switchView(v, true);
     };
 
@@ -1281,11 +1320,17 @@ function App() {
     requestOpenChat,
     chatReachable,
     homeBlocked,
+    hasBand,
     canToggleWindow,
     tutorialLocked,
     tutorialWorld,
     tutorialBag,
   ]);
+
+  // The band's gone (left, kicked, disbanded): so is its window.
+  useEffect(() => {
+    if (overlay === "band" && !hasBand) switchView("band", true);
+  }, [overlay, hasBand, switchView]);
 
   // The Profile window: show the cached profile at once, then the fresh one.
   const selfCode = herzie?.friendCode;
@@ -1490,6 +1535,34 @@ function App() {
     setIgnoredFriendRequestId(pendingFriend.requestId);
   };
 
+  // The newest band invite not yet answered or dismissed, once the friend
+  // prompt is out of the way: one prompt at a time.
+  const pendingBandInvite =
+    state.band?.invites.find((i) => !dismissedBandInvites.has(i.id)) ?? null;
+  const showBandInviteOverlay =
+    pendingBandInvite &&
+    !showIncomingFriendOverlay &&
+    !(overlay === "friends" && friendsTab === "requests");
+
+  const handleDismissBandInvite = () => {
+    if (!pendingBandInvite || bandInviteBusy) return;
+    setDismissedBandInvites((seen) => new Set(seen).add(pendingBandInvite.id));
+  };
+
+  const handleAnswerBandInvite = async (accept: boolean) => {
+    if (!pendingBandInvite || bandInviteBusy) return;
+    setBandInviteBusy(accept ? "join" : "decline");
+    setBandInviteRefused(null);
+    try {
+      // Joining is said by the answer itself (lib/band.ts); an answered
+      // invite leaves the state with the reply.
+      const error = await answerBandInvite(pendingBandInvite, accept);
+      if (error) setBandInviteRefused({ id: pendingBandInvite.id, error });
+    } finally {
+      setBandInviteBusy(null);
+    }
+  };
+
   // The chat docks under Home, and floats over the Town's world. Not in
   // the tutorial.
   const chatPanel =
@@ -1567,6 +1640,7 @@ function App() {
           )}
         >
           <EventsView
+            band={state.band}
             eventsTabVisible={base === "events"}
             homeShown={base === "home"}
             windowOpen={!!overlay}
@@ -1809,6 +1883,7 @@ function App() {
                 menuOpen={menuOpen}
                 setMenuOpen={setMenuOpen}
                 hasSkills={!!herzie.class}
+                hasBand={hasBand}
                 landing={menuLanding}
                 windowSize={
                   canToggleWindow
@@ -1898,6 +1973,7 @@ function App() {
                 title: herzie.title ?? null,
               }}
               isSelf
+              myBand={state.band?.membership}
               isFriend
               stageOverride={stageOverride}
               active={windowShown("profile")}
@@ -2028,6 +2104,7 @@ function App() {
             herzie={herzie}
             friends={state.friends}
             incomingRequests={state.incomingFriendRequests}
+            band={state.band}
             outgoingRequests={state.outgoingFriendRequests}
             onStartTrade={handleStartTrade}
             onResumeTrade={handleResumeTrade}
@@ -2049,6 +2126,33 @@ function App() {
 
       {herzie && (
         <OverlayWindow
+          key={`band:${herzie.id}`}
+          open={overlay === "band"}
+          onClosed={windowClosed("band")}
+          onClose={closeWindow}
+          title="Band"
+          narrow={bigWindow}
+          onHome={base === "home"}
+          inTown={townWorld}
+        >
+          <BandView
+            band={state.band}
+            myCode={herzie.friendCode}
+            active={windowShown("band")}
+            onOpenProfile={(code) => {
+              if (code === herzie.friendCode) {
+                switchView("profile");
+                return;
+              }
+              setChatProfileCode(code);
+              switchView("friends");
+            }}
+          />
+        </OverlayWindow>
+      )}
+
+      {herzie && (
+        <OverlayWindow
           key={`quests:${herzie.id}`}
           open={overlay === "quests"}
           onClosed={windowClosed("quests")}
@@ -2058,7 +2162,7 @@ function App() {
           onHome={base === "home"}
           inTown={townWorld}
         >
-          <QuestsView active={windowShown("quests")} />
+          <QuestsView active={windowShown("quests")} band={state.band} />
         </OverlayWindow>
       )}
 
@@ -2076,6 +2180,11 @@ function App() {
         >
           <LeaderboardView
             herzieName={herzie.name}
+            bandTag={
+              state.band?.membership?.founded
+                ? state.band.membership.tag
+                : undefined
+            }
             active={windowShown("leaderboard")}
           />
         </OverlayWindow>
@@ -2259,6 +2368,21 @@ function App() {
           onAccept={handleAcceptFriendRequest}
           onDecline={handleDeclineFriendRequest}
           onDismiss={handleDismissFriendRequest}
+        />
+      )}
+
+      {herzie && showBandInviteOverlay && pendingBandInvite && (
+        <IncomingBandInviteOverlay
+          invite={pendingBandInvite}
+          busy={bandInviteBusy}
+          error={
+            bandInviteRefused?.id === pendingBandInvite.id
+              ? bandInviteRefused.error
+              : null
+          }
+          onJoin={() => handleAnswerBandInvite(true)}
+          onDecline={() => handleAnswerBandInvite(false)}
+          onDismiss={handleDismissBandInvite}
         />
       )}
 

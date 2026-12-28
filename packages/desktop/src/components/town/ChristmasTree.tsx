@@ -344,18 +344,11 @@ const LANTERN_GLASS: Part = {
 };
 const TREE_BULBS = treeBulbs();
 
-/** Every Christmas tree on the map. `lights`: its fairy lights too (not on
- * an island seen across the sky). Shown only at Christmas: see Props. */
-export function ChristmasTrees({
-  map,
-  lights,
-}: {
-  map: TownMap;
-  lights: boolean;
-}) {
+/** Every Christmas tree on the map. Shown only at Christmas: see Props. */
+export function ChristmasTrees({ map }: { map: TownMap }) {
   const trees: Placed[] = useMemo(() => christmasTreesOf(map), [map]);
   const bulbs = useMemo(() => {
-    if (!lights || trees.length === 0) return null;
+    if (trees.length === 0) return null;
     return bulbGeometry(
       trees.flatMap((t) => {
         const cos = Math.cos(t.yaw);
@@ -368,7 +361,7 @@ export function ChristmasTrees({
         }));
       }),
     );
-  }, [trees, lights]);
+  }, [trees]);
   useLayoutEffect(() => () => bulbs?.dispose(), [bulbs]);
   if (trees.length === 0) return null;
   return (

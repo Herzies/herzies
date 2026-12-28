@@ -1,4 +1,4 @@
-import { mulberry32 } from "@herzies/shared";
+import { type Headland, headlandOut, mulberry32 } from "@herzies/shared";
 import { useFrame } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
@@ -127,10 +127,14 @@ export function islandGeometry(
   {
     top = true,
     segments = 28,
+    headlands,
   }: {
     /** Leave the flat top off (something else draws the ground). */
     top?: boolean;
     segments?: number;
+    /** Land past the round rim: the rock swells out under it, all the
+     * way down. */
+    headlands?: readonly Headland[];
   } = {},
 ): THREE.BufferGeometry {
   const rand = mulberry32(seed);
@@ -170,10 +174,11 @@ export function islandGeometry(
     const y = pos.getY(i);
     const z = pos.getZ(i);
     const below = -y / depth; // 0 at the top, 1 at the tip
+    const swell = 1 + headlandOut(headlands, x, z) / radius;
     if (j < RIM_TOP) {
-      const s = 1 + wob(Math.atan2(z, x), y) * (0.4 + below);
+      const s = swell * (1 + wob(Math.atan2(z, x), y) * (0.4 + below));
       pos.setXYZ(i, x * s, y * (1 + wob(Math.atan2(x, z), 0) * 0.3), z * s);
-    }
+    } else if (swell !== 1) pos.setXYZ(i, x * swell, y, z * swell);
     if (j > RIM_TOP) color.copy(GRASS);
     else if (j >= RIM_TOP - 1) color.copy(DIRT);
     else color.lerpColors(ROCK, DEEP_ROCK, Math.min(1, below * 1.4));
@@ -194,15 +199,23 @@ const islandMaterial = inSeason(
 
 /** Our island, the one the town stands on: just its rock — the map's
  * ground (see Ground) is its top. Finely segmented, so the rim meets the
- * ground's round edge. */
-export function HomeIsland({ radius }: { radius: number }) {
+ * ground's round edge: twice as finely round a headland, where the edge
+ * bends more sharply than a circle that size. */
+export function HomeIsland({
+  radius,
+  headlands,
+}: {
+  radius: number;
+  headlands?: readonly Headland[];
+}) {
   const geometry = useMemo(
     () =>
       islandGeometry(radius, radius * 0.75, 20261008, {
         top: false,
-        segments: 96,
+        segments: headlands?.length ? 192 : 96,
+        headlands,
       }),
-    [radius],
+    [radius, headlands],
   );
   useLayoutEffect(() => () => geometry.dispose(), [geometry]);
   return <mesh geometry={geometry} material={islandMaterial} />;

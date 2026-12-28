@@ -8,7 +8,6 @@ import {
   objectAt,
   petWalkable,
   type TownMap,
-  worldRadius,
 } from "../map";
 import { TOWN_MAPS_LOCAL } from "../maps";
 import { HUNT_CRYSTAL, huntCrystalsOf } from "./huntCrystalSpot";
@@ -21,7 +20,7 @@ const wilds = TOWN_MAPS_LOCAL.get("wilds") as TownMap;
  * walking up to it. */
 function openGround(map: TownMap, x: number, z: number, self = "."): string[] {
   const why: string[] = [];
-  const walk = petWalkable(map, worldRadius(map));
+  const walk = petWalkable(map);
   const [col, row] = cellAt(map, x, z);
   for (let dr = -1; dr <= 1; dr++)
     for (let dc = -1; dc <= 1; dc++) {

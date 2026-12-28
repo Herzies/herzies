@@ -26,11 +26,13 @@ import {
   Vector2,
   Vector3,
 } from "three";
+import { cn } from "../../lib/utils";
 import { GmMark } from "../GmMark";
 import { standY } from "./airship/boarding";
 import { onDeck } from "./airship/deck";
 import { ambient, seasonNow } from "./ambient";
 import { SEAT_Y } from "./Benches";
+import { bandTagClass, myTownBand, useMyTownBand } from "./band";
 import { BUBBLE_RANGE, type ChatBubble, type ChatBubbles } from "./chatBubbles";
 import { clothDetailAt } from "./clothDetail";
 import { bleedStacks } from "./combat/bleeds";
@@ -70,7 +72,7 @@ import {
 } from "./duel/store";
 import { footprints, printNow, Trail } from "./footprints";
 import { BUBBLE_Z, HeadBubble, useTagHeight } from "./HeadBubble";
-import { groundY, type TownMap, worldRadius } from "./map";
+import { groundY, type TownMap } from "./map";
 import { onIce, petFooting } from "./movement";
 import { NAME_SHADOW, nearestIds, REMOTE_LABEL, remoteLabel } from "./nameFade";
 import type { RemotePlayer, TownConnection } from "./net/TownConnection";
@@ -78,7 +80,14 @@ import { useTownNetVersion } from "./net/townNet";
 import { townSave, useTownRuntime } from "./runtime";
 import { sfxRimshotSlam, sfxSilencio } from "./sfx";
 import { titleName } from "./TitleLine";
-import { wildsBarOf, wildsDown, wildsFoe } from "./wilds/store";
+import {
+  wildsBarOf,
+  wildsDown,
+  wildsFoe,
+  wildsHelps,
+  wildsMate,
+  wildsOn,
+} from "./wilds/store";
 
 /** What every label reads: the herzie the pointer's on, and the nearest
  * few, who are named (REMOTE_LABEL.nearest). */
@@ -271,9 +280,7 @@ function RemoteHerzie({
     // (or out on it, frozen over, where its feet slip) — or, on a deck,
     // inside the rail.
     herzie.groundAt = (x, z) => groundY(map, x, z);
-    const footing = map.ship
-      ? null
-      : petFooting(map, worldRadius(map), () => seasonNow.look.ice);
+    const footing = map.ship ? null : petFooting(map, () => seasonNow.look.ice);
     herzie.walkable = footing?.walkable ?? onDeck;
     herzie.icy = footing?.icy ?? null;
   }, [herzie, map]);
@@ -321,6 +328,8 @@ function RemoteHerzie({
   }, [remote.id]);
   const tagAnchor = useRef<Group>(null);
   const afk = useRef(false);
+  /** Whether its name is shown as a band-mate's on the Wilds (green). */
+  const mate = useRef(false);
   const bubbleBox = useRef<HTMLDivElement>(null);
   const hpBox = useRef<HTMLDivElement>(null);
   const hpFill = useRef<HTMLDivElement>(null);
@@ -336,6 +345,8 @@ function RemoteHerzie({
   const [tagRef, tagHeight] = useTagHeight(labelBox);
   const labelScale = useRef(1);
   const titleLine = useRef<HTMLDivElement>(null);
+  const bandLine = useRef<HTMLDivElement>(null);
+  const myBand = useMyTownBand();
   const duelMark = useRef<HTMLSpanElement>(null);
   /** Standing in the dummies' list while you duel it (see below). */
   const target = useRef<DummyState | null>(null);
@@ -357,17 +368,19 @@ function RemoteHerzie({
     if (!s) return;
     herzie.root.visible = true;
     if (tag.current) setStyle(tag.current, "visibility", "visible");
+    if (bandLine.current) setStyle(bandLine.current, "visibility", "visible");
     // Sitting on a bench: on its seat, not the ground. On a gangplank: on
     // the plank.
     const seated = (s.flags & TOWN_FLAG_SITTING) !== 0;
     const ground = standY(map, s.x, s.z);
     herzie.root.position.set(s.x, ground + (seated ? SEAT_Y : 0), s.z);
-    // Your duel's opponent, or anyone you may fight in the Wilds: aimed at
-    // and struck like a dummy (the server judges it), while the fight's on.
+    // Your duel's opponent, or anyone you may fight in the Wilds (never a
+    // band-mate: your shots fly through those): aimed at and struck like
+    // a dummy (the server judges it), while the fight's on.
     const now = performance.now();
     const facing =
       (myOpponent() === remote.id && duelFighting(now)) ||
-      wildsFoe(remote.id, s, townSave, now);
+      wildsFoe(remote.id, remote.band, s, townSave, now);
     if (facing && !target.current) {
       const t = newTarget(`duel${remote.id}`, s.x, s.z, s.heading);
       t.herzie = remote.id;
@@ -596,11 +609,17 @@ function RemoteHerzie({
       // A Bard's lute only attacks in a duel.
       if (stance.healers.has(remote.id) && !duelOf(remote.id)) {
         // A Bard healing: a green bolt, to whoever it most likely aimed at
-        // (only its heading travels), homing on them.
+        // (only its heading travels), homing on them. On the Wilds that's
+        // one of its band-mates (you, perhaps), as the room has it.
+        const brawl = wildsOn();
         const allies: { id: number; x: number; z: number }[] = [];
-        for (const [id, at] of entityAt)
-          if (id !== remote.id && !entityDown(id))
-            allies.push({ id, x: at.x, z: at.z });
+        for (const [id, at] of entityAt) {
+          if (id === remote.id || entityDown(id)) continue;
+          const band =
+            id === net.you ? myTownBand() : net.remotes.get(id)?.band;
+          if (brawl && !wildsHelps(remote.band, s, id, band, at)) continue;
+          allies.push({ id, x: at.x, z: at.z });
+        }
         const to = healTarget(from, dir, allies, HEAL_LOCK_ANGLE * 2);
         waveField.cast(from, dir, {
           mine: false,
@@ -701,7 +720,16 @@ function RemoteHerzie({
         afk.current = away;
         tag.current.dataset.afk = away ? "1" : "";
       }
+      // On the Wilds a band-mate's name is green: you can't hurt each
+      // other there. Everywhere else names stay white.
+      const ally = wildsMate(remote.band);
+      if (ally !== mate.current) {
+        mate.current = ally;
+        tag.current.dataset.mate = ally ? "1" : "";
+      }
     }
+    // The band's tag goes with the name: as far, and as dim.
+    if (bandLine.current) setOpacity(bandLine.current, label.name * dim);
     if (titleLine.current) setOpacity(titleLine.current, label.title * dim);
     if (
       labelBox.current &&
@@ -744,12 +772,26 @@ function RemoteHerzie({
           </div>
         </Html>
         <Html zIndexRange={[19, 0]}>
-          {/* Stacked up from the anchor: the name, the title under it. */}
+          {/* Stacked up from the anchor: the band's tag over the name, the
+              title under it. */}
           <div className="flex -translate-x-1/2 -translate-y-full flex-col items-center">
             <div
               ref={tagRef}
               className="flex origin-bottom flex-col items-center"
             >
+              {remote.band ? (
+                <div
+                  ref={bandLine}
+                  className={cn(
+                    "pointer-events-none whitespace-nowrap",
+                    bandTagClass(remote.band.id === myBand?.id),
+                  )}
+                  // Hidden until the first state arrives, as the name is.
+                  style={{ textShadow: NAME_SHADOW, visibility: "hidden" }}
+                >
+                  {remote.band.tag}
+                </div>
+              ) : null}
               <button
                 type="button"
                 ref={tag}
@@ -760,7 +802,7 @@ function RemoteHerzie({
                 onPointerLeave={() => {
                   if (labels.hovered === remote.id) labels.hovered = null;
                 }}
-                className="cursor-pointer whitespace-nowrap border-0 bg-transparent p-0 text-[11px] font-medium leading-tight text-white hover:underline"
+                className="cursor-pointer whitespace-nowrap border-0 bg-transparent p-0 text-[11px] font-medium leading-tight text-white hover:underline data-[mate=1]:text-green"
                 // Hidden until the first state arrives, rather than at the origin.
                 style={{ textShadow: NAME_SHADOW, visibility: "hidden" }}
               >

@@ -1,10 +1,10 @@
 import { mulberry32 } from "@herzies/shared";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useCastsShadows } from "./castsShadows";
 
 // What the Town's instanced scenery is made of: a thing placed on the
-// ground, the parts it's drawn with, and one draw call per part.
+// ground, the parts it's drawn with, and a draw call or a few per part.
 
 export type Placed = {
   x: number;
@@ -53,17 +53,60 @@ export function painted(
 
 export const ONCE: Copy[] = [{ x: 0, z: 0, s: 1 }];
 
-/** One part (say, every tree's leaves) as one instanced draw call. */
-export function PartMesh({
-  part,
-  things,
-  cast,
-}: {
-  part: Part;
-  things: Placed[];
-  cast: boolean;
-}) {
-  const casts = useCastsShadows();
+/** How far across the ground is that things are drawn together over, at
+ * the least, and how many of those across there are, at the most... */
+const STRETCH = 28;
+const STRETCHES = 3;
+/** ...if they're this many triangles or more: any fewer are soon drawn. */
+const WORTH_SPLITTING = 5_000;
+
+/** The things drawn in one call: all of them, or, of what casts shadows and
+ * is a lot to draw, those near one another. A lamp's shadow is the scene
+ * drawn six ways from it, only as far as it shines: that's the trees by it,
+ * not every tree there is. */
+export function batchesOf(
+  part: Part,
+  things: Placed[],
+  casts: boolean,
+): Placed[][] {
+  const { index, attributes } = part.geometry;
+  const each =
+    ((index ?? attributes.position).count / 3) * (part.copies?.length ?? 1);
+  if (!casts || each * things.length < WORTH_SPLITTING) return [things];
+  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const { x, z } of things) {
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    z0 = Math.min(z0, z);
+    z1 = Math.max(z1, z);
+  }
+  const across = Math.max(x1 - x0, z1 - z0);
+  const n = Math.min(STRETCHES, Math.round(across / STRETCH));
+  if (n < 2) return [things];
+  const at = (v: number, from: number) =>
+    Math.min(n - 1, Math.floor(((v - from) / across) * n));
+  const out: Placed[][] = Array.from({ length: n * n }, () => []);
+  for (const t of things) out[at(t.x, x0) * n + at(t.z, z0)].push(t);
+  return out.filter((batch) => batch.length > 0);
+}
+
+type PartProps = { part: Part; things: Placed[]; cast: boolean };
+
+/** One part (say, every tree's leaves), instanced: one draw call, or a few
+ * (see batchesOf). */
+export function PartMesh({ part, things, cast }: PartProps) {
+  const casts = useCastsShadows() && cast;
+  const batches = useMemo(
+    () => batchesOf(part, things, casts),
+    [part, things, casts],
+  );
+  return batches.map((batch, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: batches of the same things
+    <Batch key={i} part={part} things={batch} cast={casts} />
+  ));
+}
+
+function Batch({ part, things, cast }: PartProps) {
   const ref = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
     const mesh = ref.current;
@@ -118,7 +161,7 @@ export function PartMesh({
       ref={ref}
       args={[part.geometry, part.material, count]}
       customDepthMaterial={part.shadow}
-      castShadow={cast && casts}
+      castShadow={cast}
       receiveShadow
     />
   );

@@ -20,6 +20,7 @@ import { Fragment, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { musicBeat } from "../../lib/musicBeat";
 import { getTutorial } from "../../lib/tutorial";
+import { cn } from "../../lib/utils";
 import { HERZIE_STAGE_HEIGHT, STAGE_FLOOR_INSET } from "../HerzieWithSky";
 import type { Look } from "../TownScene";
 import {
@@ -34,6 +35,7 @@ import { fleet } from "./airship/fleet";
 import { useShipFrame } from "./airship/frames";
 import { ambient, seasonNow } from "./ambient";
 import { SEAT_Y } from "./Benches";
+import { bandTagClass, useMyTownBand } from "./band";
 import type { ChatBubble } from "./chatBubbles";
 import { discField } from "./combat/discs";
 import { shoveFromBoss } from "./combat/fight";
@@ -170,7 +172,6 @@ export function Player({
   look,
   spawn,
   respawn = 0,
-  reach,
   bubble,
   guide,
   deck = null,
@@ -180,8 +181,6 @@ export function Player({
 }: {
   /** The island it walks on: its ground's ups and downs. */
   map: TownMap;
-  /** How far from the island's middle it can walk. */
-  reach: number;
   /** What the player just said in chat, over their head. */
   bubble?: ChatBubble;
   /** What the tutorial's guide is saying (lib/tutorial), over the spirit
@@ -321,9 +320,7 @@ export function Player({
     // (or out on it, frozen over, where its feet slip) — or, on a deck,
     // inside the rail.
     herzie.groundAt = (x, z) => groundY(map, x, z);
-    const footing = map.ship
-      ? null
-      : petFooting(map, reach, () => seasonNow.look.ice);
+    const footing = map.ship ? null : petFooting(map, () => seasonNow.look.ice);
     const walkable = footing?.walkable ?? onDeck;
     herzie.walkable = walkable;
     herzie.icy = footing?.icy ?? null;
@@ -369,7 +366,7 @@ export function Player({
       herzie.pathClear = null;
       if (rt.petClear === clear) rt.petClear = undefined;
     };
-  }, [herzie, map, reach, world, rapier, petRay, rt]);
+  }, [herzie, map, world, rapier, petRay, rt]);
   useEffect(() => {
     herzie.heading = townSave.heading;
     // Drawn at Home too, over the fading world (see HomeLayer).
@@ -452,7 +449,8 @@ export function Player({
       b.setNextKinematicTranslation({ x: to.x, y, z: to.z });
       townSave.x = to.x;
       townSave.z = to.z;
-      if (to.heading !== undefined) townSave.heading = m.heading = to.heading;
+      if (to.heading !== undefined)
+        townSave.heading = herzie.heading = m.heading = to.heading;
       rt.playerSpeed = townLive.speed = 0;
       return;
     }
@@ -589,7 +587,7 @@ export function Player({
     // On the island (and a moored ship's gangplank), or on deck.
     ({ x, z } =
       deck === null
-        ? keepOnIsland(map, reach, p.x, p.z, x, z, kept.current)
+        ? keepOnIsland(map, p.x, p.z, x, z, kept.current)
         : keepOnDeck(deck, p.x, p.z, x, z, kept.current));
     // The walk cycle follows the distance actually covered: pushing into a
     // tree stops the feet too.
@@ -810,6 +808,8 @@ export function Player({
   });
 
   const wornTitle = titleName(title);
+  // As the room has it, so it's what everyone else there reads.
+  const band = useMyTownBand();
   // Aiming, they'd sit right where you're looking: off till you're done.
   const aimed = useCombat();
   // At Home it's just you and your herzie: no name over it.
@@ -882,14 +882,23 @@ export function Player({
           </div>
         </Html>
       ) : null}
-      {/* Your own name and the title you wear under it, as everyone
-          else's reads (RemotePlayers) — always full: you're never far from
-          yourself, and gone while you aim and at Home. */}
+      {/* Your own name, your band's tag over it and the title you wear
+          under it, as everyone else's reads (RemotePlayers) — always full:
+          you're never far from yourself, and gone while you aim and at
+          Home. */}
       <Html position={[0, herzie.height + 0.3, 0]} zIndexRange={[19, 0]}>
         <div
           ref={tagRef}
           className="pointer-events-none flex -translate-x-1/2 -translate-y-full flex-col items-center"
         >
+          {band && name && labelled ? (
+            <div
+              className={cn("whitespace-nowrap", bandTagClass(true))}
+              style={{ textShadow: NAME_SHADOW }}
+            >
+              {band.tag}
+            </div>
+          ) : null}
           {name && labelled ? (
             <div
               className="whitespace-nowrap text-[11px] font-medium leading-tight text-white"

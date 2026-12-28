@@ -93,6 +93,18 @@ export function buntingOf(map: TownMap): BuntingLine[] {
   return out;
 }
 
+/** Tall enough to be in the rope's way, besides buildings: trees, statues,
+ * portals, arches, wells and parasols. */
+const TALL: Record<string, true> = {
+  T: true,
+  "@": true,
+  O: true,
+  [CHRISTMAS_TREE]: true,
+  a: true,
+  W: true,
+  u: true,
+};
+
 /** Nothing tall between two lamps: no building, no tree. Over water is
  * fine. */
 function clearBetween(
@@ -115,14 +127,7 @@ function clearBetween(
     seen.add(key);
     if (!onIsland(map, col, row)) return false;
     const o = objectAt(map, col, row);
-    if (
-      isBuildingChar(o) ||
-      o === "T" ||
-      o === "@" ||
-      o === "O" ||
-      o === CHRISTMAS_TREE
-    )
-      return false;
+    if (isBuildingChar(o) || TALL[o]) return false;
   }
   return true;
 }
@@ -268,14 +273,14 @@ export function buntingGeometry(lines: BuntingLine[]): {
 }
 
 /** Bunting along the island's lamp-lit streets; at Christmas, fairy
- * lights along the roofs instead. */
-export function Bunting({ map }: { map: TownMap }) {
-  const lines = useMemo(() => buntingOf(map), [map]);
+ * lights along the roofs instead. `far`: seen across the sky, where only the
+ * lights can be made out. */
+export function Bunting({ map, far }: { map: TownMap; far: boolean }) {
   const christmas = useChristmas();
-  const built = useMemo(
-    () => (lines.length > 0 ? buntingGeometry(lines) : null),
-    [lines],
-  );
+  const built = useMemo(() => {
+    const lines = far || christmas ? [] : buntingOf(map);
+    return lines.length > 0 ? buntingGeometry(lines) : null;
+  }, [map, far, christmas]);
   const bulbs = useMemo(() => {
     if (!christmas) return null;
     const all = roofLightsOf(map);
@@ -291,7 +296,7 @@ export function Bunting({ map }: { map: TownMap }) {
   useLayoutEffect(() => () => bulbs?.dispose(), [bulbs]);
   return (
     <>
-      {built && !christmas ? (
+      {built ? (
         <>
           <lineSegments
             geometry={built.rope}

@@ -3,14 +3,14 @@ import { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { merge, paint } from "../airship/AirshipModel";
 import { ambient, inSeason } from "../ambient";
+import { groundBlend } from "../groundBlend";
 import {
   cellAt,
   elevation,
-  groundBlend,
   groundHeight,
   groundY,
-  islandRadius,
   objectAt,
+  rimAt,
   type TownMap,
   terrainAt,
 } from "../map";
@@ -62,7 +62,7 @@ function surface(map: TownMap, x: number, z: number): number {
 /** Whether the line is drawn over this point: on the island, short of its
  * edge, and not over open water. */
 function over(map: TownMap, x: number, z: number): boolean {
-  if (Math.hypot(x, z) > islandRadius(map) - RIM_IN) return false;
+  if (Math.hypot(x, z) > rimAt(map, x, z) - RIM_IN) return false;
   const [col, row] = cellAt(map, x, z);
   return terrainAt(map, col, row) !== "~";
 }

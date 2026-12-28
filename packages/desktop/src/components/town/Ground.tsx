@@ -3,17 +3,17 @@ import * as THREE from "three";
 import { inSeason } from "./ambient";
 import { Bridges } from "./Bridges";
 import { moundAt, moundNear } from "./clubHill";
+import { COBBLES_GLSL } from "./cobbles";
+import { blendsFlat, groundBlend } from "./groundBlend";
 import {
-  blendsFlat,
   cellShade,
   elevation,
   gridKey,
   gridPoints,
-  groundBlend,
   groundHeight,
-  islandRadius,
   levelCell,
   onIsland,
+  ontoLand,
   TERRAIN,
   type TownMap,
 } from "./map";
@@ -24,19 +24,10 @@ const BED_COLOR = new THREE.Color("#1b2f45");
 const BANK_COLOR = new THREE.Color("#5a4030");
 const GRASS_COLOR = new THREE.Color(TERRAIN["."].color);
 const GRAVEL_COLOR = new THREE.Color(TERRAIN.g.color);
+const COBBLE_COLOR = new THREE.Color(TERRAIN.c.color);
 /** Quads a side for a cell where the ground changes, so banks slope and
  * borders blend smoothly. A cell that's the same all round stays one. */
 const SUB = 8;
-
-/** A cell corner, pulled in onto the island's edge if it's past it — so
- * the rim cells fill the island out to a round edge. */
-function corner(map: TownMap, x: number, z: number): [number, number] {
-  const r = Math.hypot(x, z);
-  const edge = islandRadius(map);
-  if (r <= edge) return [x, z];
-  const s = edge / r;
-  return [x * s, z * s];
-}
 
 const smooth = (a: number, b: number, v: number) => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
@@ -57,10 +48,11 @@ function shadeAt(map: TownMap, x: number, z: number): number {
   return top * (1 - fv) + bot * fv;
 }
 
-/** The ground at a point: its height, and its colour as grass and as
- * gravel (the shader picks between them, see groundMaterial) — where it's
- * wet, an earth bank sloping down to a dark bed. Returns how much of the
- * dry ground round it is gravel. */
+/** The ground at a point: its height, and its colour as grass, as gravel
+ * and as cobblestone (the shader picks between them, see groundMaterial)
+ * — where it's wet, an earth bank sloping down to a dark bed. Returns how
+ * much of the dry ground round it is gravel, how much cobblestone, and how
+ * the cobbles are turned (see groundBlend). */
 const under = new THREE.Color();
 function groundPoint(
   map: TownMap,
@@ -68,8 +60,9 @@ function groundPoint(
   z: number,
   asGrass: THREE.Color,
   asGravel: THREE.Color,
-): { y: number; gravel: number } {
-  const { grass, gravel, wet } = groundBlend(map, x, z);
+  asCobble: THREE.Color,
+): { y: number; gravel: number; cobble: number; turn: number } {
+  const { grass, gravel, cobble, wet, turn } = groundBlend(map, x, z);
   under.copy(BANK_COLOR).lerp(BED_COLOR, smooth(0.6, 0.9, wet));
   const k = smooth(0.3, 0.6, wet);
   // Damp ground darkens towards the waterline, so the bank reads wet.
@@ -77,30 +70,35 @@ function groundPoint(
     shadeAt(map, x, z) * 0.012 - 0.07 * smooth(0.0, 0.3, wet) * (1 - k);
   asGrass.copy(GRASS_COLOR).lerp(under, k).offsetHSL(0, 0, shade);
   asGravel.copy(GRAVEL_COLOR).lerp(under, k).offsetHSL(0, 0, shade);
-  const dry = grass + gravel;
+  asCobble.copy(COBBLE_COLOR).lerp(under, k).offsetHSL(0, 0, shade);
+  const dry = grass + gravel + cobble;
   return {
     y: elevation(map, x, z) + groundHeight(wet) + moundAt(map, x, z, wet),
     gravel: dry > 0 ? gravel / dry : 0,
+    cobble: dry > 0 ? cobble / dry : 0,
+    turn,
   };
 }
 
 /**
  * The island's top, from the map: one merged, flat-shaded mesh coloured
- * by what's painted — grass and gravel at ground level, water sunk into a
- * bed with sloping banks. Cells where the ground changes are split `sub`
- * quads a side, so their edges come out round instead of in steps (1: no
- * cell split, for an island seen from far off). Built a cell a piece (see
- * mapGeometry's Build).
+ * by what's painted — grass, gravel and cobblestone at ground level, water
+ * sunk into a bed with sloping banks. Cells where the ground changes are
+ * split `sub` quads a side, so their edges come out round instead of in
+ * steps (1: no cell split, for an island seen from far off). Built a cell
+ * a piece (see mapGeometry's Build).
  */
 function* groundBuild(map: TownMap, sub: number): Build {
   const HALF = map.size / 2;
   const pos: number[] = [];
   const col: number[] = [];
   const gravelCol: number[] = [];
-  const gravel: number[] = [];
+  const cobbleCol: number[] = [];
+  const paved: number[] = [];
   const index: number[] = [];
   const a = new THREE.Color();
   const b = new THREE.Color();
+  const c = new THREE.Color();
   // A point is shared by up to six triangles: worked out the first time,
   // only named after (the mesh is indexed; its faces stay flat all the
   // same, each shaded by its own slope: see groundMaterial).
@@ -110,13 +108,16 @@ function* groundBuild(map: TownMap, sub: number): Build {
     const k = key(vx, vz);
     let at = made[k];
     if (at < 0) {
-      at = made[k] = gravel.length;
-      const [x, z] = corner(map, vx, vz);
-      const p = groundPoint(map, x, z, a, b);
+      at = made[k] = pos.length / 3;
+      // A corner past the island's edge is pulled in onto it, so the rim
+      // cells fill the island out to a round edge (and a headland's).
+      const [x, z] = ontoLand(map, vx, vz);
+      const p = groundPoint(map, x, z, a, b, c);
       pos.push(x, p.y, z);
       col.push(a.r, a.g, a.b);
       gravelCol.push(b.r, b.g, b.b);
-      gravel.push(p.gravel);
+      cobbleCol.push(c.r, c.g, c.b);
+      paved.push(p.gravel, p.cobble, p.turn);
     }
     index.push(at);
   };
@@ -210,7 +211,8 @@ function* groundBuild(map: TownMap, sub: number): Build {
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute("gravelColor", new THREE.Float32BufferAttribute(gravelCol, 3));
-  g.setAttribute("gravel", new THREE.Float32BufferAttribute(gravel, 1));
+  g.setAttribute("cobbleColor", new THREE.Float32BufferAttribute(cobbleCol, 3));
+  g.setAttribute("paved", new THREE.Float32BufferAttribute(paved, 3));
   yield;
   g.setAttribute(
     "normal",
@@ -258,8 +260,10 @@ function pointNormals(pos: number[], index: number[]): Float32Array {
   return normals;
 }
 
-/** Grass or gravel, decided per pixel where the blend crosses half: a
- * crisp border that still curves round corners, rather than a fade. */
+/** Grass, gravel or cobblestone, decided per pixel by which is most of
+ * the dry ground there: a crisp border that still curves round corners,
+ * rather than a fade. The cobbles are laid across the ground as their
+ * paving's turned (`paved.z`, a yaw: the rows of its stones run with it). */
 const groundMaterial = new THREE.MeshLambertMaterial({
   vertexColors: true,
   // Each face lit by its own slope, though it shares its points with the
@@ -273,28 +277,45 @@ groundMaterial.onBeforeCompile = (shader) => {
       "#include <common>",
       /* glsl */ `#include <common>
 attribute vec3 gravelColor;
-attribute float gravel;
+attribute vec3 cobbleColor;
+attribute vec3 paved;
 varying vec3 vGravelColor;
-varying float vGravel;`,
+varying vec3 vCobbleColor;
+varying vec2 vPaved;
+varying vec2 vGroundAt;`,
     )
     .replace(
       "#include <begin_vertex>",
       /* glsl */ `#include <begin_vertex>
 vGravelColor = gravelColor;
-vGravel = gravel;`,
+vCobbleColor = cobbleColor;
+vPaved = paved.xy;
+vGroundAt = vec2(
+  position.x * cos( paved.z ) - position.z * sin( paved.z ),
+  position.x * sin( paved.z ) + position.z * cos( paved.z )
+);`,
     );
   shader.fragmentShader = shader.fragmentShader
     .replace(
       "#include <common>",
       /* glsl */ `#include <common>
 varying vec3 vGravelColor;
-varying float vGravel;`,
+varying vec3 vCobbleColor;
+varying vec2 vPaved;
+varying vec2 vGroundAt;
+${COBBLES_GLSL}`,
     )
     .replace(
       "#include <color_fragment>",
       /* glsl */ `#include <color_fragment>
-float aa = fwidth( vGravel ) * 0.5;
-diffuseColor.rgb = mix( diffuseColor.rgb, vGravelColor, smoothstep( 0.5 - aa, 0.5 + aa, vGravel ) );`,
+float grass = 1.0 - vPaved.x - vPaved.y;
+// How far each is ahead of the other two.
+float gravel = vPaved.x - max( grass, vPaved.y );
+float cobble = vPaved.y - max( grass, vPaved.x );
+float aa = fwidth( gravel ) * 0.5 + 1e-5;
+diffuseColor.rgb = mix( diffuseColor.rgb, vGravelColor, smoothstep( -aa, aa, gravel ) );
+aa = fwidth( cobble ) * 0.5 + 1e-5;
+diffuseColor.rgb = mix( diffuseColor.rgb, cobbled( vCobbleColor, vGroundAt ), smoothstep( -aa, aa, cobble ) );`,
     );
 };
 groundMaterial.customProgramCacheKey = () => "town-ground";

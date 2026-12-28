@@ -1,6 +1,6 @@
-import { noLamps } from "@herzies/shared/gl";
 import * as THREE from "three";
 import { dayOfYear, type SeasonLook, seasonLook } from "./Seasons";
+import { townLamps } from "./townLamps";
 
 /**
  * What the world's moving parts share, as shader uniforms: the time, where
@@ -25,10 +25,9 @@ export const ambient = {
   /** The player's chest, in view space (camera at the origin): what the
    * camera looks at, for see-through occluders (set by CameraRig). */
   uPlayerView: { value: new THREE.Vector3(0, 0, -12) },
-  /** The lamp posts and lit windows near enough to light herzies, and
-   * their colour (see NightLights). */
-  uLamps: { value: noLamps() },
-  uLampColor: { value: new THREE.Color("#ffc47a") },
+  /** The lamp posts and lit windows, which light herzies too (see
+   * NightLights). */
+  lamps: townLamps.uniforms,
   /** The time of year (see Seasons.ts, set by DayLight): the greens'
    * tints, how far the oaks have turned and dropped their leaves, the
    * blossom, and the snow lying on what faces up. */

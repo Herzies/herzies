@@ -15,7 +15,7 @@ import { useEffect, useRef } from "react";
 import { useHerzieStage } from "../lib/overlayStage";
 
 /**
- * The Lil Prince, on the plaza: who a herzie goes to for its class. He
+ * The Lil Prince, by his house: who a herzie goes to for its class. He
  * sends away one too small for it, offers the choice to one that's ready,
  * and after that just talks about the class it took.
  */

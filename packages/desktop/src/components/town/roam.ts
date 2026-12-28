@@ -8,6 +8,7 @@
 
 import { WALK_SPEED } from "@herzies/shared/gl";
 import {
+  besideBigThing,
   cellAt,
   groundY,
   inland,
@@ -190,6 +191,7 @@ const BODY = 0.45;
 /** Somewhere a roamer can stand: dry, open, on the island, and flat (no
  * stepping off a ledge). */
 export function standable(map: TownMap, x: number, z: number): boolean {
+  if (besideBigThing(map, x, z, BODY)) return false;
   const y = groundY(map, x, z);
   for (const [dx, dz] of [
     [0, 0],

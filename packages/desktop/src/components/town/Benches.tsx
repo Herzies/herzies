@@ -9,6 +9,7 @@ import {
   EIGHTH,
   facingAt,
   groundY,
+  isPaved,
   objectAt,
   type TownMap,
   terrainAt,
@@ -67,7 +68,7 @@ export function benchFacing(map: TownMap, col: number, row: number): number {
       const c = col + dc;
       const r = row + dr;
       if (c < 0 || r < 0 || c >= map.size || r >= map.size) continue;
-      if (terrainAt(map, c, r) !== "g") continue;
+      if (!isPaved(terrainAt(map, c, r))) continue;
       const d = Math.hypot(dc, dr);
       if (d > 0 && d < best) {
         best = d;

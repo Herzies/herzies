@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { PrimitiveShading } from "../creature-renderer.js";
+import { LAMP_FIELD_GLSL, LAMP_REACH, type LampField } from "./lampField.js";
 
 /** Where a herzie's light comes from and what colour it is: uniforms shared
  * by reference, so a host (the Town's day cycle) moves them for every herzie
@@ -9,23 +10,10 @@ export type HerzieLighting = {
   uSun: THREE.IUniform<THREE.Vector3>;
   /** Tint over the bands' own colours (white: as painted). */
   uLight: THREE.IUniform<THREE.Color>;
-  /** Little lights nearby (a lamp post, a lit window), each a world
-   * position and its strength (0: off); up to MAX_LAMPS. */
-  uLamps?: THREE.IUniform<THREE.Vector4[]>;
-  /** Their colour. */
-  uLampColor?: THREE.IUniform<THREE.Color>;
+  /** The little lights where it stands (lamp posts, lit windows). None by
+   * default. */
+  lamps?: LampField["uniforms"];
 };
-
-/** The most little lights a herzie is lit by. */
-export const MAX_LAMPS = 24;
-/** How far a little light reaches. */
-export const LAMP_REACH = 7;
-
-/** A set of little lights, all off: strength (w) 0. A bare Vector4 is
- * (0, 0, 0, 1): a lamp at full strength in the middle of the world. */
-export function noLamps(): THREE.Vector4[] {
-  return Array.from({ length: MAX_LAMPS }, () => new THREE.Vector4(0, 0, 0, 0));
-}
 
 /** A herzie on its own (Home, a profile): lit like the ray caster lit it,
  * from up, to the right and in front of the viewer (its LIGHT, turned out
@@ -225,8 +213,9 @@ uniform float uSpan;
 uniform float uGrey;
 uniform float uOpacity;
 uniform vec4 uFlash;
-uniform vec4 uLamps[${MAX_LAMPS}];
-uniform vec3 uLampColor;
+#ifdef LAMPS
+${LAMP_FIELD_GLSL}
+#endif
 #ifdef PATCH
 // A second coat (the cat's orange), where the geometry's patch says.
 uniform vec3 uPatch[3];
@@ -391,22 +380,26 @@ float sunShadow() {
   return shadow;
 }
 
-// How much the little lights nearby light this point: each by how close,
-// and how squarely it faces it. \`facing\` is the same without the wrap
+// The light the little lights shed on this point: each by how close, and
+// how squarely it faces it. \`facing\` is how strong it is without the wrap
 // round the sides: how lit it is for its bands.
-float lampLight(vec3 n, out float facing) {
-  float sum = 0.0;
+vec3 lampLight(vec3 n, out float facing) {
+  vec3 sum = vec3(0.0);
   facing = 0.0;
-  for (int i = 0; i < ${MAX_LAMPS}; i++) {
-    vec4 lamp = uLamps[i];
-    if (lamp.w <= 0.0) continue;
-    vec3 to = lamp.xyz - vWorldPos;
+  #ifdef LAMPS
+  ivec2 lamps = lampsBy(vWorldPos);
+  for (int i = lamps.x; i < lamps.x + lamps.y; i++) {
+    int lamp = lampListed(i);
+    vec3 to = lampNumbered(lamp, LAMP_HERZIES_FROM).xyz - vWorldPos;
     float dist = length(to);
-    float fall = clamp(1.0 - dist / ${LAMP_REACH.toFixed(1)}, 0.0, 1.0);
+    float fall = 1.0 - dist / ${LAMP_REACH.toFixed(1)};
+    if (fall <= 0.0) continue;
+    vec4 light = lampSpan.w * lampNumbered(lamp, LAMP_HERZIES);
     float squarely = max(0.0, dot(n, to / max(dist, 0.001)));
-    sum += lamp.w * fall * fall * (0.35 + 0.65 * squarely);
-    facing += lamp.w * fall * fall * squarely;
+    sum += light.rgb * fall * fall * (0.35 + 0.65 * squarely);
+    facing += light.w * fall * fall * squarely;
   }
+  #endif
   return sum;
 }
 
@@ -889,7 +882,7 @@ void main() {
   bool trim = vUv.y > 1.0 - uHemTrim || vUv.y < uCollarTrim;
   #endif
   float lampFacing;
-  float lamps = lampLight(n, lampFacing);
+  vec3 lamps = lampLight(n, lampFacing);
   // In the shade of something, a part drops to its darker bands — unless
   // a lamp nearby lights it.
   float shadow = sunShadow();
@@ -948,7 +941,7 @@ void main() {
     * (0.4 + 0.75 * sqrt(dot(color, vec3(0.2126, 0.7152, 0.0722))));
   #endif
   #if !defined(LED) || defined(STONE)
-  color *= uLight + uLampColor * lamps;
+  color *= uLight + lamps;
   #endif
   color = mix(color, vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), uGrey);
   color = mix(color, uFlash.rgb, uFlash.w);
@@ -1024,6 +1017,7 @@ export function herzieMaterial(
     });
   }
   const defines: Record<string, string> = {};
+  if (lighting.lamps) defines.LAMPS = "";
   if (shading.metal) defines.METAL = "";
   if (shading.pearl) defines.PEARL = "";
   if (shading.marble) defines.MARBLE = "";
@@ -1059,8 +1053,7 @@ export function herzieMaterial(
       // Shared: the day cycle dims every herzie at once.
       uLight: lighting.uLight,
       // Shared too: the Town lights its lamps for every herzie at once.
-      uLamps: lighting.uLamps ?? { value: noLamps() },
-      uLampColor: lighting.uLampColor ?? { value: new THREE.Color(0, 0, 0) },
+      ...lighting.lamps,
       uGain: { value: shading.gain },
       uFloor: { value: shading.floor },
       uLo: { value: shading.lo },

@@ -12,7 +12,7 @@ import { duel, localOf, myDuel } from "./duel/store";
 import { behindToward, SWING_MS, swingAzimuth } from "./duel/swing";
 import { hatchRift } from "./hatch";
 import {
-  azimuthWithOnLeft,
+  azimuthToCrystal,
   blendPose,
   type FramedMiddle,
   frameMiddle,
@@ -21,6 +21,7 @@ import {
   homePose,
 } from "./homeCamera";
 import { type HomeFrame, homeMode } from "./homeMode";
+import { putBack } from "./lastPlace";
 import { groundY, type TownMap } from "./map";
 import { townSave, useTownRuntime } from "./runtime";
 import { riftEndsAt } from "./vfx/Rifts";
@@ -107,10 +108,10 @@ const FALLBACK_FRAME = (height: number): HomeFrame => ({
  * picture breathes instead of freezing: this far (radians) either way, over
  * this long (seconds). */
 const HOME_DRIFT = { angle: 0.02, period: 14 } as const;
-/** Leaving Home with the Crystal this close: the view turns to have it in
- * the picture, this far from the middle toward the left edge, rather than
- * straight behind the herzie. It's what Home's resonance is taken to. */
-const CRYSTAL_IN_VIEW = { reach: 14, side: 0.55 } as const;
+/** Leaving Home with the Crystal this close (the square, and the spawn just
+ * off it), the view turns to it (see azimuthToCrystal) rather than the way
+ * the herzie faces. It's what Home's resonance is taken to. */
+const CRYSTAL_IN_VIEW = 22;
 
 export function CameraRig({ map }: { map?: TownMap }) {
   const rt = useTownRuntime();
@@ -161,7 +162,7 @@ export function CameraRig({ map }: { map?: TownMap }) {
   const swing = useRef({ duel: -1, on: false, from: 0, to: 0, at: 0 });
   const crystals = useMemo(() => (map ? crystalsOf(map) : []), [map]);
 
-  // Restore where the camera was, and save it again on the way out.
+  // Restore where the camera was (it's kept there as it goes, below).
   useEffect(() => {
     const c = controls.current;
     if (!c) return;
@@ -172,10 +173,6 @@ export function CameraRig({ map }: { map?: TownMap }) {
     // player.
     // (camera-controls' offset is in screen space, y down.)
     c.setFocalOffset(0, -FRAMING_LIFT, 0, false);
-    return () => {
-      townSave.azimuth = c.azimuthAngle;
-      townSave.polar = c.polarAngle;
-    };
   }, []);
 
   useFrame((_, delta) => {
@@ -186,51 +183,45 @@ export function CameraRig({ map }: { map?: TownMap }) {
     homeMode.step(delta);
     // Leaving Home: the camera it swings back to is behind the herzie,
     // looking the way it faces (it'll walk off that way) — aboard, its
-    // heading is the deck's, turned by the ship's.
+    // heading is the deck's, turned by the ship's. Just put back where it
+    // was left (lastPlace), the camera's where that was seen from already.
     const h = home.current;
-    if (h.on && !homeMode.on && rt.playerHerzie) {
+    const left = h.on && !homeMode.on;
+    const asItWas = left && putBack.view;
+    if (left) putBack.view = false;
+    if (left && !asItWas && rt.playerHerzie) {
       const yaw =
         townSave.map === "airship" ? fleet.poses[townSave.ship].yaw : 0;
-      // ...unless the Crystal's close by (as it is where Home stands): then
-      // turned to have it in the left of the picture.
-      let crystal: { bearing: number; distance: number } | null = null;
+      let azimuth = rt.playerHerzie.heading + yaw - Math.PI;
+      // ...unless the Crystal's close by (as it is where Home stands).
       if (getCrystal()?.enabled) {
-        let nearest: number = CRYSTAL_IN_VIEW.reach;
+        let nearest = CRYSTAL_IN_VIEW;
         for (const spot of crystals) {
           const dx = spot.x - townSave.x;
           const dz = spot.z - townSave.z;
           const distance = Math.hypot(dx, dz);
           if (distance >= nearest) continue;
           nearest = distance;
-          crystal = { bearing: Math.atan2(dx, dz), distance };
+          azimuth = azimuthToCrystal(dx, dz);
         }
       }
-      c.rotateTo(
-        crystal
-          ? azimuthWithOnLeft(
-              crystal.bearing,
-              crystal.distance,
-              CRYSTAL_IN_VIEW.side,
-              DISTANCE,
-              c.polarAngle,
-              Math.tan(THREE.MathUtils.degToRad(h.fov) / 2) *
-                (size.width / Math.max(1, size.height)),
-            )
-          : rt.playerHerzie.heading + yaw - Math.PI,
-        c.polarAngle,
-        false,
-      );
+      c.rotateTo(azimuth, c.polarAngle, false);
     }
     h.on = homeMode.on;
     // At Home a drag spins the herzie (see HomeSpin), not the view.
     c.enabled = !combat.on && !homeMode.on;
 
     // Just arrived (through a portal, into the cave, respawned): behind the
-    // herzie, looking the way it faces — not wherever the view last was.
+    // herzie, looking the way it faces — not wherever the view last was. At
+    // Home, seen from in front of it again.
     if (arrived.current !== townSave.arrival) {
       arrived.current = townSave.arrival;
       c.moveTo(townSave.x, LOOK_HEIGHT, townSave.z, false);
-      c.rotateTo(townSave.azimuth, c.polarAngle, false);
+      c.rotateTo(townSave.azimuth, townSave.polar, false);
+      if (homeMode.on) {
+        h.azimuth = homeAzimuth(townSave.heading);
+        homeMode.setAzimuth(h.azimuth);
+      }
     }
 
     // A duel's countdown: swung round behind your herzie, your opponent
@@ -384,6 +375,8 @@ export function CameraRig({ map }: { map?: TownMap }) {
       .setY(at.current.y + LOOK_HEIGHT)
       .applyMatrix4(camera.matrixWorldInverse);
     rt.cameraAzimuth = c.azimuthAngle;
+    townSave.azimuth = c.azimuthAngle;
+    townSave.polar = c.polarAngle;
   }, -2);
 
   // Home: once the controls have placed the camera behind the herzie (at

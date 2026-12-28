@@ -3,12 +3,11 @@ import { useFrame } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { ambient } from "./ambient";
+import { BLEND_RADIUS, groundBlend } from "./groundBlend";
 import {
-  BLEND_RADIUS,
   cellCenter,
   elevation,
   gridKey,
-  groundBlend,
   inland,
   isOpenWater,
   isSunk,

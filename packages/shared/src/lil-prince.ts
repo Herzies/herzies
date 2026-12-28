@@ -1,6 +1,7 @@
-// The Lil Prince: a small traveller on the Town's plaza who has been
-// round the universe and heard most of what's played in it. He carries a
-// lute, a stick and a cymbal, and he's who a herzie goes to for its class.
+// The Lil Prince: a small traveller who has been round the universe and
+// heard most of what's played in it, and lives at the back of Town now, in
+// the rocket he crashed there. He carries a lute, a stick and a cymbal, and
+// he's who a herzie goes to for its class.
 
 import {
   CLASS_DEFS,
@@ -75,7 +76,7 @@ export function lilPrinceLines(herzie: {
     `Come back when you're level ${classLevel}, ${name}.`,
     `You're still small, ${name}. So am I, mostly. It's no bad thing.`,
     `Level ${herzie.level}? Grown-ups would ask that first. I only wanted your name.`,
-    "My whole planet would fit on this plaza, and it took me years to hear it all.",
+    "My planet was no bigger than this rocket, and it took me years to hear it all.",
     `Listen a while longer. At level ${classLevel} your ears will know what they want.`,
     "I left a rose at home. She'd say you aren't ready, but she says that to everyone.",
     "No hurry. I once moved my chair all day to keep hold of one sunset.",

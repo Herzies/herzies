@@ -100,6 +100,7 @@ export function CrystalView({
 
     const uniforms = {
       uTime: { value: 0 },
+      uPulse: { value: 0 },
       uCharge: { value: live.current.charge },
       uBurst: { value: 0 },
     };
@@ -107,8 +108,8 @@ export function CrystalView({
     const materials = {
       crystal: crystalMaterial(uniforms, face),
       shard: crystalMaterial(uniforms),
-      halo: haloMaterial(uniforms, true),
-      motes: motesMaterial(uniforms, true),
+      halo: haloMaterial(uniforms),
+      motes: motesMaterial(uniforms),
       plinth: new THREE.MeshLambertMaterial({
         vertexColors: true,
         flatShading: true,
@@ -213,6 +214,8 @@ export function CrystalView({
           (l.charge - uniforms.uCharge.value) * (1 - 0.92 ** (dt * 60));
         const fill = Math.min(1, uniforms.uCharge.value);
         const asleep = l.charge < SLEEPY;
+        // A faster pulse the fuller it is.
+        if (!l.paused) uniforms.uPulse.value += dt * (1.2 + 2.4 * fill);
 
         // Grown: a squash down, then it springs up past its new size and
         // settles, flashing white.

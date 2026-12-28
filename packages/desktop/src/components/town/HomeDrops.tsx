@@ -26,13 +26,14 @@ import {
 import { homeMode } from "./homeMode";
 import {
   cellAt,
+  EDGE_MARGIN,
   groundY,
+  inFromRim,
   inland,
   isSunk,
   objectAt,
   type TownMap,
   terrainAt,
-  worldRadius,
 } from "./map";
 import { townSave, useTownRuntime } from "./runtime";
 import { sfxRiftClose, sfxRiftEject, sfxRiftOpen, sfxRiftWork } from "./sfx";
@@ -181,7 +182,7 @@ export function HomeDrops({ map }: { map: TownMap }) {
    * with nothing standing there. */
   const groundOk = useCallback(
     (x: number, z: number): boolean => {
-      if (Math.hypot(x, z) > worldRadius(map) - 1.5) return false;
+      if (inFromRim(map, x, z) < EDGE_MARGIN + 1.5) return false;
       const [col, row] = cellAt(map, x, z);
       if (!inland(map, col, row)) return false;
       if (isSunk(terrainAt(map, col, row))) return false;

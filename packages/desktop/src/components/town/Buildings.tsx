@@ -1,4 +1,4 @@
-import { mulberry32 } from "@herzies/shared";
+import { BOBOKU_KEY, mulberry32 } from "@herzies/shared";
 import { CuboidCollider, CylinderCollider } from "@react-three/rapier";
 import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
@@ -11,12 +11,13 @@ import {
   CLUB_SKIRT,
   clubHillHeight,
 } from "./clubHill";
+import { COBBLES_GLSL } from "./cobbles";
 import type { Bulb } from "./fairyLights";
+import { groundBlend } from "./groundBlend";
 import {
   type Building,
   type BuildingRect,
   buildingsOf,
-  groundBlend,
   groundY,
   objectAt,
   objectJitter,
@@ -25,6 +26,34 @@ import {
   turned,
 } from "./map";
 import { TOWER_PLINTH, towerPlace, towerWindowLights } from "./towerPlan";
+import {
+  behindWarehouse,
+  HALL_ARCH_CROWN,
+  HALL_BELFRY_FOOT,
+  HALL_BELFRY_TOP,
+  HALL_CLOCK_Y,
+  HALL_EAVE,
+  HALL_FLAG_TOP,
+  HALL_LANTERN_Y,
+  HALL_PIER,
+  HALL_PODIUM,
+  HALL_PODIUM_OUT,
+  HALL_PORCH_DEPTH,
+  HALL_SPIRE_FOOT,
+  HALL_SPIRE_TOP,
+  HALL_STEPS,
+  HALL_STOREY,
+  HALL_TOWER_SHAFT,
+  HALL_TREAD,
+  HALL_WALL,
+  type HallPlan,
+  type HallRect,
+  type HallRoof,
+  hallLanternSpots,
+  hallPlan,
+  hallPorch,
+  hallRoofs,
+} from "./townHallPlan";
 
 // Houses after the early Pokémon towns: short plank walls on a dark
 // footing, a big striped roof in a bold colour that does most of the
@@ -58,7 +87,7 @@ const ROOFS: [string, string][] = [
   ["#e08a3a", "#b86a28"],
   ["#8f5cc2", "#6f449c"],
 ];
-const FOOTING_COLOR = "#7c7268";
+export const FOOTING_COLOR = "#7c7268";
 const TRIM = "#fbf8f0";
 /** Hobbit-door colours: green, brown, red, blue. */
 const DOORS = ["#3f7a3a", "#5a3a24", "#9a3a2c", "#3a5a8a"];
@@ -75,12 +104,17 @@ function bounds(r: BuildingRect) {
 }
 type Bounds = ReturnType<typeof bounds>;
 
-/** What a wall is made of, drawn on by the building shader (see
- * `patterned`): plain paint, wooden planks, or brick. */
+/** What a face is made of, drawn on by the building shader (see
+ * `patterned`): plain paint, wooden planks, brick, or (underfoot) cobbles. */
 const PLAIN = 0;
-const PLANKS = 1;
-const BRICK = 2;
-type Surface = typeof PLAIN | typeof PLANKS | typeof BRICK;
+export const PLANKS = 1;
+export const BRICK = 2;
+export const COBBLES = 3;
+export type Surface =
+  | typeof PLAIN
+  | typeof PLANKS
+  | typeof BRICK
+  | typeof COBBLES;
 
 /** Mark what a geometry is made of (every part gets a mark, as
  * mergeGeometries wants the same attributes on all of them). */
@@ -97,7 +131,7 @@ function madeOf(g: THREE.BufferGeometry, surface: Surface) {
 
 /** Paint a geometry one colour, in the shape mergeGeometries wants: no
  * index, no uvs, normals, colours and what it's made of. */
-function painted(
+export function painted(
   g: THREE.BufferGeometry,
   color: string,
   surface: Surface = PLAIN,
@@ -117,7 +151,7 @@ function painted(
   return madeOf(out, surface);
 }
 
-function box(
+export function box(
   w: number,
   h: number,
   d: number,
@@ -129,14 +163,14 @@ function box(
 }
 
 /** A round, flat thing facing out of a wall (+z): a door, a porthole. */
-function disc(radius: number, depth: number): THREE.BufferGeometry {
+export function disc(radius: number, depth: number): THREE.BufferGeometry {
   return new THREE.CylinderGeometry(radius, radius, depth, 18).rotateX(
     Math.PI / 2,
   );
 }
 
 /** Triangles from points, as one geometry. */
-function tris(...pts: number[][]): THREE.BufferGeometry {
+export function tris(...pts: number[][]): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pts.flat(), 3));
   g.computeVertexNormals();
@@ -380,6 +414,26 @@ function doorAt(b: Building): Door | null {
   return { x, z, yaw };
 }
 
+/** A visitor standing this near a building's door, or nearer, keeps it. */
+const KEEPER_NEAR = 5;
+
+/** Who keeps a building: the visitor whose spot on the map is nearest its
+ * door, if that's by it. Null: nobody does, or it has no door. */
+export function keeperOf(map: TownMap, b: Building): string | null {
+  const door = doorAt(b);
+  if (!door) return null;
+  const [dx, dz] = turned(b, door.x, door.z);
+  let keeper: string | null = null;
+  let nearest = KEEPER_NEAR;
+  for (const [who, [x, z]] of Object.entries(map.spots)) {
+    const away = Math.hypot(x - dx, z - dz);
+    if (away > nearest) continue;
+    nearest = away;
+    keeper = who;
+  }
+  return keeper;
+}
+
 /** Steady per building, but neighbours differ. */
 const randomFor = (b: Building) =>
   mulberry32(Math.imul(b.seed, 2654435761) ^ 0x9e3779b9);
@@ -416,8 +470,15 @@ function chimneyAt(b: Building) {
   return { x, z, base, h };
 }
 
-/** The tops of every chimney on the map, for smoke (see Particles). */
-export function chimneysOf(map: TownMap): [number, number, number][] {
+/** The top of a chimney, where its smoke comes out, and whose home it's on
+ * (see keeperOf). */
+export type Chimney = {
+  at: [x: number, y: number, z: number];
+  keeper: string | null;
+};
+
+/** Every chimney on the map, for smoke (see Particles). */
+export function chimneysOf(map: TownMap): Chimney[] {
   return buildingsOf(map).flatMap((b) => {
     if (b.kind !== "home") return [];
     // The same draws, in the same order, as homeGeometry makes.
@@ -427,7 +488,7 @@ export function chimneysOf(map: TownMap): [number, number, number][] {
     const c = rand() < 0.65 ? chimneyAt(b) : null;
     if (!c) return [];
     const [x, z] = turned(b, c.x, c.z);
-    return [[x, b.y + c.base + c.h + 0.1, z] as [number, number, number]];
+    return [{ at: [x, b.y + c.base + c.h + 0.1, z], keeper: keeperOf(map, b) }];
   });
 }
 
@@ -588,19 +649,25 @@ export function windowLightsOf(map: TownMap): WindowLight[] {
     }
     const isPart = partOf(b);
     const door = doorAt(b);
-    return b.rects.flatMap((r) =>
-      (b.kind === "auction"
-        ? auctionWindows(b, r, isPart, door)
-        : windowRuns(r, isPart, door, spacingFor(b, door)).flat()
-      ).map((w) => {
-        const [x, z] = turned(b, w.x, w.z);
-        const yaw = w.yaw + b.turn;
-        return {
-          at: [x, b.y + GROUND_FLOOR, z] as [number, number, number],
-          out: [Math.sin(yaw), Math.cos(yaw)] as [number, number],
-        };
-      }),
-    );
+    // The Town Hall's windows are taller, and stand on its podium.
+    const y =
+      b.kind === "hall" ? HALL_PODIUM + HALL_GROUND_WINDOW : GROUND_FLOOR;
+    const spots =
+      b.kind === "hall"
+        ? hallWindows(b).ground
+        : b.rects.flatMap((r) =>
+            b.kind === "auction"
+              ? auctionWindows(b, r, isPart, door)
+              : windowRuns(r, isPart, door, spacingFor(b, door)).flat(),
+          );
+    return spots.map((w) => {
+      const [x, z] = turned(b, w.x, w.z);
+      const yaw = w.yaw + b.turn;
+      return {
+        at: [x, b.y + y, z] as [number, number, number],
+        out: [Math.sin(yaw), Math.cos(yaw)] as [number, number],
+      };
+    });
   });
 }
 
@@ -711,9 +778,66 @@ const SHOPS: [string, string][] = [
   ["#e08a3a", "#b86a28"],
 ];
 
-function shopGeometry(b: Building) {
+/** A shop's two colours, light and dark. */
+const shopColors = (b: Building) =>
+  SHOPS[Math.floor(randomFor(b)() * SHOPS.length)];
+
+/** A shop's front, for what's hung on it: the foot of its door, on the wall,
+ * and which way it faces. Along it from there, to the right as you look at
+ * it: how far the wall runs either way, and the middles of its windows. */
+export type ShopFront = {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  from: number;
+  to: number;
+  windows: number[];
+  colors: [light: string, dark: string];
+};
+
+/** The front of every shop Boboku keeps: his own signs hang there. */
+export function bobokuFrontsOf(map: TownMap): ShopFront[] {
+  return buildingsOf(map).flatMap((b) => {
+    const door = doorAt(b);
+    if (!b.door || !door || !keptByBoboku(map, b)) return [];
+    const r = b.rects[b.door.rect];
+    const isPart = partOf(b);
+    const [ux, uz] = [Math.cos(door.yaw), -Math.sin(door.yaw)];
+    const along = (s: Spot) => (s.x - door.x) * ux + (s.z - door.z) * uz;
+    const onFront = (s: Spot) => Math.abs(s.yaw - door.yaw) < 1e-6;
+    // Out from the door a cell at a time, for as long as there's wall.
+    const walls = outsideWalls(r, isPart).filter(onFront).map(along);
+    const reach = (side: number) => {
+      let to = (walls.length % 2) / 2;
+      while (walls.some((w) => Math.abs(w * side - to - 0.5) < 0.01)) to++;
+      return to;
+    };
+    const [x, z] = turned(b, door.x, door.z);
+    return [
+      {
+        x,
+        y: b.y,
+        z,
+        yaw: door.yaw + b.turn,
+        from: -reach(-1),
+        to: reach(1),
+        windows: windowRuns(r, isPart, door, spacingFor(b, door))
+          .flat()
+          .filter(onFront)
+          .map(along),
+        colors: shopColors(b),
+      },
+    ];
+  });
+}
+
+const keptByBoboku = (map: TownMap, b: Building) =>
+  b.kind === "shop" && keeperOf(map, b) === BOBOKU_KEY;
+
+function shopGeometry(b: Building, map: TownMap) {
   const isPart = partOf(b);
-  const [color, dark] = SHOPS[Math.floor(randomFor(b)() * SHOPS.length)];
+  const [color, dark] = shopColors(b);
   const H = SHOP_WALL_HEIGHT;
   const body: THREE.BufferGeometry[] = [];
   const glow: THREE.BufferGeometry[] = [];
@@ -729,8 +853,11 @@ function shopGeometry(b: Building) {
     at(disc(0.11, 0.08), DOOR_Y, 0.14, "#e0c060");
     at(new THREE.BoxGeometry(2.3, 0.12, 0.6), 0.06, 0.32, STEP);
     // The sign: a board in the shop's colour with a white band across it.
-    at(new THREE.BoxGeometry(2.4, 0.6, 0.1), SIGN_Y, 0.06, color);
-    at(new THREE.BoxGeometry(2.0, 0.14, 0.06), SIGN_Y, 0.13, TRIM);
+    // (Boboku hangs his own: see ShopSigns.)
+    if (!keptByBoboku(map, b)) {
+      at(new THREE.BoxGeometry(2.4, 0.6, 0.1), SIGN_Y, 0.06, color);
+      at(new THREE.BoxGeometry(2.0, 0.14, 0.06), SIGN_Y, 0.13, TRIM);
+    }
   }
 
   for (const r of b.rects) {
@@ -1557,6 +1684,813 @@ function clubGeometry(b: Building, map: TownMap) {
   return { body, glow };
 }
 
+/** The Town Hall (see townHallPlan.ts): a rådhus in dark red brick dressed
+ * with sandstone, under dark clay tiles, its ironwork black. Nothing of
+ * the auction house's ashlar, gold or copper, so the two never read as one
+ * building twice. Its own deep red on the door, and an ivory clock on each
+ * side of its tower. The hands and the flag are TownHall.tsx's. */
+export const TOWN_HALL_BRICK = "#96443a";
+export const TOWN_HALL_SANDSTONE = "#e2cfa6";
+export const TOWN_HALL_RED = "#9e2222";
+const TOWN_HALL_IVORY = "#f3ead2";
+/** The roofs' tiles, in strips of two shades like every roof in Town. */
+const TOWN_HALL_TILES: [string, string] = ["#54484a", "#453a3d"];
+const TOWN_HALL_STRIP = 0.42;
+export const TOWN_HALL_IRON = "#2b2d33";
+const TOWN_HALL_BELL = "#8a6a3a";
+/** Its windows: tall and round-headed, on both storeys, their middles this
+ * high above its floor, this tall from sill to crown, their glass this
+ * wide; and about this far apart along a wall. */
+const HALL_GROUND_WINDOW = 2.6;
+const HALL_GROUND_GLASS = 1.9;
+const HALL_UPPER_WINDOW = 5.75;
+const HALL_UPPER_GLASS = 1.8;
+const HALL_GLASS_WIDTH = 0.66;
+const HALL_WINDOW_SPACING = 2.6;
+/** Its gables' crow-steps: each one's rise, how thick the gable is, and
+ * how far its steps stand over the roof behind them. */
+const HALL_CROW_STEP = 0.6;
+const HALL_GABLE_THICK = 0.45;
+const HALL_GABLE_OVER = 0.35;
+/** How many straight pieces a round arch is cut into, and how wide the
+ * band of stone round the arcade's arches is. */
+const ARCH_SEGMENTS = 8;
+const HALL_ARCHIVOLT = 0.22;
+
+/** A straight run of a Town Hall's outside wall, across however many of
+ * its rects: which way it faces, the line it's on, from where to where. */
+type WallRun = {
+  yaw: number;
+  alongX: boolean;
+  fixed: number;
+  a: number;
+  b: number;
+};
+
+function hallRuns(b: Building): WallRun[] {
+  const isPart = partOf(b);
+  // Every outside cell of every rect, gathered by the wall line it's on…
+  const lines = new Map<
+    string,
+    { yaw: number; alongX: boolean; fixed: number; at: number[] }
+  >();
+  for (const r of b.rects) {
+    for (const w of outsideWalls(r, isPart)) {
+      const alongX = w.side === "n" || w.side === "s";
+      const fixed = alongX ? w.z : w.x;
+      const key = `${w.side}:${fixed}`;
+      const line = lines.get(key) ?? { yaw: w.yaw, alongX, fixed, at: [] };
+      line.at.push(alongX ? w.x : w.z);
+      lines.set(key, line);
+    }
+  }
+  // …then cut into runs of neighbouring cells.
+  const runs: WallRun[] = [];
+  for (const { at, ...line } of lines.values()) {
+    at.sort((p, q) => p - q);
+    let from = at[0];
+    at.forEach((t, i) => {
+      const next = at[i + 1];
+      if (next !== undefined && next - t < 1.01) return;
+      runs.push({ ...line, a: from - 0.5, b: t + 0.5 });
+      from = next;
+    });
+  }
+  return runs;
+}
+
+/** Where a Town Hall's windows go. Along the sides and the back, windows
+ * on both storeys, evenly spaced. On a wing's front, a pair on both
+ * storeys. Behind the arcade, one through the arch at either end and one
+ * over the door, onto the balcony. None on the ground floor where the
+ * warehouse is built against the wall (upstairs looks out over its roof).
+ * Shared with the night lights, so they light the same windows. */
+function hallWindows(
+  b: Building,
+  plan: HallPlan = hallPlan(b),
+): { ground: Spot[]; upper: Spot[] } {
+  const ground: Spot[] = [];
+  const upper: Spot[] = [];
+  for (const run of hallRuns(b)) {
+    const { yaw, alongX, fixed } = run;
+    const at = (t: number): Spot =>
+      alongX ? { x: t, z: fixed, yaw } : { x: fixed, z: t, yaw };
+    /** Both storeys, evenly along a stretch of wall. */
+    const spaced = (from: number, to: number) => {
+      const len = to - from;
+      if (len < 2) return;
+      const n = Math.max(1, Math.round(len / HALL_WINDOW_SPACING));
+      for (let k = 0; k < n; k++) {
+        const spot = at(from + ((k + 0.5) * len) / n);
+        if (!behindWarehouse(plan, spot.x, spot.z)) ground.push(spot);
+        upper.push(spot);
+      }
+    };
+    const front = Math.abs(yaw - plan.yaw) < 1e-6;
+    const door = alongX ? plan.x : plan.z;
+    const doorWall = alongX ? plan.z : plan.x;
+    if (
+      front &&
+      Math.abs(fixed - doorWall) < 0.01 &&
+      door > run.a &&
+      door < run.b
+    ) {
+      const n = plan.piers.length;
+      if (n >= 4) {
+        const bay = (plan.piers[n - 1] + plan.piers[n - 2]) / 2;
+        for (const u of [-bay, bay]) {
+          ground.push(at(door + u));
+          upper.push(at(door + u));
+        }
+      }
+      upper.push(at(door));
+      // And along what's left of a long front past the arcade's ends.
+      spaced(run.a, door - plan.porch - 0.6);
+      spaced(door + plan.porch + 0.6, run.b);
+    } else if (front) {
+      const len = run.b - run.a;
+      if (len < 2) continue;
+      const mid = (run.a + run.b) / 2;
+      if (len >= 2.8) {
+        for (const u of [-1, 1]) {
+          const spot = at(mid + u * (len / 2 - 0.58));
+          ground.push(spot);
+          upper.push(spot);
+        }
+      }
+    } else spaced(run.a, run.b);
+  }
+  return { ground, upper };
+}
+
+/** One of the Town Hall's tall windows, `h` from sill to crown: round at
+ * the head, in a sandstone surround, lit from inside, glazing bars up the
+ * middle and across, a sill under it. */
+function hallWindow(
+  w: Spot,
+  y: number,
+  h: number,
+  body: THREE.BufferGeometry[],
+  glow: THREE.BufferGeometry[],
+) {
+  const on = (g: THREE.BufferGeometry, dy: number, out: number) =>
+    onWall(g, w.x, y + dy, w.z, w.yaw, out);
+  const r = HALL_GLASS_WIDTH / 2;
+  // The straight part, up to where the head springs.
+  const straight = h - r;
+  const spring = h / 2 - r;
+  const mid = spring - straight / 2;
+  body.push(
+    painted(
+      on(
+        new THREE.BoxGeometry(HALL_GLASS_WIDTH + 0.22, straight, 0.06),
+        mid,
+        0.02,
+      ),
+      TOWN_HALL_SANDSTONE,
+    ),
+    painted(on(disc(r + 0.11, 0.06), spring, 0.02), TOWN_HALL_SANDSTONE),
+    painted(on(new THREE.BoxGeometry(0.05, h - 0.04, 0.04), 0, 0.08), TRIM),
+    ...[spring, mid - straight / 6].map((dy) =>
+      painted(
+        on(new THREE.BoxGeometry(HALL_GLASS_WIDTH, 0.05, 0.04), dy, 0.08),
+        TRIM,
+      ),
+    ),
+    painted(
+      on(
+        new THREE.BoxGeometry(HALL_GLASS_WIDTH + 0.4, 0.1, 0.2),
+        -h / 2 - 0.05,
+        0.07,
+      ),
+      TOWN_HALL_SANDSTONE,
+    ),
+  );
+  // One pane of glass, head and all, so it lights up as one.
+  glow.push(
+    on(
+      mergeGeometries([
+        new THREE.BoxGeometry(HALL_GLASS_WIDTH, straight, 0.04).translate(
+          0,
+          mid,
+          0,
+        ),
+        disc(r, 0.04).translate(0, spring, 0),
+      ]) as THREE.BufferGeometry,
+      0,
+      GLASS_OUT,
+    ),
+  );
+}
+
+/** The wall over a round-arched opening from `x0` to `x1`, its crown at
+ * `crown`, up to `top`: the wall's two faces (at `z0` and `z1`) and the
+ * arch's underside between them. */
+function archHead(
+  x0: number,
+  x1: number,
+  crown: number,
+  top: number,
+  z0: number,
+  z1: number,
+): THREE.BufferGeometry {
+  const r = (x1 - x0) / 2;
+  const cx = (x0 + x1) / 2;
+  const spring = crown - r;
+  const pts: number[][] = [];
+  for (let i = 0; i < ARCH_SEGMENTS; i++) {
+    // Round the arch, from its left foot to its right.
+    const [t0, t1] = [
+      Math.PI * (1 - i / ARCH_SEGMENTS),
+      Math.PI * (1 - (i + 1) / ARCH_SEGMENTS),
+    ];
+    const [ax, ay] = [cx + r * Math.cos(t0), spring + r * Math.sin(t0)];
+    const [bx, by] = [cx + r * Math.cos(t1), spring + r * Math.sin(t1)];
+    pts.push(
+      // The front face…
+      [ax, ay, z1],
+      [bx, by, z1],
+      [bx, top, z1],
+      [ax, ay, z1],
+      [bx, top, z1],
+      [ax, top, z1],
+      // …the back…
+      [ax, ay, z0],
+      [bx, top, z0],
+      [bx, by, z0],
+      [ax, ay, z0],
+      [ax, top, z0],
+      [bx, top, z0],
+      // …and the underside.
+      [ax, ay, z1],
+      [ax, ay, z0],
+      [bx, by, z0],
+      [ax, ay, z1],
+      [bx, by, z0],
+      [bx, by, z1],
+    );
+  }
+  return tris(...pts);
+}
+
+/** The band of stone round a round arch from `x0` to `x1`, its crown at
+ * `crown`: `width` wide, flat on the wall's face at `z`. */
+function archivolt(
+  x0: number,
+  x1: number,
+  crown: number,
+  width: number,
+  z: number,
+): THREE.BufferGeometry {
+  const r = (x1 - x0) / 2;
+  const cx = (x0 + x1) / 2;
+  const spring = crown - r;
+  const at = (t: number, radius: number) => [
+    cx + radius * Math.cos(t),
+    spring + radius * Math.sin(t),
+    z,
+  ];
+  const pts: number[][] = [];
+  for (let i = 0; i < ARCH_SEGMENTS; i++) {
+    const [t0, t1] = [
+      Math.PI * (1 - i / ARCH_SEGMENTS),
+      Math.PI * (1 - (i + 1) / ARCH_SEGMENTS),
+    ];
+    pts.push(
+      at(t0, r),
+      at(t1, r),
+      at(t1, r + width),
+      at(t0, r),
+      at(t1, r + width),
+      at(t0, r + width),
+    );
+  }
+  return tris(...pts);
+}
+
+/** One of the Hall's roofs (see hallRoofs), in the hall's own frame, on
+ * walls `wall` high: two slopes in strips of two tiles, a ridge cap, a
+ * dark underside to the eaves, and at an end that has one a crow-stepped
+ * brick gable, its steps coped in sandstone, a lit round window in it. */
+function hallRoof(
+  { rect, alongX, rise, gables }: HallRoof,
+  wall: number,
+  add: (g: THREE.BufferGeometry, color: string, surface?: Surface) => void,
+  lit: THREE.BufferGeometry[],
+) {
+  // Worked as if the ridge runs along a (x), across b (z); swapped if not.
+  const [a0, a1, b0, b1] = alongX
+    ? [rect.x0, rect.x1, rect.z0, rect.z1]
+    : [rect.z0, rect.z1, rect.x0, rect.x1];
+  const p = (a: number, y: number, b: number) =>
+    alongX ? [a, y, b] : [b, y, a];
+  /** A box `along` the ridge by `across` it, `h` tall. */
+  const slab = (
+    along: number,
+    h: number,
+    across: number,
+    a: number,
+    y: number,
+    b: number,
+  ) =>
+    alongX ? box(along, h, across, a, y, b) : box(across, h, along, b, y, a);
+  const bc = (b0 + b1) / 2;
+  const hw = (b1 - b0) / 2;
+  const half = hw + HALL_EAVE;
+  const eave = wall + 0.05;
+  const n = Math.max(2, Math.round(Math.hypot(half, rise) / TOWN_HALL_STRIP));
+  for (const side of [-1, 1]) {
+    const across = (t: number) => bc + side * half * (1 - t);
+    for (let i = 0; i < n; i++) {
+      const [t0, t1] = [i / n, (i + 1) / n];
+      const [y0, y1] = [eave + rise * t0, eave + rise * t1];
+      const [e0, e1] = [across(t0), across(t1)];
+      add(
+        tris(
+          p(a0, y0, e0),
+          p(a1, y0, e0),
+          p(a1, y1, e1),
+          p(a0, y0, e0),
+          p(a1, y1, e1),
+          p(a0, y1, e1),
+        ),
+        TOWN_HALL_TILES[i % 2],
+      );
+    }
+    // The underside of the overhang.
+    const [edge, inner] = [across(0), bc + side * hw];
+    add(
+      tris(
+        p(a0, eave, edge),
+        p(a1, eave, edge),
+        p(a1, eave, inner),
+        p(a0, eave, edge),
+        p(a1, eave, inner),
+        p(a0, eave, inner),
+      ),
+      "#3a3430",
+    );
+  }
+  add(
+    slab(a1 - a0, 0.16, 0.3, (a0 + a1) / 2, eave + rise, bc),
+    TOWN_HALL_TILES[1],
+  );
+
+  // The gables: courses of brick, each a crow-step tall, as wide as keeps
+  // its corner over the roof behind it: the full wall at the shoulders,
+  // then stepping in to a block at the top.
+  const lift = (rise * HALL_EAVE) / half;
+  const reach = rise + HALL_GABLE_OVER;
+  const courses = Math.ceil(reach / HALL_CROW_STEP);
+  const widthOf = (i: number) =>
+    i >= courses
+      ? 0
+      : Math.max(
+          0.3,
+          hw * Math.min(1, (reach - i * HALL_CROW_STEP) / (rise - lift)),
+        );
+  gables.forEach((has, end) => {
+    if (!has) return;
+    const into = end === 0 ? 1 : -1;
+    // Its outer face a hair proud of the wall under it.
+    const face = (end === 0 ? a0 : a1) - into * 0.02;
+    const a = face + (into * HALL_GABLE_THICK) / 2;
+    for (let i = 0; i < courses; i++) {
+      const [width, next] = [widthOf(i), widthOf(i + 1)];
+      const y = wall + i * HALL_CROW_STEP;
+      add(
+        slab(
+          HALL_GABLE_THICK,
+          HALL_CROW_STEP,
+          width * 2,
+          a,
+          y + HALL_CROW_STEP / 2,
+          bc,
+        ),
+        TOWN_HALL_BRICK,
+        BRICK,
+      );
+      // A coping on each step: what the course above leaves bare.
+      if (width - next < 0.01) continue;
+      for (const side of next > 0 ? [-1, 1] : [0]) {
+        add(
+          slab(
+            HALL_GABLE_THICK + 0.12,
+            0.1,
+            width - next + 0.08,
+            a,
+            y + HALL_CROW_STEP + 0.05,
+            bc + (side * (width + next + 0.08)) / 2,
+          ),
+          TOWN_HALL_SANDSTONE,
+        );
+      }
+    }
+    if (hw < 1.2) return;
+    const [x, , z] = p(face, 0, bc);
+    const yaw = alongX ? (-into * Math.PI) / 2 : end === 0 ? Math.PI : 0;
+    const ring = Math.min(0.42, hw * 0.28);
+    const y = wall + rise * 0.42;
+    add(onWall(disc(ring, 0.08), x, y, z, yaw, 0), TOWN_HALL_SANDSTONE);
+    lit.push(onWall(disc(ring * 0.72, 0.06), x, y, z, yaw, 0.03));
+  });
+}
+
+function hallGeometry(b: Building) {
+  const plan = hallPlan(b);
+  const { w, d, porch, piers } = plan;
+  const H = HALL_WALL;
+  const body: THREE.BufferGeometry[] = [];
+  const glow: THREE.BufferGeometry[] = [];
+  // All but the windows are built in the hall's own frame (the door at
+  // the origin, the front wall along x, +z out of it), then set on the map.
+  const built: THREE.BufferGeometry[] = [];
+  const lit: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, color: string, surface?: Surface) =>
+    built.push(painted(g, color, surface));
+
+  // The walls: the hall and each wing, in brick, on the plinth (a step
+  // wider than the walls all round, in the footing's stone), with courses
+  // of sandstone: one where they meet it, one between the storeys, and two
+  // under the eaves. Heights here are above the Hall's floor, the plinth's
+  // top: the ground is HALL_PODIUM below.
+  const P = HALL_PODIUM;
+  const blocks: HallRect[] = [
+    { x0: -w / 2, x1: w / 2, z0: -d, z1: 0 },
+    ...plan.wings,
+  ];
+  for (const r of blocks) {
+    const [bw, bd] = [r.x1 - r.x0, r.z1 - r.z0];
+    const [cx, cz] = [(r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2];
+    add(box(bw, H, bd, cx, H / 2, cz), TOWN_HALL_BRICK, BRICK);
+    add(
+      box(
+        bw + HALL_PODIUM_OUT * 2,
+        P,
+        bd + HALL_PODIUM_OUT * 2,
+        cx,
+        -P / 2,
+        cz,
+      ),
+      FOOTING_COLOR,
+      BRICK,
+    );
+    add(box(bw + 0.16, 0.3, bd + 0.16, cx, 0.15, cz), TOWN_HALL_SANDSTONE);
+    add(
+      box(bw + 0.08, 0.14, bd + 0.08, cx, HALL_STOREY, cz),
+      TOWN_HALL_SANDSTONE,
+    );
+    add(box(bw + 0.08, 0.1, bd + 0.08, cx, H - 0.6, cz), TOWN_HALL_SANDSTONE);
+    add(box(bw + 0.24, 0.16, bd + 0.24, cx, H - 0.08, cz), TOWN_HALL_SANDSTONE);
+  }
+
+  for (const roof of hallRoofs(plan)) hallRoof(roof, H, add, lit);
+
+  // The clock tower, out of the middle of the roof: a square brick shaft,
+  // its corners in sandstone, a clock on each side (an iron rim, an ivory
+  // face: the hands are TownHall's), an open belfry of four arches with a
+  // bell in it, and an eight-sided tiled spire between four pinnacles,
+  // with a flagpole on its point.
+  {
+    const t = plan.tower;
+    const k = plan.scale;
+    const tz = -d / 2;
+    // (From the top of the walls, so it stands on the lowest roof too.)
+    const shaft = HALL_TOWER_SHAFT - H;
+    add(
+      box(t * 2, shaft, t * 2, 0, (H + HALL_TOWER_SHAFT) / 2, tz),
+      TOWN_HALL_BRICK,
+      BRICK,
+    );
+    const quoin = 0.3 * k;
+    for (const [sx, sz] of [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ]) {
+      add(
+        box(
+          quoin,
+          shaft,
+          quoin,
+          sx * (t - quoin / 2 + 0.03),
+          (H + HALL_TOWER_SHAFT) / 2,
+          tz + sz * (t - quoin / 2 + 0.03),
+        ),
+        TOWN_HALL_SANDSTONE,
+      );
+    }
+    // A string course under the clocks' stage, and a cornice over it.
+    add(
+      box(t * 2 + 0.14, 0.14, t * 2 + 0.14, 0, HALL_CLOCK_Y - 1.35 * k, tz),
+      TOWN_HALL_SANDSTONE,
+    );
+    add(
+      box(t * 2 + 0.44, 0.25, t * 2 + 0.44, 0, HALL_TOWER_SHAFT + 0.125, tz),
+      TOWN_HALL_SANDSTONE,
+    );
+    for (let side = 0; side < 4; side++) {
+      const a = (side * Math.PI) / 2;
+      const face = (g: THREE.BufferGeometry, out: number) =>
+        onWall(g, Math.sin(a) * t, HALL_CLOCK_Y, tz + Math.cos(a) * t, a, out);
+      add(face(disc(1.08 * k, 0.08), 0.02), TOWN_HALL_IRON);
+      add(face(disc(0.86 * k, 0.06), 0.06), TOWN_HALL_IVORY);
+    }
+    // The belfry: a brick pier at each corner, a round arch between each
+    // two, a low sill round its floor.
+    const bh = t * 0.84;
+    const pier = 0.44 * k;
+    const [y0, y1] = [HALL_BELFRY_FOOT, HALL_BELFRY_TOP];
+    add(
+      box(bh * 2 + 0.1, 0.24, bh * 2 + 0.1, 0, y0 + 0.12, tz),
+      TOWN_HALL_SANDSTONE,
+    );
+    for (const [sx, sz] of [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ]) {
+      add(
+        box(
+          pier,
+          y1 - y0,
+          pier,
+          sx * (bh - pier / 2),
+          (y0 + y1) / 2,
+          tz + sz * (bh - pier / 2),
+        ),
+        TOWN_HALL_BRICK,
+        BRICK,
+      );
+    }
+    const open = bh - pier;
+    for (let side = 0; side < 4; side++) {
+      add(
+        archHead(-open, open, y1 - 0.25, y1, bh - pier, bh)
+          .rotateY((side * Math.PI) / 2)
+          .translate(0, 0, tz),
+        TOWN_HALL_BRICK,
+        BRICK,
+      );
+    }
+    add(box(bh * 2 - 0.3, 0.1, 0.1, 0, y1 - 0.3, tz), TOWN_HALL_IRON);
+    add(
+      new THREE.CylinderGeometry(0.2 * k, 0.42 * k, 0.55, 8).translate(
+        0,
+        y1 - 0.67,
+        tz,
+      ),
+      TOWN_HALL_BELL,
+    );
+    add(
+      box(
+        bh * 2 + 0.44,
+        HALL_SPIRE_FOOT - y1,
+        bh * 2 + 0.44,
+        0,
+        (y1 + HALL_SPIRE_FOOT) / 2,
+        tz,
+      ),
+      TOWN_HALL_SANDSTONE,
+    );
+    const spire = HALL_SPIRE_TOP - HALL_SPIRE_FOOT;
+    add(
+      new THREE.ConeGeometry(bh + 0.1, spire, 8)
+        .rotateY(Math.PI / 8)
+        .translate(0, HALL_SPIRE_FOOT + spire / 2, tz),
+      TOWN_HALL_TILES[0],
+    );
+    for (const [sx, sz] of [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ]) {
+      add(
+        new THREE.ConeGeometry(0.34 * k, 0.95 * k, 4)
+          .rotateY(Math.PI / 4)
+          .translate(
+            sx * (bh - 0.02),
+            HALL_SPIRE_FOOT + 0.475 * k,
+            tz + sz * (bh - 0.02),
+          ),
+        TOWN_HALL_TILES[1],
+      );
+    }
+    add(
+      new THREE.SphereGeometry(0.17, 8, 6).translate(
+        0,
+        HALL_SPIRE_TOP + 0.03,
+        tz,
+      ),
+      TOWN_HALL_IRON,
+    );
+    const pole = HALL_FLAG_TOP + 0.08 - HALL_SPIRE_TOP;
+    add(
+      new THREE.CylinderGeometry(0.05, 0.06, pole, 6).translate(
+        0,
+        HALL_SPIRE_TOP + pole / 2,
+        tz,
+      ),
+      TOWN_HALL_IRON,
+    );
+    add(
+      new THREE.SphereGeometry(0.1, 8, 6).translate(
+        0,
+        HALL_FLAG_TOP + 0.14,
+        tz,
+      ),
+      TOWN_HALL_IRON,
+    );
+  }
+
+  // The front: the plinth carried out in front of the door as the arcade's
+  // floor, and a broad flight of steps down from it between two blocks of
+  // stone, a lantern on each. (A front too narrow for an arch keeps the
+  // door, the floor and the steps.)
+  {
+    const D = HALL_PORCH_DEPTH;
+    add(box(porch * 2 + 0.5, P, D, 0, -P / 2, D / 2), FOOTING_COLOR, BRICK);
+    add(box(porch * 2 + 0.5, 0.08, D, 0, -0.03, D / 2), STEP);
+    const flight = porch - 0.3;
+    for (let k = 1; k < HALL_STEPS; k++) {
+      const tall = P - (k * P) / HALL_STEPS;
+      const out = D + k * HALL_TREAD;
+      add(box(flight * 2, tall, out, 0, tall / 2 - P, out / 2), STEP);
+    }
+    const run = (HALL_STEPS - 1) * HALL_TREAD;
+    for (const [x, z] of hallLanternSpots(plan)) {
+      add(box(0.55, P + 0.3, run, x, (0.3 - P) / 2, z), FOOTING_COLOR, BRICK);
+      add(box(0.67, 0.1, run + 0.12, x, 0.33, z), TOWN_HALL_SANDSTONE);
+      add(box(0.08, 0.45, 0.08, x, 0.6, z), TOWN_HALL_IRON);
+      add(box(0.36, 0.05, 0.36, x, 0.82, z), TOWN_HALL_IRON);
+      lit.push(box(0.26, 0.32, 0.26, x, HALL_LANTERN_Y, z));
+      add(
+        new THREE.ConeGeometry(0.3, 0.2, 4)
+          .rotateY(Math.PI / 4)
+          .translate(x, 1.26, z),
+        TOWN_HALL_IRON,
+      );
+    }
+
+    // A round door like every door here, in deep red, in a ring of
+    // sandstone, an iron knob in its middle.
+    const dy = DOOR_Y + 0.12;
+    add(
+      disc(DOOR_RADIUS + 0.2, 0.08).translate(0, dy, 0.03),
+      TOWN_HALL_SANDSTONE,
+    );
+    add(disc(DOOR_RADIUS, 0.08).translate(0, dy, 0.07), TOWN_HALL_RED);
+    add(disc(0.11, 0.08).translate(0, dy, 0.14), TOWN_HALL_IRON);
+
+    if (piers.length > 0) {
+      // The arcade: brick piers on sandstone feet along the floor's front
+      // edge, a round arch from each to the next, their crowns level (so
+      // the narrow ones spring higher), each picked out of the brick by a
+      // band of sandstone round it, a block where it springs from and a
+      // keystone.
+      const T = HALL_PIER;
+      // Up to the underside of the balcony's floor.
+      const top = HALL_STOREY - 0.07;
+      const end = piers[piers.length - 1];
+      for (const u of piers) {
+        add(box(T, top, T, u, top / 2, D - T / 2), TOWN_HALL_BRICK, BRICK);
+        add(
+          box(T + 0.12, 0.3, T + 0.12, u, 0.15, D - T / 2),
+          TOWN_HALL_SANDSTONE,
+        );
+      }
+      for (let i = 0; i + 1 < piers.length; i++) {
+        const [x0, x1] = [piers[i] + T / 2, piers[i + 1] - T / 2];
+        add(
+          archHead(x0, x1, HALL_ARCH_CROWN, top, D - T, D),
+          TOWN_HALL_BRICK,
+          BRICK,
+        );
+        add(
+          archivolt(x0, x1, HALL_ARCH_CROWN, HALL_ARCHIVOLT, D + 0.03),
+          TOWN_HALL_SANDSTONE,
+        );
+        const spring = HALL_ARCH_CROWN - (x1 - x0) / 2;
+        for (const x of [x0 - 0.08, x1 + 0.08]) {
+          add(
+            box(0.3, 0.14, T + 0.1, x, spring - 0.07, D - T / 2),
+            TOWN_HALL_SANDSTONE,
+          );
+        }
+        add(
+          box(
+            0.3,
+            0.4,
+            T + 0.12,
+            (x0 + x1) / 2,
+            HALL_ARCH_CROWN + 0.16,
+            D - T / 2,
+          ),
+          TOWN_HALL_SANDSTONE,
+        );
+      }
+      // Its ends: an arch back from the corner pier to the hall's wall.
+      const jamb = 0.12;
+      for (const s of [-1, 1]) {
+        add(
+          archHead(jamb, D - T, HALL_ARCH_CROWN, top, -T / 2, T / 2)
+            .rotateY(-Math.PI / 2)
+            .translate(s * end, 0, 0),
+          TOWN_HALL_BRICK,
+          BRICK,
+        );
+        // (Turned so, its face that looks out of the arcade is at -s.)
+        add(
+          archivolt(
+            jamb,
+            D - T,
+            HALL_ARCH_CROWN,
+            HALL_ARCHIVOLT,
+            -s * (T / 2 + 0.03),
+          )
+            .rotateY(-Math.PI / 2)
+            .translate(s * end, 0, 0),
+          TOWN_HALL_SANDSTONE,
+        );
+        add(
+          box(T, top, jamb, s * end, top / 2, jamb / 2),
+          TOWN_HALL_BRICK,
+          BRICK,
+        );
+      }
+
+      // The balcony over it: the arcade's roof is its floor, with a
+      // sandstone balustrade round three sides, a post over each pier.
+      const hw = end + T / 2;
+      add(
+        box(hw * 2 + 0.2, 0.14, D + 0.1, 0, HALL_STOREY, (D + 0.1) / 2),
+        TOWN_HALL_SANDSTONE,
+      );
+      // Its underside, in shadow (bare stone would take the lawn's green).
+      add(box(hw * 2 - T, 0.04, D - T, 0, top - 0.01, (D - T) / 2), "#4a4038");
+      const foot = HALL_STOREY + 0.07;
+      const rail = 0.84;
+      const baluster = (x: number, z: number) =>
+        add(
+          box(0.12, rail - 0.2, 0.12, x, foot + rail / 2, z),
+          TOWN_HALL_SANDSTONE,
+        );
+      // Along the front…
+      const fz = D - 0.14;
+      add(box(hw * 2, 0.1, 0.2, 0, foot + 0.05, fz), TOWN_HALL_SANDSTONE);
+      add(
+        box(hw * 2 + 0.08, 0.12, 0.26, 0, foot + rail - 0.06, fz),
+        TOWN_HALL_SANDSTONE,
+      );
+      for (const u of piers) {
+        add(
+          box(0.34, rail + 0.1, 0.34, u, foot + (rail + 0.1) / 2, fz),
+          TOWN_HALL_SANDSTONE,
+        );
+      }
+      for (let i = 0; i + 1 < piers.length; i++) {
+        const [x0, x1] = [piers[i], piers[i + 1]];
+        const count = Math.max(1, Math.round((x1 - x0) / 0.42) - 1);
+        for (let j = 1; j <= count; j++) {
+          baluster(x0 + ((x1 - x0) * j) / (count + 1), fz);
+        }
+      }
+      // …and back along either side to the wall.
+      for (const s of [-1, 1]) {
+        const x = s * (hw - 0.14);
+        const len = D - 0.28;
+        add(box(0.2, 0.1, len, x, foot + 0.05, len / 2), TOWN_HALL_SANDSTONE);
+        add(
+          box(0.26, 0.12, len, x, foot + rail - 0.06, len / 2),
+          TOWN_HALL_SANDSTONE,
+        );
+        const count = Math.max(1, Math.round(len / 0.42) - 1);
+        for (let j = 1; j <= count; j++) {
+          baluster(x, (len * j) / (count + 1));
+        }
+      }
+    }
+  }
+
+  const set = (g: THREE.BufferGeometry) =>
+    g.translate(0, P, 0).rotateY(plan.yaw).translate(plan.x, 0, plan.z);
+  body.push(...built.map(set));
+  glow.push(...lit.map(set));
+
+  // The windows.
+  const windows = hallWindows(b, plan);
+  for (const spot of windows.ground) {
+    hallWindow(spot, P + HALL_GROUND_WINDOW, HALL_GROUND_GLASS, body, glow);
+  }
+  for (const spot of windows.upper) {
+    hallWindow(spot, P + HALL_UPPER_WINDOW, HALL_UPPER_GLASS, body, glow);
+  }
+  return { body, glow };
+}
+
 /** The stone a building stands on where the ground falls away under it. */
 const PLINTH = "#8a8278";
 
@@ -1565,14 +2499,16 @@ const PLINTH = "#8a8278";
 function buildingGeometry(b: Building, map: TownMap) {
   const made =
     b.kind === "shop"
-      ? shopGeometry(b)
+      ? shopGeometry(b, map)
       : b.kind === "cave"
         ? caveGeometry(b)
         : b.kind === "auction"
           ? auctionGeometry(b)
           : b.kind === "club"
             ? clubGeometry(b, map)
-            : homeGeometry(b);
+            : b.kind === "hall"
+              ? hallGeometry(b)
+              : homeGeometry(b);
   const { body, glow } = made;
   for (const g of [...body, ...glow]) g.translate(0, b.y, 0);
   const drop = b.y - b.foot;
@@ -1680,13 +2616,14 @@ const BRICK_LENGTH = 0.66;
 const PLANK_HEIGHT = 0.4;
 
 /**
- * Draw what walls are made of onto a material: brick (a running bond,
- * each brick its own shade, in pale mortar) or planks (clapboard: each
+ * Draw what faces are made of onto a material: brick (a running bond,
+ * each brick its own shade, in pale mortar), planks (clapboard: each
  * board shaded under the lip of the one above, its own tone, with butt
- * joints and a faint grain). Worked from the wall's own position, so it
- * runs on across walls and gables of any size; only upright faces.
+ * joints and a faint grain) or cobbles (see COBBLES_GLSL). Worked from
+ * the face's own position, so it runs on across walls and gables of any
+ * size. Brick and planks only on upright faces; cobbles lie on the ground.
  */
-function patterned<M extends THREE.Material>(material: M): M {
+export function patterned<M extends THREE.Material>(material: M): M {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1715,12 +2652,15 @@ float wallHash( vec2 p ) {
   p = fract( p * vec2( 123.34, 456.21 ) );
   p += dot( p, p + 45.32 );
   return fract( p.x * p.y );
-}`,
+}
+${COBBLES_GLSL}`,
       )
       .replace(
         "#include <color_fragment>",
         /* glsl */ `#include <color_fragment>
-if ( vSurface > 0.5 && abs( vWallNormal.y ) < 0.5 ) {
+if ( vSurface > 2.5 ) {
+  diffuseColor.rgb = cobbled( diffuseColor.rgb, vWallPos.xz );
+} else if ( vSurface > 0.5 && abs( vWallNormal.y ) < 0.5 ) {
   // Along the wall, and up it.
   float u = abs( vWallNormal.x ) > abs( vWallNormal.z ) ? vWallPos.z : vWallPos.x;
   float v = vWallPos.y;
@@ -1766,7 +2706,7 @@ if ( vSurface > 0.5 && abs( vWallNormal.y ) < 0.5 ) {
   return material;
 }
 
-const bodyMaterial = seeThrough(
+export const bodyMaterial = seeThrough(
   inSeason(
     patterned(
       new THREE.MeshLambertMaterial({
@@ -1857,10 +2797,12 @@ export const lanternMaterial = glassLighting(
 );
 
 /**
- * The buildings — homes, shops, caves and the auction house — each patch of cells as one,
- * its door toward the middle of town. All of them merged into one mesh
- * (plus one for the lit windows). The Tower is drawn on its own (see
- * Tower), fading into the sky as no other building does.
+ * The buildings — homes, shops, caves, the auction house and the Town
+ * Hall — each patch of cells as one, its door toward the middle of town.
+ * A mesh each, so a lamp's shadow draws only the ones it shines on, and
+ * one more for all their lit windows. The Tower is drawn on its own (see
+ * Tower), fading into the sky as no other building does; so are the Town
+ * Hall's clock hands and flag, which move (see TownHall).
  */
 export function Buildings({ map }: { map: TownMap }) {
   const casts = useCastsShadows();
@@ -1868,10 +2810,9 @@ export function Buildings({ map }: { map: TownMap }) {
     const parts = buildingsOf(map)
       .filter((b) => b.kind !== "tower")
       .map((b) => buildingGeometry(b, map));
-    if (parts.length === 0) return null;
     const glows = parts.flatMap((p) => (p.glow ? [p.glow] : []));
     return {
-      body: mergeGeometries(parts.map((p) => p.body)) as THREE.BufferGeometry,
+      bodies: parts.map((p) => p.body),
       glow:
         glows.length > 0
           ? (mergeGeometries(glows) as THREE.BufferGeometry)
@@ -1880,27 +2821,30 @@ export function Buildings({ map }: { map: TownMap }) {
   }, [map]);
   useLayoutEffect(
     () => () => {
-      built?.body.dispose();
-      built?.glow?.dispose();
+      for (const body of built.bodies) body.dispose();
+      built.glow?.dispose();
     },
     [built],
   );
-  if (!built) return null;
   return (
     <>
-      <mesh
-        geometry={built.body}
-        material={bodyMaterial}
-        castShadow={casts}
-        receiveShadow
-      />
+      {built.bodies.map((body) => (
+        <mesh
+          key={body.uuid}
+          geometry={body}
+          material={bodyMaterial}
+          castShadow={casts}
+          receiveShadow
+        />
+      ))}
       {built.glow && <mesh geometry={built.glow} material={windowMaterial} />}
     </>
   );
 }
 
 /** A box collider per building rectangle; a round one round the Tower's
- * plinth. */
+ * plinth; and one for the Town Hall's arcade, its floor and steps:
+ * you walk up to the foot of the steps and round, never through a pier. */
 export function BuildingColliders({ map }: { map: TownMap }) {
   const all = useMemo(() => buildingsOf(map), [map]);
   const rects = useMemo(
@@ -1937,6 +2881,13 @@ export function BuildingColliders({ map }: { map: TownMap }) {
       }),
     [map],
   );
+  const porches = useMemo(
+    () =>
+      all
+        .filter((b) => b.kind === "hall")
+        .map((b) => ({ b, at: hallPorch(b) })),
+    [all],
+  );
   return (
     <>
       {backs.map((k) => (
@@ -1957,10 +2908,12 @@ export function BuildingColliders({ map }: { map: TownMap }) {
         const half = (r.b.y + WALL - r.b.foot) / 2;
         // Turned with the building (the auction house), round its pivot.
         const [x, z] = turned(r.b, (e.x0 + e.x1) / 2, (e.z0 + e.z1) / 2);
+        // The Town Hall's podium stands out past its walls: that's solid.
+        const out = r.b.kind === "hall" ? HALL_PODIUM_OUT : 0;
         return (
           <CuboidCollider
             key={`h${r.col},${r.row}`}
-            args={[r.w / 2, half, r.h / 2]}
+            args={[r.w / 2 + out, half, r.h / 2 + out]}
             position={[x, r.b.foot + half, z]}
             rotation={[0, r.b.turn, 0]}
           />
@@ -1975,6 +2928,17 @@ export function BuildingColliders({ map }: { map: TownMap }) {
             key={`t${b.anchor.join(",")}`}
             args={[half, TOWER_PLINTH * at.scale]}
             position={[at.x, b.foot + half, at.z]}
+          />
+        );
+      })}
+      {porches.map(({ b, at }) => {
+        const half = (b.y + WALL - b.foot) / 2;
+        return (
+          <CuboidCollider
+            key={`p${b.anchor.join(",")}`}
+            args={[at.halfWidth, half, at.halfDepth]}
+            position={[at.x, b.foot + half, at.z]}
+            rotation={[0, at.yaw, 0]}
           />
         );
       })}

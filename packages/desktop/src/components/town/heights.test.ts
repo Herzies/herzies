@@ -32,10 +32,11 @@ describe("elevation", () => {
     expect(hasHills(flat)).toBe(false);
     expect(serializeMap(flat)).not.toContain("heights");
     // Everywhere on a flat map is where it always was: y = 0 — on a
-    // bridge too (home's, over the stream), not down in the bed under it.
-    const [b] = bridgesOf(HOME_MAP);
+    // footbridge too (home's, over the stream), not down in the bed under
+    // it.
+    const b = bridgesOf(HOME_MAP).find((b) => b.kind === "wood");
     expect(b).toBeDefined();
-    const bridge = b.pivot;
+    const bridge = b?.pivot as [number, number];
     for (const [x, z] of [[0, 0], [5.3, -7.1], [-12, 3], bridge]) {
       expect(groundY(HOME_MAP, x, z)).toBe(0);
       expect(elevation(flat, x, z)).toBe(0);
